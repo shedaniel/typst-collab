@@ -44,6 +44,7 @@ export function NameInput({ initial, selectStem, placeholder, validate, onCommit
         onBlur={() => finish(!error && value.trim() !== "")}
         onKeyDown={(e) => {
           e.stopPropagation();
+          if (e.nativeEvent.isComposing) return; // Enter that confirms an IME candidate is not a commit
           if (e.key === "Enter") { e.preventDefault(); finish(true); }
           if (e.key === "Escape") { e.preventDefault(); finish(false); }
         }}

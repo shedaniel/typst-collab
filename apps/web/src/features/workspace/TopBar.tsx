@@ -75,6 +75,7 @@ function ProjectName({ session, project, onRenamed }: { session: CollabSession; 
   const [name, setName] = useState(project.name);
   const [draft, setDraft] = useState(project.name);
   const inputRef = useRef<HTMLInputElement>(null);
+  const cancelled = useRef(false);
 
   // pick up renames made by collaborators (the server mirrors the name into the doc)
   useEffect(() => {
@@ -89,6 +90,7 @@ function ProjectName({ session, project, onRenamed }: { session: CollabSession; 
 
   const commit = async () => {
     setEditing(false);
+    if (cancelled.current) { cancelled.current = false; return; } // Escape: the blur that follows must not save
     const next = draft.trim();
     if (!next || next === name) return;
     const prev = name;
@@ -102,13 +104,13 @@ function ProjectName({ session, project, onRenamed }: { session: CollabSession; 
       <input
         ref={inputRef} className="topbar__name-input" value={draft} maxLength={80} aria-label="Project name"
         onChange={(e) => setDraft(e.target.value)} onBlur={() => void commit()}
-        onKeyDown={(e) => { if (e.key === "Enter") void commit(); if (e.key === "Escape") setEditing(false); }}
+        onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === "Enter") void commit(); if (e.key === "Escape") { cancelled.current = true; setEditing(false); } }}
       />
     );
   }
   return (
     <Tip label="Rename project">
-      <button type="button" className="topbar__name" onClick={() => { setDraft(name); setEditing(true); }}>{name}</button>
+      <button type="button" className="topbar__name" onClick={() => { cancelled.current = false; setDraft(name); setEditing(true); }}>{name}</button>
     </Tip>
   );
 }

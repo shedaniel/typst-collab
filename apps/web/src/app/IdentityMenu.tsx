@@ -4,7 +4,7 @@ import { AVATAR_ICONS, IDENTITY_COLORS } from "@typst-collab/shared";
 import { Avatar } from "~/ui/Avatar";
 import { Popover } from "~/ui/Popover";
 import { Tip } from "~/ui/Tooltip";
-import { useIdentity } from "~/lib/identity";
+import { NAME_MAX, useIdentity } from "~/lib/identity";
 import { formatIp } from "~/lib/ip";
 import { AGENT_ICON } from "@typst-collab/shared";
 
@@ -13,11 +13,7 @@ export function IdentityMenu({ size = 28, takenNames = [] }: { size?: number; ta
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const { identity, setName, setIcon, setColor, reroll } = useIdentity();
-  const [draft, setDraft] = useState(identity.name);
   const ip = formatIp(identity.ip, true);
-
-  useEffect(() => setDraft(identity.name), [identity.name, open]);
-  const commit = () => { if (draft.trim() && draft.trim() !== identity.name) setName(draft); else setDraft(identity.name); };
 
   return (
     <>
@@ -30,14 +26,7 @@ export function IdentityMenu({ size = 28, takenNames = [] }: { size?: number; ta
         <div className="identity-pop__head">
           <Avatar identity={identity} size={52} />
           <div className="identity-pop__who">
-            <label className="identity-pop__name">
-              <Pencil size={13} aria-hidden="true" />
-              <input
-                className="identity-pop__input" value={draft} maxLength={40} aria-label="Display name" spellCheck={false}
-                onChange={(e) => setDraft(e.target.value)} onBlur={commit}
-                onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); if (e.key === "Escape") { setDraft(identity.name); (e.target as HTMLInputElement).blur(); } }}
-              />
-            </label>
+            <NameField name={identity.name} taken={takenNames} onCommit={setName} />
             <div className="identity-pop__ip" title="The address collaborators see next to your name">
               <Globe size={12} aria-hidden="true" />
               <span className="tnum" title={ip.full || undefined}>{ip.text}{ip.hint && <em className="pcard__hint"> · {ip.hint}</em>}</span>
@@ -68,6 +57,71 @@ export function IdentityMenu({ size = 28, takenNames = [] }: { size?: number; ta
         <div className="identity-pop__agent"><Avatar identity={{ name: "agent", icon: AGENT_ICON, color: "#475569" }} size={22} /><span>AI agents get this icon and a “(agent)” suffix. It is not selectable.</span></div>
         <p className="identity-pop__note">No account needed. This identity lives in this browser and is shown to people in the same project, together with your IP address.</p>
       </Popover>
+    </>
+  );
+}
+
+/** Commit this long after typing stops. */
+const COMMIT_DELAY_MS = 600;
+
+/**
+ * The display-name field. It keeps a local draft and never remounts: the name is committed on Enter, blur, and shortly
+ * after typing stops (not while an IME is composing), never per keystroke. Validation happens on commit: 1 to 32
+ * characters, trimmed, and a hint (not a re-roll) when someone in the project already has that name.
+ */
+export function NameField({ name, taken, onCommit }: { name: string; taken: string[]; onCommit(name: string): void }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState(name);
+  const [conflict, setConflict] = useState<string | null>(null);
+  const draftRef = useRef(draft);
+  const composing = useRef(false);
+  const timer = useRef(0);
+  const latest = useRef({ name, taken, onCommit });
+  latest.current = { name, taken, onCommit };
+  const dirty = draft !== name || conflict != null;
+
+  const setBoth = (v: string) => { draftRef.current = v; setDraft(v); };
+  const commit = (force = false) => {
+    window.clearTimeout(timer.current);
+    const { name: cur, taken: others, onCommit: apply } = latest.current;
+    const value = draftRef.current.trim().slice(0, NAME_MAX);
+    if (!value || value === cur) { setConflict(null); setBoth(cur); return; }
+    if (!force && others.some((n) => n.trim().toLowerCase() === value.toLowerCase())) { setConflict(value); return; }
+    setConflict(null);
+    apply(value);
+    setBoth(value);
+  };
+  const cancel = () => { window.clearTimeout(timer.current); setConflict(null); setBoth(latest.current.name); };
+  const schedule = () => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => commit(), COMMIT_DELAY_MS); };
+
+  // a name changed from elsewhere (randomize, another tab) shows up, unless the user is in the middle of editing
+  useEffect(() => { if (document.activeElement !== input.current) { setConflict(null); setBoth(name); } }, [name]);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  return (
+    <>
+      <label className="identity-pop__name">
+        <Pencil size={13} aria-hidden="true" />
+        <input
+          ref={input} className="identity-pop__input" value={draft} maxLength={NAME_MAX} aria-label="Display name" spellCheck={false}
+          aria-invalid={conflict != null} data-escape-own={dirty ? "" : undefined}
+          onChange={(e) => { setBoth(e.target.value); setConflict(null); if (!composing.current) schedule(); }}
+          onCompositionStart={() => { composing.current = true; window.clearTimeout(timer.current); }}
+          onCompositionEnd={(e) => { composing.current = false; setBoth((e.target as HTMLInputElement).value); schedule(); }}
+          onBlur={() => commit()}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Enter") { e.preventDefault(); commit(); }
+            else if (e.key === "Escape" && dirty) { e.preventDefault(); cancel(); }
+          }}
+        />
+      </label>
+      {conflict && (
+        <div className="identity-pop__hint" role="status">
+          Someone in this project is already called “{conflict}”.{" "}
+          <button type="button" className="linkish" onClick={() => commit(true)}>Keep anyway</button>
+        </div>
+      )}
     </>
   );
 }

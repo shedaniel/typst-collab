@@ -52,31 +52,45 @@ export function Popover({ open, onClose, anchor, point, placement = "bottom-star
     setPos({ left, top });
   }, [open, anchor, point, placement, children]);
 
+  // `onClose` is usually an inline arrow (new every render): read it through a ref so re-renders neither re-attach the
+  // listeners nor, above all, run the focus-restoring cleanup while the popover is still open (that yanked focus out
+  // of any input inside it on every keystroke).
+  const onCloseRef = useRef(onClose);
+  useLayoutEffect(() => { onCloseRef.current = onClose; });
+
+  // focus goes back to where it was only when the popover really closes (or unmounts)
   useEffect(() => {
     if (!open) return;
     returnFocus.current = document.activeElement;
-    const onDown = (e: PointerEvent) => {
-      const t = e.target as Node;
-      if (ref.current?.contains(t) || anchor?.current?.contains(t)) return;
-      onClose();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.stopPropagation(); onClose(); }
-    };
-    const onBlurWindow = () => onClose();
-    document.addEventListener("pointerdown", onDown, true);
-    document.addEventListener("keydown", onKey, true);
-    window.addEventListener("blur", onBlurWindow);
-    window.addEventListener("resize", onBlurWindow);
     return () => {
-      document.removeEventListener("pointerdown", onDown, true);
-      document.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("blur", onBlurWindow);
-      window.removeEventListener("resize", onBlurWindow);
       const prev = returnFocus.current;
       if (prev instanceof HTMLElement && document.contains(prev) && !document.activeElement?.closest("[data-keep-focus]")) prev.focus?.({ preventScroll: true });
     };
-  }, [open, onClose, anchor]);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = () => onCloseRef.current();
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (ref.current?.contains(t) || anchor?.current?.contains(t)) return;
+      close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      // a field with something to cancel (data-escape-own) handles its own Escape first
+      if (e.key === "Escape" && !(e.target as Element | null)?.closest?.("[data-escape-own]")) { e.stopPropagation(); close(); }
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", close);
+    window.addEventListener("resize", close);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("blur", close);
+      window.removeEventListener("resize", close);
+    };
+  }, [open, anchor]);
 
   if (!open) return null;
   return createPortal(

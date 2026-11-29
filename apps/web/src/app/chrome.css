@@ -14,6 +14,9 @@
 .identity-pop__head { display: flex; align-items: center; gap: 12px; }
 .identity-pop__who { flex: 1; min-width: 0; display: grid; gap: 3px; }
 .identity-pop__name { display: flex; align-items: center; gap: 6px; color: var(--ink-3); border-radius: var(--r-xs); }
+.identity-pop__hint { font-size: 12px; color: var(--ink-3); margin-top: 3px; }
+.identity-pop__hint .linkish { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; font: inherit; }
+.identity-pop__input[aria-invalid="true"] { border-bottom-color: var(--warn); }
 .identity-pop__input { flex: 1; min-width: 0; border: 0; border-bottom: 1px dashed var(--line); background: transparent; font-family: var(--font-serif); font-size: 19px; font-weight: 500; color: var(--ink); padding: 1px 0; letter-spacing: -0.01em; }
 .identity-pop__input:hover { border-bottom-color: var(--ink-faint); }
 .identity-pop__input:focus { outline: none; border-bottom: 1px solid var(--accent); }

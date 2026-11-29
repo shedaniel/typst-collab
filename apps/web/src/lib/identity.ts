@@ -2,6 +2,8 @@ import { create } from "zustand";
 import { randomIdentity, AVATAR_ICONS, IDENTITY_COLORS, type ClientIdentity, type SessionInfo } from "@typst-collab/shared";
 
 const STORAGE_KEY = "typst-collab:identity";
+/** Display names: 1 to 32 characters. */
+export const NAME_MAX = 32;
 
 function readStored(): ClientIdentity | null {
   try {
@@ -43,7 +45,7 @@ export const useIdentity = create<IdentityState>((set, get) => ({
   identity: initial ?? randomIdentity(),
   ready: false,
   setName(name) {
-    const clean = name.trim().slice(0, 40);
+    const clean = name.trim().slice(0, NAME_MAX);
     if (!clean) return;
     const identity = { ...get().identity, name: clean };
     persist(identity);

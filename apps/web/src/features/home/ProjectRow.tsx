@@ -23,11 +23,13 @@ export function ProjectRow({ project, onChange, onDeleted }: Props) {
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(project.name);
   const inputRef = useRef<HTMLInputElement>(null);
+  const cancelled = useRef(false);
 
   useEffect(() => { if (renaming) { inputRef.current?.focus(); inputRef.current?.select(); } }, [renaming]);
 
   const commit = async () => {
     setRenaming(false);
+    if (cancelled.current) { cancelled.current = false; return; } // Escape: the blur that follows must not save
     const name = draft.trim();
     if (!name || name === project.name) { setDraft(project.name); return; }
     try {
@@ -56,7 +58,7 @@ export function ProjectRow({ project, onChange, onDeleted }: Props) {
           <input
             ref={inputRef} className="prow__rename" value={draft} aria-label="Project name" maxLength={80}
             onChange={(e) => setDraft(e.target.value)} onBlur={() => void commit()}
-            onKeyDown={(e) => { if (e.key === "Enter") void commit(); if (e.key === "Escape") { setDraft(project.name); setRenaming(false); } }}
+            onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === "Enter") void commit(); if (e.key === "Escape") { cancelled.current = true; setDraft(project.name); setRenaming(false); } }}
           />
         ) : (
           <HoverCard placement="bottom-start" content={<ProjectCard project={project} />}>
@@ -78,7 +80,7 @@ export function ProjectRow({ project, onChange, onDeleted }: Props) {
       <Menu
         open={menu.open} onClose={menu.close} anchor={menu.ref} placement="bottom-end"
         items={[
-          { id: "rename", label: "Rename", icon: <Pencil size={14} />, onSelect: () => { setDraft(project.name); setRenaming(true); } },
+          { id: "rename", label: "Rename", icon: <Pencil size={14} />, onSelect: () => { cancelled.current = false; setDraft(project.name); setRenaming(true); } },
           { id: "zip", label: "Download ZIP", icon: <Download size={14} />, onSelect: () => downloadUrl(exportUrl(project.id, "zip")) },
           { separator: true },
           { id: "delete", label: "Delete…", icon: <Trash2 size={14} />, danger: true, onSelect: () => void remove() },
