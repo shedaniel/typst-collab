@@ -35,7 +35,13 @@ export function authorize(deps: AuthorizeDeps, principal: Principal, action: Act
       ? deny(403, "setup_required", "This instance is not set up yet: sign in as the administrator and choose a new password.")
       : deny(403, "password_change_required", "You must choose a new password before continuing.");
   }
-  if (principal.kind === "guest") {
+  if (principal.kind === "token") {
+    // API tokens (MCP only): the owner's rights capped by scope; never administration; creating/deleting projects needs a write token without a project restriction
+    if (action === "admin") return deny(403, "forbidden", "API tokens cannot use administrator functions.");
+    if ((action === "project:create" || action === "project:delete" || action === "project:transfer") && (principal.tokenScope !== "write" || principal.tokenProjectId)) {
+      return deny(403, "forbidden", principal.tokenProjectId ? "This API token is restricted to one project." : "This API token is read-only.");
+    }
+  } else if (principal.kind === "guest") {
     // share-link guests: exactly the link's role on its project; no account-level actions unless a route opts in
     if (action === "authenticated") return opts.allowGuest ? { ok: true } : GUEST_FORBIDDEN;
     if (action === "project:create" || action === "admin") return GUEST_FORBIDDEN;

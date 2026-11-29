@@ -1,6 +1,5 @@
 import type { AppContext, CompileService, ProjectStore } from "../context";
 import { AppError, NotFoundError } from "../core/errors";
-import { sameAuthor } from "./roles";
 import type { AuthService } from "./service";
 import type { Action, Principal } from "./types";
 
@@ -55,10 +54,10 @@ export function scopedStore(auth: AuthService, principal: Principal, store: Proj
 
 /** Commenters resolve (and reopen) only threads they started. */
 async function commenterResolve(principal: Principal, store: ProjectStore, fn: (...a: unknown[]) => unknown, args: unknown[]) {
-  const [projectId, threadId] = args as [string, string];
+  const [projectId, threadId, , actor] = args as [string, string, boolean, { userId?: string; authorId?: string }];
   const t = (await store.listThreads(projectId, { includeResolved: true })).find((x) => x.id === threadId);
   if (!t) throw new NotFoundError("Thread not found");
-  if (!sameAuthor(t.author, principal)) throw new AppError(403, "forbidden", "You can only resolve threads you started.");
+  if (!(t.author.authorId && actor?.authorId ? t.author.authorId === actor.authorId : !!t.author.userId && t.author.userId === (actor?.userId ?? principal.userId))) throw new AppError(403, "forbidden", "You can only resolve threads you started.");
   return fn.apply(store, args);
 }
 

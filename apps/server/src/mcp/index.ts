@@ -3,7 +3,7 @@ import { AGENT_ICON, IDENTITY_COLORS, type ClientIdentity } from "@typst-collab/
 import type { Context } from "hono";
 import { authOf } from "../auth";
 import { scopedContext } from "../auth/scoped";
-import type { Principal } from "../auth/types";
+import { accountAgentIdentity } from "../auth/agents";
 import type { AppContext, Mount } from "../context";
 import { log } from "../core/log";
 import type { McpDeps } from "./helpers";
@@ -48,15 +48,6 @@ export function agentIdentity(ctx: AppContext, req: Request, server: unknown): C
   return { name, icon: AGENT_ICON, color, kind: "agent", ip: base.ip };
 }
 
-/**
- * accounts mode: the agent acts as the signed-in account (`<display name> (agent)`); client-supplied names / headers are not trusted.
- * (Per-token agent names and `agent:<userId>:<name>` author ids come with API tokens in P4.)
- */
-export function accountAgentIdentity(p: Principal): ClientIdentity {
-  const name = `${p.name} (agent)`;
-  return { name, icon: AGENT_ICON, color: IDENTITY_COLORS[hash(name) % IDENTITY_COLORS.length]!, kind: "agent", userId: p.userId, ip: p.identity.ip };
-}
-
 function publicBase(ctx: AppContext, req: Request): string {
   if (ctx.config.publicUrl) return ctx.config.publicUrl.replace(/\/+$/, "");
   const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
@@ -84,10 +75,16 @@ export const mount: Mount = (app, ctx) => {
     const principal = auth.principalOf(req, serverEnv);
     const accounts = auth.mode === "accounts";
     if (accounts) auth.require(principal, "authenticated"); // the route guard already did; keeps this handler safe on its own
-    const actor = accounts ? accountAgentIdentity(principal) : agentIdentity(ctx, req, serverEnv);
+    // accounts mode: the agent is named after the API token's label (never after headers or clientInfo) and works for the token's owner;
+    // a session cookie (browser debugging) gives "<display name> (agent)"
+    const actor = accounts ? (principal.kind === "token" ? principal.identity : accountAgentIdentity({ id: principal.userId!, displayName: principal.name }, null, principal.identity.ip)) : agentIdentity(ctx, req, serverEnv);
     if (!accounts) rememberClient(actor.ip, body);
     // accounts mode: tools only ever see (and may only change) what this account may; none mode: unrestricted as before
-    const deps: McpDeps = { ctx: accounts ? scopedContext(ctx, auth, principal) : ctx, actor, publicBase: publicBase(ctx, req) };
+    const restricted = principal.kind === "token" && principal.tokenProjectId ? await ctx.store.getProject(principal.tokenProjectId) : null;
+    const deps: McpDeps = {
+      ctx: accounts ? scopedContext(ctx, auth, principal) : ctx, actor, publicBase: publicBase(ctx, req),
+      scope: principal.kind === "token" ? principal.tokenScope : "write", restrictedProject: principal.kind === "token" && principal.tokenProjectId ? (restricted?.name ?? principal.tokenProjectId) : undefined,
+    };
 
     const server = createMcpServer(deps);
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

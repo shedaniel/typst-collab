@@ -57,6 +57,12 @@ const R: Record<string, Req> = {
   "GET /api/admin/users/:id/sessions": { path: (f) => `/api/admin/users/${f.uid}/sessions`, ok: [200] },
   "DELETE /api/admin/users/:id/sessions/:sid": { path: (f) => `/api/admin/users/${f.uid}/sessions/0000000000000000`, ok: [404] },
   "DELETE /api/admin/users/:id/sessions": { path: (f) => `/api/admin/users/${f.uid}/sessions`, ok: [200] },
+  "GET /api/account/tokens": { path: () => "/api/account/tokens", ok: [200] },
+  "POST /api/account/tokens": { path: () => "/api/account/tokens", json: () => ({ label: "matrix agent", scope: "read" }), ok: [201] },
+  "PATCH /api/account/tokens/:id": { path: () => "/api/account/tokens/nope", json: () => ({ label: "x" }), ok: [404] }, // reached the handler: not one of the caller's tokens
+  "DELETE /api/account/tokens/:id": { path: () => "/api/account/tokens/nope", ok: [404] },
+  "GET /api/admin/tokens": { path: () => "/api/admin/tokens", ok: [200] },
+  "DELETE /api/admin/tokens/:id": { path: () => "/api/admin/tokens/nope", ok: [404] },
   "GET /api/account/usage": { path: () => "/api/account/usage", ok: [200] },
   "GET /api/projects/:id/usage": { path: (f) => `${P(f)}/usage`, ok: [200] },
   "GET /api/admin/projects": { path: () => "/api/admin/projects?sort=size", ok: [200] },

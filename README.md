@@ -140,6 +140,8 @@ Everything is configured through environment variables; with Docker Compose put 
 | `MAX_WS_PER_IP` | `40` | Websocket connections per client address (set `TRUST_PROXY` correctly behind a proxy) |
 | `RATE_LIMIT_API_PER_MIN` | `600` | API requests per minute per account / guest / address |
 | `RATE_LIMIT_HEAVY_PER_MIN` | `30` | Compile / export / render requests per minute |
+| `RATE_LIMIT_MCP_PER_MIN` | `300` | `/mcp` requests per minute per API token |
+| `MAX_TOKENS_PER_USER` | `20` | Active API tokens per account |
 | `APP_MEM_LIMIT` | `2g` | Memory limit of the app container |
 | `MINIO_ROOT_USER` | `typstcollab` | MinIO root user (also used as the app's S3 access key by default). **Change it.** |
 | `MINIO_ROOT_PASSWORD` | `change-me-minio-secret` | MinIO root password (min. 8 chars). **Change it before first start.** |
@@ -198,12 +200,19 @@ Project fonts (the `fonts/` folder of a project) take precedence over the pack w
 
 ## Connecting AI agents (MCP)
 
-The server speaks MCP over Streamable HTTP at `http://HOST:3000/mcp` (no authentication with `AUTH_MODE=none`; a signed-in session in accounts mode). Tools cover projects, files (read / write / search / edit), assets, compile with diagnostics, **rendering pages to PNG so the agent can see the result**, PDF export links and versions. The in-app "Connect AI agent" dialog shows ready-to-copy snippets using `PUBLIC_URL`.
+The server speaks MCP over Streamable HTTP at `http://HOST:3000/mcp`. Tools cover projects, files (read / write / search / edit), assets, compile with diagnostics, **rendering pages to PNG so the agent can see the result**, PDF export links, versions and comments. The in-app "Connect AI agent" dialog shows ready-to-copy snippets using `PUBLIC_URL`.
+
+* **`AUTH_MODE=none`:** the endpoint is open; the agent's name comes from the client (`X-Collab-Name` header or the MCP `clientInfo`).
+* **Accounts mode:** every agent authenticates with a personal **API token**. Create one under *Account > API tokens* (or `POST /api/account/tokens`): choose a **label** (it becomes the agent's name, e.g. `claude-code (agent)`), a **scope** (`read`: reading, compiling and rendering only; `write`: everything your account may do), optionally **one project** to restrict it to, and an expiry. The `tcp_...` secret is shown **once**; revoke it any time. An agent can only do what its owner may do *right now* (remove someone from a project and their agents lose it at once), edits and comments are attributed to `<label> (agent)` with the owner shown next to the name, and the owner's storage quota is used. Admins can list and revoke everybody's tokens. Tokens only work on `/mcp` (not on the REST API) and are rate limited (`RATE_LIMIT_MCP_PER_MIN`).
 
 **Claude Code**
 
 ```bash
+# AUTH_MODE=none
 claude mcp add --transport http typst-collab http://HOST:3000/mcp
+
+# accounts mode (token from Account > API tokens)
+claude mcp add --transport http typst-collab http://HOST:3000/mcp --header "Authorization: Bearer tcp_XXXXXXXX"
 ```
 
 **Claude Desktop / Cursor / other clients** (JSON config; clients without native HTTP support can bridge with `mcp-remote`):
@@ -212,7 +221,8 @@ claude mcp add --transport http typst-collab http://HOST:3000/mcp
 {
   "mcpServers": {
     "typst-collab": {
-      "url": "http://HOST:3000/mcp"
+      "url": "http://HOST:3000/mcp",
+      "headers": { "Authorization": "Bearer tcp_XXXXXXXX" }
     }
   }
 }
@@ -223,11 +233,13 @@ claude mcp add --transport http typst-collab http://HOST:3000/mcp
   "mcpServers": {
     "typst-collab": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "http://HOST:3000/mcp", "--allow-http"]
+      "args": ["-y", "mcp-remote", "http://HOST:3000/mcp", "--allow-http", "--header", "Authorization: Bearer tcp_XXXXXXXX"]
     }
   }
 }
 ```
+
+(Without accounts mode drop the `headers` / `--header` parts.)
 
 ## Backup and restore
 

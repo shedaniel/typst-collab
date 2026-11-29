@@ -47,6 +47,7 @@ export function loadAuthConfig(env: Record<string, string | undefined>): AuthCon
     guestExport: bool(env.GUEST_EXPORT, true),
     usersCanInvite: bool(env.USERS_CAN_INVITE, false),
     maxLinksPerProject: posInt("MAX_LINKS_PER_PROJECT", env.MAX_LINKS_PER_PROJECT, 20),
+    maxTokensPerUser: posInt("MAX_TOKENS_PER_USER", env.MAX_TOKENS_PER_USER, 20),
     limits: {
       defaultUserStorageMb: limit("DEFAULT_USER_STORAGE_MB", env.DEFAULT_USER_STORAGE_MB, 1024),
       defaultUserMaxProjects: limit("DEFAULT_USER_MAX_PROJECTS", env.DEFAULT_USER_MAX_PROJECTS, 0),
@@ -59,6 +60,7 @@ export function loadAuthConfig(env: Record<string, string | undefined>): AuthCon
       maxWsPerIp: limit("MAX_WS_PER_IP", env.MAX_WS_PER_IP, 40),
       rateLimitApiPerMin: limit("RATE_LIMIT_API_PER_MIN", env.RATE_LIMIT_API_PER_MIN, 600),
       rateLimitHeavyPerMin: limit("RATE_LIMIT_HEAVY_PER_MIN", env.RATE_LIMIT_HEAVY_PER_MIN, 30),
+      rateLimitMcpPerMin: limit("RATE_LIMIT_MCP_PER_MIN", env.RATE_LIMIT_MCP_PER_MIN, 300),
     },
     hashCost: { memoryCost: 19456, timeCost: 2 },
   };

@@ -41,6 +41,7 @@ const TOKEN_PATHS: RegExp[] = [/^(\/api\/shares\/)[^/]+(\/join)$/, /^(\/api\/inv
 
 /** The request path as it may appear in logs: link and invite tokens are replaced by `:token`. */
 export function redactTokens(path: string): string {
+  if (/tcp_[A-Za-z0-9_-]{20,}/.test(path)) path = path.replace(/tcp_[A-Za-z0-9_-]{20,}/g, "tcp_:token"); // (an API token pasted into a URL)
   for (const re of TOKEN_PATHS) if (re.test(path)) return path.replace(re, "$1:token$2");
   return path;
 }

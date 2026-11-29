@@ -85,7 +85,7 @@ export class VersionsRepo {
   /** Latest agent-session baseline of `agentName` in the project (session id), if any. */
   latestAgentBaseline(projectId: string, agentName: string): string | null {
     const r = this.db.query<{ id: string }, [string, string]>(
-      "SELECT id FROM versions WHERE project_id = ? AND kind = 'agent' AND json_extract(author, '$.name') = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+      "SELECT id FROM versions WHERE project_id = ? AND kind = 'agent' AND COALESCE(json_extract(author, '$.authorId'), json_extract(author, '$.name')) = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
     ).get(projectId, agentName);
     return r?.id ?? null;
   }

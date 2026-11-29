@@ -4,6 +4,7 @@ import * as encoding from "lib0/encoding";
 import * as authProtocol from "y-protocols/auth";
 import * as syncProtocol from "y-protocols/sync";
 import * as Y from "yjs";
+import { getAssets, getFiles } from "@typst-collab/shared";
 import { applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness";
 import { YJS_MSG_AUTH, YJS_READ_ONLY_PREFIX, WS_CLOSE } from "@typst-collab/shared";
 import type { AuthService } from "../auth/service";
@@ -159,6 +160,26 @@ function addsContent(message: Uint8Array): boolean {
   } catch { return true; }
 }
 
+/** Keys of the text-file and asset maps (`f:<path>` / `a:<path>`); folders and packages do not count towards MAX_FILES_PER_PROJECT. */
+const entryKeys = (doc: Y.Doc): Set<string> => new Set([...getFiles(doc).keys()].map((k) => `f:${k}`).concat([...getAssets(doc).keys()].map((k) => `a:${k}`)));
+
+/**
+ * MAX_FILES_PER_PROJECT on the websocket. The update is applied first (so the sender's Yjs clock chain stays intact: later edits of that
+ * client are never held back by a missing update), then the entries it ADDED beyond the limit are removed again in a server transaction
+ * (broadcast to everybody, the sender included, so the new file vanishes from its tree) and the client gets the `file-limit` notice. Projects
+ * already above the limit are grandfathered: only updates that increase the count are reverted; editing text and removing files never are.
+ */
+function enforceFileLimit(docs: DocManager, l: LoadedDoc, g: { limit: number; before: Set<string> }, notify: () => void) {
+  const now = entryKeys(l.doc);
+  if (now.size <= g.limit || now.size <= g.before.size) return;
+  const added = [...now].filter((k) => !g.before.has(k));
+  if (!added.length) return;
+  docs.transact(l, "server", undefined, () => {
+    for (const k of added) (k.startsWith("f:") ? getFiles(l.doc) : getAssets(l.doc)).delete(k.slice(2));
+  }, { serverClient: true });
+  notify();
+}
+
 /**
  * y-websocket compatible endpoint: `new WebsocketProvider("<origin>/ws/yjs", projectId, doc)`.
  *
@@ -279,14 +300,18 @@ export function yjsWsHandlers(docs: DocManager, repo: ProjectsRepo, auth?: AuthS
               // viewers/commenters may read (sync step 1) but never write (step 2 / update): drop those and tell the client
               if (!access.canWrite && decoding.peekVarUint(dec) !== syncProtocol.messageYjsSyncStep1) { notice(access.role); break; }
               // the owner is out of space (110 %) / the document is full: edits that add content are dropped, deletions still work
+              let fileGuard: { limit: number; before: Set<string> } | null = null;
               if (accounts && auth && decoding.peekVarUint(dec) !== syncProtocol.messageYjsSyncStep1) {
                 const block = auth.limits.writeBlock(projectId, access.principal);
                 if (block && addsContent(new Uint8Array(evt.data as ArrayBuffer))) { quotaNotice(block); break; }
+                const limit = auth.limits.fileLimitFor(projectId, access.principal);
+                if (limit > 0) fileGuard = { limit, before: entryKeys(l.doc) };
               }
               const enc = encoding.createEncoder();
               encoding.writeVarUint(enc, MSG_SYNC);
               syncProtocol.readSyncMessage(dec, enc, l.doc, conn);
               if (encoding.length(enc) > 1) conn.send(encoding.toUint8Array(enc));
+              if (fileGuard) enforceFileLimit(docs, l, fileGuard, () => { auth!.limits.noteHit("file_limit", auth!.access.ownerOf(projectId) ?? null); quotaNotice("file-limit"); });
               break;
             }
             case MSG_AWARENESS: {

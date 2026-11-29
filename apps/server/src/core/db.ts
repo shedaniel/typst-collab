@@ -193,6 +193,12 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE invites ADD COLUMN created_at INTEGER;
   `,
+  // 7: API tokens for MCP agents (docs/AUTH.md section 9)
+  `
+  ALTER TABLE api_tokens ADD COLUMN expires_at INTEGER;
+  ALTER TABLE api_tokens ADD COLUMN last_used_ip TEXT;
+  CREATE INDEX api_tokens_user ON api_tokens(user_id, created_at);
+  `,
 ];
 
 export function openDb(path: string): Database {

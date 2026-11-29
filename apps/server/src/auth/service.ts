@@ -15,6 +15,8 @@ import { SessionsRepo, SESSION_TTL_MS, shortId, type ResolvedSession } from "./s
 import { InvitesRepo } from "./invites";
 import { SharesRepo } from "./shares";
 import { Limits } from "./limits";
+import { accountAgentIdentity } from "./agents";
+import { TokensRepo, TOKEN_PREFIX } from "./tokens-repo";
 import { hashToken } from "./tokens";
 import { Settings } from "./settings";
 import type { Action, AuthConfig, Decision, Principal, Resource } from "./types";
@@ -57,6 +59,7 @@ export class AuthService {
   readonly rates: RateWindow;
   /** Quotas, limits and connection caps (`auth/limits.ts`). */
   readonly limits: Limits;
+  readonly tokens: TokensRepo;
   private accessListeners = new Set<() => void>();
   private principals = new WeakMap<Request, Principal>();
   private cookies = new WeakMap<Request, PendingCookie>();
@@ -79,6 +82,7 @@ export class AuthService {
     this.invites = new InvitesRepo(o.db, this.now);
     this.rates = new RateWindow(this.now);
     this.limits = new Limits(this);
+    this.tokens = new TokensRepo(o.db, this.now);
   }
 
   // ------------------------------------------------------------------ live settings (admin settings override the env defaults)
@@ -200,6 +204,13 @@ export class AuthService {
       if (this.config.showIps !== "everyone") delete identity.ip;
       p = { kind: "anonymous-none", role: "admin", isAdmin: true, name: identity.name, ip, identity };
     } else {
+      const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
+      if (req.headers.has("authorization") && new URL(req.url).pathname === "/mcp") {
+        // API tokens authenticate `/mcp` only; everywhere else the header is ignored (a token is not a login)
+        p = (bearer && this.tokenPrincipal(bearer, ip)) || { ...this.anonymous(ip), tokenError: "invalid_token" as const };
+        this.principals.set(req, p);
+        return p;
+      }
       const token = readSessionCookie(req.headers.get("cookie"));
       const s = token ? this.sessions.resolve(token) : null;
       const found = s ? this.principalFromSession(s, ip) : null;
@@ -213,6 +224,21 @@ export class AuthService {
   }
 
   pendingCookie(req: Request): PendingCookie | undefined { return this.cookies.get(req); }
+
+  /** The principal behind an API token: the OWNER's current rights, capped by the token's scope and project restriction (see `roles.ts`). null = refused. */
+  private tokenPrincipal(secret: string, ip: string | undefined): Principal | null {
+    if (!secret.startsWith(TOKEN_PREFIX)) return null;
+    const row = this.tokens.byToken(secret);
+    if (!row || this.tokens.status(row) !== "active") return null;
+    const user = this.users.byId(row.user_id);
+    if (!user || user.disabled) return null;
+    const { first } = this.tokens.touch(row, ip);
+    if (first) this.audit.log({ kind: "token_first_use", actorUserId: user.id, ip, target: row.id, detail: { label: row.label, scope: row.scope } });
+    const identity = accountAgentIdentity({ id: user.id, displayName: user.display_name }, row.label, this.ipForIdentity(ip));
+    const restricted = this.setupRequired() ? "setup_required" : user.must_change_password ? "password_change_required" : undefined;
+    // an admin's token acts with that admin's own projects and memberships, never as "admin of everything"
+    return { kind: "token", userId: user.id, username: user.username, role: user.role, isAdmin: false, name: identity.name, ip, identity, tokenId: row.id, tokenScope: row.scope, tokenProjectId: row.project_id, ...(restricted ? { restricted } : {}) };
+  }
 
   private guestPrincipal(g: NonNullable<ResolvedSession["guest"]>, ip: string | undefined, sessionKey: string): Principal | null {
     const link = this.shares.byId(g.linkId);

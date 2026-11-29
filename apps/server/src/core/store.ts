@@ -148,11 +148,11 @@ export class ProjectStoreImpl implements ProjectStore {
    */
   private agentWrite<T>(l: LoadedDoc, actor: ClientIdentity | null | undefined, fn: () => T): T {
     if (actor?.kind !== "agent") return fn();
-    const key = `${l.id}\0${actor.name}`;
+    const key = `${l.id}\0${actor.authorId ?? actor.name}`;
     const now = Date.now();
     const last = this.agentLast.get(key) ?? this.activity.lastAt(l.id, actor);
     const before = this.snapshot(l);
-    let sessionId = now - last < AGENT_SESSION_IDLE_MS ? (this.agentSession.get(key) ?? this.versions.latestAgentBaseline(l.id, actor.name)) : null;
+    let sessionId = now - last < AGENT_SESSION_IDLE_MS ? (this.agentSession.get(key) ?? this.versions.latestAgentBaseline(l.id, actor.authorId ?? actor.name)) : null;
     let baseline: { version: VersionSummary; event: ActivityEvent } | null = null;
     if (!sessionId) {
       const version = this.versions.insert(l.id, { kind: "agent", label: `Before ${actor.name}`, author: actor, snapshot: before }, now);

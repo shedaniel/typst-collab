@@ -120,7 +120,7 @@ export class Limits {
 
   /** Create project / import / clone. `bytes` and `fileCount` are what the new project would contain (when known). */
   assertCanCreateProject(p: Principal, u: { kind: "create" | "import" | "clone"; bytes?: number; fileCount?: number }): void {
-    if (!this.enforced() || p.kind !== "user" || !p.userId || p.isAdmin) return;
+    if (!this.enforced() || (p.kind !== "user" && p.kind !== "token") || !p.userId || p.isAdmin) return;
     const v = this.values();
     const s = this.ownerState(p.userId);
     const what = u.kind === "create" ? "creating a project" : u.kind === "import" ? "importing this archive" : "copying this project";
@@ -234,6 +234,15 @@ export class Limits {
     return out;
   }
 
+  /** MAX_FILES_PER_PROJECT as it applies to this caller on this project (0 = not limited: admins, admin-owned projects, `none` mode). */
+  fileLimitFor(projectId: string, p: Principal): number {
+    if (!this.enforced() || p.isAdmin) return 0;
+    const ownerId = this.auth.access.ownerOf(projectId);
+    if (!ownerId || this.forUser(ownerId).admin) return 0;
+    const limit = this.values().maxFilesPerProject;
+    return limit;
+  }
+
   /** Websocket updates that ADD content (not pure deletions) are dropped while this returns a reason. */
   writeBlock(projectId: string, p: Principal): "quota-exceeded" | "doc-too-large" | "project-size-limit" | null {
     if (!this.enforced() || p.isAdmin) return null;
@@ -278,7 +287,7 @@ export class Limits {
   /** The key a principal is counted under for per-user caps. */
   userKey(p: Principal): string | undefined { return p.isAdmin ? undefined : p.userId ?? (p.sessionKey ? `g:${p.sessionKey}` : undefined); } // admins are exempt
   /** The key a principal is rate limited under. */
-  rateKey(p: Principal): string { return p.userId ? `u:${p.userId}` : p.sessionKey ? `g:${p.sessionKey}` : `ip:${p.ip ?? "unknown"}`; }
+  rateKey(p: Principal): string { return p.tokenId ? `t:${p.tokenId}` : p.userId ? `u:${p.userId}` : p.sessionKey ? `g:${p.sessionKey}` : `ip:${p.ip ?? "unknown"}`; }
 
   // ------------------------------------------------------------------ aggregated "limit hit" audit
 

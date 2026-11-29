@@ -9,6 +9,7 @@ import { mountAdminRoutes } from "../auth/admin";
 import { mountAuthRoutes } from "../auth/routes";
 import { AuthService } from "../auth/service";
 import { mountSharingRoutes } from "../auth/sharing";
+import { mountTokenRoutes } from "../auth/tokens-routes";
 import { mountUsageRoutes } from "../auth/usage-routes";
 import { apiRateLimit, buildCsp, inlineScriptHashes, originMiddleware, principalMiddleware, routeGuard, securityHeaders } from "../auth/middleware";
 import { ipRedaction, redactTokens } from "../auth/redact";
@@ -133,6 +134,7 @@ export async function createApp(opts: CoreOptions) {
   mountAdminRoutes(app, auth);
   mountSharingRoutes(app, auth, store);
   mountUsageRoutes(app, auth, store);
+  mountTokenRoutes(app, auth, store);
   mountRest(app, ctx, store);
   mountThreads(app, ctx, store);
   mountActivity(app, store, { auth });

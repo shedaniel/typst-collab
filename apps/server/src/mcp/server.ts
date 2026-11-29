@@ -1,7 +1,7 @@
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { guessMime, isTextPath, normalizePath } from "@typst-collab/shared";
 import pkg from "../../package.json";
-import { resolveProject, type McpDeps } from "./helpers";
+import { resolveProject, serverDeps, type McpDeps } from "./helpers";
 import { registerAssetTools } from "./tools-assets";
 import { registerChangeTools } from "./tools-changes";
 import { registerCommentTools } from "./tools-comments";
@@ -19,7 +19,12 @@ const encodePath = (path: string) => path.split("/").map(encodeURIComponent).joi
 
 /** One server per HTTP request (stateless mode); `deps.actor` is whoever sent that request. */
 export function createMcpServer(deps: McpDeps): McpServer {
-  const server = new McpServer({ name: "typst-collab", version: pkg.version }, { instructions: SERVER_INSTRUCTIONS });
+  const notes = [
+    deps.scope === "read" ? "This API token is READ-ONLY: only reading tools are available (no edits, comments, uploads or version changes)." : "",
+    deps.restrictedProject ? `This API token is restricted to the project "${deps.restrictedProject}": other projects do not exist for you, and projects cannot be created or deleted.` : "",
+  ].filter(Boolean);
+  const server = new McpServer({ name: "typst-collab", version: pkg.version }, { instructions: notes.length ? `${SERVER_INSTRUCTIONS}\n${notes.join("\n")}` : SERVER_INSTRUCTIONS });
+  serverDeps.set(server, deps);
 
   registerProjectTools(server, deps);
   registerFileTools(server, deps);

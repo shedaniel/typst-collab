@@ -34,13 +34,23 @@ export class ProjectAccessRepo {
    */
   projectRole(p: Principal, projectId: string): RoleInfo | null {
     if (p.kind === "guest") return p.linkProjectId === projectId && p.linkRole ? { role: p.linkRole, viaAdmin: false } : null; // exactly the link's role
+    if (p.kind === "token") {
+      // the owner's CURRENT rights (removing the account's access removes the agent's), intersected with the token: one project at most, read-only = viewer
+      if (!p.userId || (p.tokenProjectId && p.tokenProjectId !== projectId)) return null;
+      const own = this.userRole(p.userId, false, projectId);
+      return own && p.tokenScope === "read" ? { role: "viewer", viaAdmin: false } : own;
+    }
     if (p.kind !== "user" || !p.userId) return null;
+    return this.userRole(p.userId, p.isAdmin, projectId);
+  }
+
+  private userRole(userId: string, isAdmin: boolean, projectId: string): RoleInfo | null {
     const owner = this.ownerOf(projectId);
-    if (owner === undefined) return p.isAdmin ? { role: "owner", viaAdmin: true } : null;
-    if (owner === p.userId) return { role: "owner", viaAdmin: false };
-    const m = this.memberRole(projectId, p.userId);
+    if (owner === undefined) return isAdmin ? { role: "owner", viaAdmin: true } : null;
+    if (owner === userId) return { role: "owner", viaAdmin: false };
+    const m = this.memberRole(projectId, userId);
     if (m) return { role: m, viaAdmin: false };
-    return p.isAdmin ? { role: "owner", viaAdmin: true } : null;
+    return isAdmin ? { role: "owner", viaAdmin: true } : null;
   }
 
   /** Roles on every project the user can see (admins: all, as owner-equivalent). */
@@ -50,11 +60,13 @@ export class ProjectAccessRepo {
       if (p.linkProjectId && p.linkRole) out.set(p.linkProjectId, { role: p.linkRole, viaAdmin: false, ownerId: this.ownerOf(p.linkProjectId) ?? null });
       return out;
     }
-    if (p.kind !== "user" || !p.userId) return out;
+    if ((p.kind !== "user" && p.kind !== "token") || !p.userId) return out;
     const members = new Map(this.db.query<{ project_id: string; role: MemberRole }, [string]>("SELECT project_id, role FROM project_members WHERE user_id = ?").all(p.userId).map((r) => [r.project_id, r.role]));
     for (const r of this.db.query<{ id: string; owner_id: string | null }, []>("SELECT id, owner_id FROM projects").all()) {
-      if (r.owner_id === p.userId) out.set(r.id, { role: "owner", viaAdmin: false, ownerId: r.owner_id });
-      else if (members.has(r.id)) out.set(r.id, { role: members.get(r.id)!, viaAdmin: false, ownerId: r.owner_id });
+      if (p.kind === "token" && p.tokenProjectId && p.tokenProjectId !== r.id) continue;
+      const cap = (role: ProjectRole): ProjectRole => (p.kind === "token" && p.tokenScope === "read" ? "viewer" : role);
+      if (r.owner_id === p.userId) out.set(r.id, { role: cap("owner"), viaAdmin: false, ownerId: r.owner_id });
+      else if (members.has(r.id)) out.set(r.id, { role: cap(members.get(r.id)!), viaAdmin: false, ownerId: r.owner_id });
       else if (p.isAdmin) out.set(r.id, { role: "owner", viaAdmin: true, ownerId: r.owner_id });
     }
     return out;

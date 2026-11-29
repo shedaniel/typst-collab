@@ -92,6 +92,9 @@ export interface ClientIdentity {
   authorId?: string;
   /** Share-link guest (no account). */
   guest?: boolean;
+  /** Agents (kind "agent", accounts mode): the account the agent works for. */
+  ownerId?: string;
+  ownerName?: string;
   /** Guests only: id of the guest session that wrote this (non-secret). "Is this my comment?" for guests compares this, never the display name. */
   sessionId?: string;
 }

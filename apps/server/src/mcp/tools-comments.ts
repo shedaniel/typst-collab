@@ -23,16 +23,18 @@ export interface ThreadStats {
 export function threadStats(t: ThreadInfo, me: string): ThreadStats {
   const msgs = t.messages;
   const last = msgs.at(-1);
+  /** `me` is the agent's author id (accounts mode: `agent:<owner>:<name>`) or its name (`none` mode / authors without a stamped id). */
+  const isMe = (a: { name?: string; authorId?: string } | null | undefined) => (a?.authorId ? a.authorId === me : a?.name === me);
   let mine = -1;
-  msgs.forEach((m, i) => { if (m.author?.name === me) mine = i; });
-  const newSinceMine = msgs.slice(mine + 1).filter((m) => m.author?.name !== me).length;
-  const lastBy = last?.author?.name ?? t.author?.name;
+  msgs.forEach((m, i) => { if (isMe(m.author)) mine = i; });
+  const newSinceMine = msgs.slice(mine + 1).filter((m) => !isMe(m.author)).length;
+  const lastAuthor = last?.author ?? t.author;
   return {
     count: msgs.length,
     last: last ? { name: last.author?.name ?? "unknown", at: last.editedAt ?? last.createdAt } : null,
     newSinceMine,
     wroteHere: mine >= 0,
-    needsResponse: !t.resolved && lastBy !== me,
+    needsResponse: !t.resolved && !isMe(lastAuthor),
     lastActivity: Math.max(t.createdAt, ...msgs.map((m) => m.editedAt ?? m.createdAt)),
   };
 }
@@ -125,7 +127,7 @@ export function registerCommentTools(server: McpServer, deps: McpDeps): void {
     annotations: { readOnlyHint: true },
   }, async ({ project: ref, file, includeResolved, needsResponse, unreadOnly, since }) => {
     const p = await resolveProject(deps.ctx, ref);
-    const me = deps.actor.name;
+    const me = deps.actor.authorId ?? deps.actor.name;
     let ts: number | undefined;
     if (since !== undefined) {
       ts = typeof since === "number" ? since : /^\d+$/.test(since) ? Number(since) : Date.parse(since);
@@ -141,7 +143,7 @@ export function registerCommentTools(server: McpServer, deps: McpDeps): void {
     const need = threads.filter((t) => threadStats(t, me).needsResponse).length;
     const orphaned = threads.filter((t) => t.orphaned).length;
     const summary = [need && `${need} need${need === 1 ? "s" : ""} your response`, orphaned && `${orphaned} with lost anchor`].filter(Boolean).join(", ");
-    return `${threads.length} thread${threads.length === 1 ? "" : "s"}${filters ? ` ${filters}` : ""} in "${p.name}"${summary ? ` (${summary})` : ""}; you are ${me}:\n\n${threads.map((t) => formatThread(t, me)).join("\n\n")}`;
+    return `${threads.length} thread${threads.length === 1 ? "" : "s"}${filters ? ` ${filters}` : ""} in "${p.name}"${summary ? ` (${summary})` : ""}; you are ${deps.actor.name}:\n\n${threads.map((t) => formatThread(t, me)).join("\n\n")}`;
   });
 
   defineTool(server, "add_comment", {
@@ -173,7 +175,7 @@ export function registerCommentTools(server: McpServer, deps: McpDeps): void {
     const { from, to } = anchorRange(content, file, a);
     const t = await store.createThread(p.id, { kind, file, from, to, text: a.text, replacement: a.replacement }, deps.actor);
     announce(deps, p.id, file);
-    return `Added ${kind} ${t.id}:\n${formatThread(t, deps.actor.name)}`;
+    return `Added ${kind} ${t.id}:\n${formatThread(t, deps.actor.authorId ?? deps.actor.name)}`;
   });
 
   defineTool(server, "reply_to_comment", {
@@ -184,7 +186,7 @@ export function registerCommentTools(server: McpServer, deps: McpDeps): void {
     const p = await resolveProject(deps.ctx, ref);
     const t = await store.replyThread(p.id, id, text, deps.actor);
     announce(deps, p.id, t.anchor.file);
-    return `Replied to ${id}:\n${formatThread(t, deps.actor.name)}`;
+    return `Replied to ${id}:\n${formatThread(t, deps.actor.authorId ?? deps.actor.name)}`;
   });
 
   defineTool(server, "resolve_comment", {
@@ -234,7 +236,7 @@ export function registerCommentTools(server: McpServer, deps: McpDeps): void {
     const { from, to } = anchorRange(content, file, a);
     const t = await store.reanchorThread(p.id, id, { file, from, to }, deps.actor);
     announce(deps, p.id, file);
-    return `Re-anchored ${id}:\n${formatThread(t, deps.actor.name)}`;
+    return `Re-anchored ${id}:\n${formatThread(t, deps.actor.authorId ?? deps.actor.name)}`;
   });
 
   defineTool(server, "get_activity", {

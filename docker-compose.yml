@@ -83,6 +83,8 @@ services:
       MAX_WS_PER_IP: "${MAX_WS_PER_IP:-40}"
       RATE_LIMIT_API_PER_MIN: "${RATE_LIMIT_API_PER_MIN:-600}"
       RATE_LIMIT_HEAVY_PER_MIN: "${RATE_LIMIT_HEAVY_PER_MIN:-30}"
+      RATE_LIMIT_MCP_PER_MIN: "${RATE_LIMIT_MCP_PER_MIN:-300}"
+      MAX_TOKENS_PER_USER: "${MAX_TOKENS_PER_USER:-20}"
     volumes:
       - app-data:/data
     depends_on:

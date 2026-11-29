@@ -24,6 +24,8 @@ export interface AuthConfig {
   usersCanInvite: boolean;
   /** Active share links per project (env MAX_LINKS_PER_PROJECT, default 20). */
   maxLinksPerProject: number;
+  /** Active API tokens per account (env MAX_TOKENS_PER_USER, default 20). */
+  maxTokensPerUser: number;
   /** Quotas and limits (docs/AUTH.md section 10). `0` = unlimited. Admin settings override the defaults at runtime. */
   limits: LimitsConfig;
   /** argon2id cost (OWASP: 19 MiB, t=2). Lowered by tests only. */
@@ -54,6 +56,11 @@ export interface Principal {
   /** `sessions.id_hash` of the session that authenticated this principal (re-validation of long-lived connections). */
   sessionKey?: string;
   restricted?: Restriction;
+  /** API tokens (kind `token`, `/mcp` only): the token id, its scope, an optional single-project restriction and why a presented token was refused. */
+  tokenId?: string;
+  tokenScope?: "read" | "write";
+  tokenProjectId?: string | null;
+  tokenError?: "invalid_token";
   /** Share-link guests: the link, its project and the role it grants. */
   linkId?: string;
   linkProjectId?: string;
@@ -86,4 +93,6 @@ export interface LimitsConfig {
   /** General API requests per minute per principal / expensive routes (compile, export, render) per minute. */
   rateLimitApiPerMin: number;
   rateLimitHeavyPerMin: number;
+  /** `/mcp` requests per minute per API token (or per account when the cookie is used). */
+  rateLimitMcpPerMin: number;
 }

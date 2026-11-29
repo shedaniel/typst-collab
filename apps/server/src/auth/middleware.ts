@@ -45,7 +45,7 @@ export function originMiddleware(auth: AuthService): MiddlewareHandler {
     const origin = req.headers.get("origin");
     if (origin !== null) {
       if (!originAllowed(origin, req, auth.config, auth.publicUrl)) return err(c, 403, "bad_origin", "Cross-origin request refused.");
-    } else if (hasSessionCookie(req.headers.get("cookie"))) {
+    } else if (hasSessionCookie(req.headers.get("cookie")) && !/^Bearer\s+tcp_/i.test(req.headers.get("authorization") ?? "")) { // (non-browser MCP clients send a Bearer token and no Origin)
       const site = req.headers.get("sec-fetch-site");
       if (site !== "same-origin" && site !== "none") return err(c, 403, "origin_required", "This request must include an Origin header.");
     }
@@ -104,11 +104,12 @@ export function securityHeaders(auth: AuthService, csp: string): MiddlewareHandl
  */
 export function apiRateLimit(auth: AuthService): MiddlewareHandler {
   return async (c, next) => {
-    const max = auth.config.limits.rateLimitApiPerMin;
-    if (max <= 0 || !(c.req.path.startsWith("/api/") || c.req.path === "/mcp") || c.req.path === "/api/health") return next();
+    const mcp = c.req.path === "/mcp";
+    const max = mcp ? auth.config.limits.rateLimitMcpPerMin : auth.config.limits.rateLimitApiPerMin;
+    if (max <= 0 || !(c.req.path.startsWith("/api/") || mcp) || c.req.path === "/api/health") return next();
     const p = c.get("principal");
     const key = auth.limits.rateKey(p);
-    const r = auth.rates.hit(`api:${key}`, max, 60_000);
+    const r = auth.rates.hit(`${mcp ? "mcp" : "api"}:${key}`, max, 60_000);
     c.header("x-ratelimit-limit", String(max));
     if (!r.ok) {
       c.header("x-ratelimit-remaining", "0");
@@ -141,11 +142,16 @@ export function routeGuard(auth: AuthService): MiddlewareHandler {
       case "ws":
         return next(); // decided in the upgrade handler (close codes 4401/4403/4404)
       case "mcp": {
+        // `Authorization: Bearer tcp_...` (API token) or, for browser debugging, a session cookie
+        if (principal.tokenError) {
+          c.header("www-authenticate", 'Bearer realm="typst-collab", error="invalid_token"');
+          return err(c, 401, "invalid_token", "The API token is invalid, revoked or expired, or its account is disabled. Create a new one under Account > API tokens.");
+        }
         if (principal.restricted) return deny(c, auth.authorize(principal, "authenticated"));
         if (principal.kind === "guest") return err(c, 403, "guest_forbidden", "MCP is not available to share-link guests.");
-        if (principal.kind !== "user") {
+        if (principal.kind !== "user" && principal.kind !== "token") {
           c.header("www-authenticate", 'Bearer realm="typst-collab"');
-          return err(c, 401, "unauthenticated", "MCP needs an authenticated account. API tokens (Authorization: Bearer tcp_...) arrive in a later release; until then only a browser session cookie is accepted.");
+          return err(c, 401, "unauthenticated", "MCP needs an API token: send `Authorization: Bearer tcp_...` (create one under Account > API tokens).");
         }
         return next();
       }

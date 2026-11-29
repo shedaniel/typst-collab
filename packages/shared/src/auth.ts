@@ -296,3 +296,22 @@ export const YJS_MSG_AUTH = 2;
 export const YJS_READ_ONLY_PREFIX = "read-only:";
 /** Websocket close codes the server uses for auth failures (Yjs and LSP sockets). */
 export const WS_CLOSE = { unauthenticated: 4401, forbidden: 4403, notFound: 4404, tooManyConnections: 4429 } as const;
+
+export type TokenScope = "read" | "write";
+
+/** An API token for MCP agents (the secret itself is shown once, at creation). */
+export interface ApiTokenInfo {
+  id: string;
+  /** 1-40 characters; the agent shows up as "<label> (agent)". */
+  label: string;
+  scope: TokenScope;
+  projectId: string | null;
+  projectName: string | null;
+  createdAt: number;
+  expiresAt: number | null;
+  lastUsedAt: number | null;
+  lastUsedIp: string | null;
+  revokedAt: number | null;
+  status: "active" | "expired" | "revoked";
+}
+export interface AdminTokenInfo extends ApiTokenInfo { userId: string; username: string; displayName: string }
