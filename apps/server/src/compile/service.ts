@@ -1,0 +1,141 @@
+import { mkdtemp, readdir, readFile, rm, mkdir } from "node:fs/promises";
+import { availableParallelism, tmpdir } from "node:os";
+import { join } from "node:path";
+import { normalizePath, type CompileResult, type Diagnostic } from "@typst-collab/shared";
+import type { AppContext, CompileOptions, CompileOutput, CompileService, WorkspaceLease } from "../context";
+import { NotFoundError, ValidationError } from "../core/errors";
+import { parseDiagnostics } from "./diagnostics";
+import { exec } from "./exec";
+import { Coalescer, Semaphore } from "./sync";
+
+export const COMPILE_TIMEOUT_MS = 30_000;
+const DEFAULT_PPI = 144;
+const MAX_PPI = 600;
+const MAX_DIAGNOSTICS = 200;
+const MAX_PAGES = 200;
+
+const versions = new Map<string, Promise<string | null>>();
+
+/** Version of the configured typst binary (e.g. "0.15.1"), or null when it cannot be executed. Cached per binary. */
+export function typstVersion(bin = "typst"): Promise<string | null> {
+  let v = versions.get(bin);
+  if (!v) {
+    v = exec(bin, ["--version"], { cwd: tmpdir(), timeoutMs: 5000, maxBytes: 4096 }).then(
+      (r) => (r.code === 0 ? (/(\d+\.\d+\.\d+\S*)/.exec(r.stdout.toString("utf8"))?.[1] ?? null) : null),
+      () => null,
+    );
+    versions.set(bin, v);
+  }
+  return v;
+}
+
+const MIME = { pdf: "application/pdf", png: "image/png", svg: "image/svg+xml" } as const;
+
+function pageSpec(pages: number[]): string {
+  const sorted = [...new Set(pages)].sort((a, b) => a - b);
+  if (sorted.length > MAX_PAGES) throw new ValidationError(`At most ${MAX_PAGES} pages can be exported at once`);
+  if (sorted.some((p) => !Number.isInteger(p) || p < 1)) throw new ValidationError("Page numbers are 1-based integers");
+  return sorted.join(",");
+}
+
+function clampPpi(ppi: number | undefined): number {
+  return ppi !== undefined && Number.isFinite(ppi) ? Math.min(MAX_PPI, Math.max(10, Math.round(ppi))) : DEFAULT_PPI;
+}
+
+function pdfPageCount(pdf: Uint8Array): number | undefined {
+  // Typst writes the page tree root as `<</Type/Pages/Count N/Kids[...]`; outlines also carry /Count, so anchor on /Type/Pages.
+  const head = Buffer.from(pdf.buffer, pdf.byteOffset, Math.min(pdf.byteLength, 8192)).toString("latin1");
+  const m = /\/Type\s*\/Pages\s*\/Count\s+(\d+)/.exec(head);
+  return m ? Number(m[1]) : undefined;
+}
+
+export function createCompileService(ctx: Pick<AppContext, "config" | "store">): CompileService {
+  const { config, store } = ctx;
+  const limiter = new Semaphore(Math.max(2, Math.min(4, availableParallelism())));
+  const coalescer = new Coalescer<CompileOutput>();
+  const packageDir = join(config.packageCacheDir, "typst");
+
+  async function runTypst(lease: WorkspaceLease, main: string, opts: CompileOptions | null): Promise<CompileOutput> {
+    const out = await mkdtemp(join(tmpdir(), "typst-collab-"));
+    const started = performance.now();
+    try {
+      const format = opts?.format ?? "pdf";
+      const template = format === "pdf" ? "out.pdf" : `page-{p}-of-{t}.${format}`;
+      const args = [
+        "compile", "--root", ".", "--font-path", "fonts", "--diagnostic-format", "human", "--format", format,
+      ];
+      if (format === "png") args.push("--ppi", String(clampPpi(opts?.ppi)));
+      if (format !== "pdf" && opts?.pages?.length) args.push("--pages", pageSpec(opts.pages));
+      args.push(main, join(out, template));
+
+      await mkdir(packageDir, { recursive: true });
+      const run = await exec(config.typstBin, args, {
+        cwd: lease.dir,
+        timeoutMs: COMPILE_TIMEOUT_MS,
+        env: {
+          ...process.env,
+          NO_COLOR: "1",
+          TYPST_PACKAGE_CACHE_PATH: packageDir,
+          TYPST_PACKAGE_PATH: packageDir,
+        },
+      });
+
+      const diagnostics = parseDiagnostics(run.stderr).slice(0, MAX_DIAGNOSTICS);
+      const scrub = (d: Diagnostic): Diagnostic => ({ ...d, message: d.message.replaceAll(`${lease.dir}/`, "") });
+      const hasError = diagnostics.some((d) => d.severity === "error");
+      const failed = run.code !== 0;
+      if (run.timedOut) {
+        diagnostics.unshift({ file: null, line: 1, column: 1, severity: "error", message: `Compilation timed out after ${COMPILE_TIMEOUT_MS / 1000}s` });
+      } else if (failed && !hasError) {
+        diagnostics.unshift({ file: null, line: 1, column: 1, severity: "error", message: run.stderr.trim().slice(0, 2000) || `typst exited with code ${run.code}` });
+      }
+      const result: CompileResult = { ok: !failed, diagnostics: diagnostics.map(scrub), durationMs: Math.round(performance.now() - started) };
+      if (failed) return { result, files: undefined };
+
+      const names = await readdir(out);
+      const files: { name: string; mime: string; data: Uint8Array }[] = [];
+      for (const name of names.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))) {
+        const data = new Uint8Array(await readFile(join(out, name)));
+        const page = /^page-(\d+)-of-(\d+)\./.exec(name);
+        if (page) result.pageCount = Number(page[2]);
+        else result.pageCount = pdfPageCount(data);
+        files.push({ name: page ? `page-${page[1]}.${format}` : "output.pdf", mime: MIME[format], data });
+      }
+      return { result, files: opts ? files : undefined };
+    } finally {
+      await rm(out, { recursive: true, force: true });
+    }
+  }
+
+  async function resolveMain(projectId: string, main?: string): Promise<string> {
+    const project = await store.getProject(projectId);
+    if (!project) throw new NotFoundError(`Project "${projectId}" not found`);
+    try {
+      return normalizePath(main ?? project.mainFile);
+    } catch (e) {
+      throw new ValidationError((e as Error).message);
+    }
+  }
+
+  function job(projectId: string, main: string, opts: CompileOptions | null): Promise<CompileOutput> {
+    const key = `${projectId}\0${main}\0${opts ? JSON.stringify([opts.format, opts.pages, opts.ppi]) : "check"}`;
+    return coalescer.run(key, async () => {
+      const lease = await store.acquireWorkspace(projectId);
+      try {
+        await lease.flush();
+        return await limiter.run(() => runTypst(lease, main, opts));
+      } finally {
+        lease.release();
+      }
+    });
+  }
+
+  return {
+    async compile(projectId, opts) {
+      return job(projectId, await resolveMain(projectId, opts.main), opts);
+    },
+    async check(projectId, main) {
+      return (await job(projectId, await resolveMain(projectId, main), null)).result;
+    },
+  };
+}
