@@ -40,6 +40,7 @@ export function ProjectSearch({ session }: { session: CollabSession }) {
     let t = 0;
     const bump = () => { window.clearTimeout(t); t = window.setTimeout(() => setTick((n) => n + 1), 250); };
     files.observeDeep(bump);
+    bump(); // updates that landed before we subscribed (another tab, a fast sync)
     return () => { files.unobserveDeep(bump); window.clearTimeout(t); };
   }, [session]);
 

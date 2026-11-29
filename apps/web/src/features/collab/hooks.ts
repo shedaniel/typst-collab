@@ -25,6 +25,9 @@ function useYVersion(types: Y.AbstractType<any>[], deep = false) {
   useEffect(() => {
     const bump = () => setV((n) => n + 1);
     for (const t of types) deep ? t.observeDeep(bump) : t.observe(bump);
+    // Anything applied between this render and now (a BroadcastChannel update from another tab, a fast websocket
+    // sync) happened before we were listening: re-read once so the view is never stuck on a stale, empty state.
+    bump();
     return () => { for (const t of types) deep ? t.unobserveDeep(bump) : t.unobserve(bump); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, types);

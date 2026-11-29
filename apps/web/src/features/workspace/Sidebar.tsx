@@ -1,7 +1,7 @@
 import { BookMarked, FolderTree, ListTree, MessageSquare, Search } from "lucide-react";
 import type { ProjectSummary } from "@typst-collab/shared";
 import type { CollabSession } from "~/features/collab/session";
-import { useCollaborators, useMainFile, useProjectEntries } from "~/features/collab/hooks";
+import { useCollaborators, useConnection, useMainFile, useProjectEntries } from "~/features/collab/hooks";
 import { FileTree } from "~/features/files/FileTree";
 import { FontsSection } from "~/features/files/FontsSection";
 import { ProjectSearch } from "~/features/search/ProjectSearch";
@@ -27,6 +27,7 @@ export function Sidebar({ project, session }: { project: ProjectSummary; session
   const entries = useProjectEntries(session);
   const mainFile = useMainFile(session);
   const people = useCollaborators(session);
+  const { synced } = useConnection(session);
 
   return (
     <aside className="sidebar" aria-label="Project sidebar">
@@ -40,7 +41,7 @@ export function Sidebar({ project, session }: { project: ProjectSummary; session
       <ErrorBoundary scope="This panel">
         {tab === "files" && (
           <>
-            <FileTree projectId={project.id} entries={entries} mainFile={mainFile} collaborators={people} />
+            <FileTree projectId={project.id} entries={entries} mainFile={mainFile} collaborators={people} loading={!synced && entries.length === 0} />
             <FontsSection projectId={project.id} entries={entries} />
           </>
         )}

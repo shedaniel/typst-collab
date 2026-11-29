@@ -25,6 +25,8 @@ interface Props {
   entries: TreeEntry[];
   mainFile: string;
   collaborators: Collaborator[];
+  /** The project has not synced yet: an empty tree means "not here yet", not "no files". */
+  loading?: boolean;
 }
 
 type Editing = { mode: "rename"; path: string } | { mode: "file" | "folder"; parent: string } | null;
@@ -32,7 +34,7 @@ interface Row { node: TreeNode; depth: number }
 
 const DRAG_TYPE = "application/x-typst-collab-path";
 
-export function FileTree({ projectId, entries, mainFile, collaborators }: Props) {
+export function FileTree({ projectId, entries, mainFile, collaborators, loading = false }: Props) {
   const { active, collapsed, open, toggleDir } = useWorkspace();
   const [editing, setEditing] = useState<Editing>(null);
   const [focused, setFocused] = useState<string | null>(null);
@@ -265,7 +267,12 @@ export function FileTree({ projectId, entries, mainFile, collaborators }: Props)
             </div>
           );
         })}
-        {rows.length === 0 && !editing && (
+        {rows.length === 0 && !editing && loading && (
+          <div className="ftree__loading" aria-busy="true" aria-label="Loading files">
+            {[62, 48, 70].map((w, i) => <div key={i} className="skeleton" style={{ width: `${w}%` }} />)}
+          </div>
+        )}
+        {rows.length === 0 && !editing && !loading && (
           <div className="ftree__empty">
             <p>No files yet.</p>
             <button type="button" className="btn btn--sm" onClick={() => startCreate("file", "")}>Create main.typ</button>

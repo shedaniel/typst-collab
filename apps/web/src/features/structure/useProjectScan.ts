@@ -13,6 +13,7 @@ export function useProjectScan(session: CollabSession): ProjectScan {
     let timer = 0;
     const bump = () => { window.clearTimeout(timer); timer = window.setTimeout(() => setVersion((v) => v + 1), 350); };
     files.observeDeep(bump);
+    bump(); // updates that landed before we subscribed (another tab, a fast sync)
     return () => { window.clearTimeout(timer); files.unobserveDeep(bump); };
   }, [session]);
 
