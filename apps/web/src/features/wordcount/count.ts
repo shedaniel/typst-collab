@@ -33,6 +33,47 @@ export function countRun(text: string, cjk: boolean): Counts {
   return { words, chars, charsNoSpace: text.replace(/\s/g, "").length };
 }
 
+export interface Span { from: number; to: number }
+
+/** Spans of the words of one prose run, offset by `base`: one per CJK character (when `cjk`), one per other word. Same rules as `countRun`. */
+function runSpans(text: string, base: number, cjk: boolean, out: Span[]) {
+  if (cjk) {
+    for (const m of text.matchAll(CJK)) out.push({ from: base + m.index!, to: base + m.index! + m[0].length });
+    text = text.replace(CJK, " "); // BMP characters: offsets stay put
+  }
+  for (const m of text.matchAll(WORD)) out.push({ from: base + m.index!, to: base + m.index! + m[0].length });
+}
+
+/**
+ * Where the counted words are: exactly the words `countSource` counts (same tokenizer, same exclusions), as [from, to) offsets
+ * into `text`, in order. The word share by author is computed over these spans, so its total equals the word count.
+ */
+export function wordSpans(text: string, path: string, opts: CountOptions): Span[] {
+  const out: Span[] = [];
+  const blank = (from: number, to: number, re?: RegExp) => { const s = text.slice(from, to); return re ? s.replace(re, (m) => " ".repeat(m.length)) : s; };
+  if (!isTypstPath(path)) {
+    const ext = extname(path);
+    if (ext === "bib" || ext === "json" || ext === "yml" || ext === "yaml" || ext === "toml" || ext === "csv" || ext === "tsv") return out;
+    runSpans(text, 0, opts.cjk, out);
+    return out.sort((a, b) => a.from - b.from);
+  }
+  typstParser.parse(text).iterate({
+    enter(node) {
+      switch (node.name) {
+        case "Text": runSpans(text.slice(node.from, node.to), node.from, opts.cjk, out); return undefined;
+        case "LineComment": case "BlockComment":
+          if (opts.comments) runSpans(blank(node.from, node.to, /^\/\/|^\/\*|\*\/$/g), node.from, opts.cjk, out);
+          return false;
+        case "Raw": if (opts.raw) runSpans(blank(node.from, node.to, /`/g), node.from, opts.cjk, out); return false;
+        case "Equation": if (opts.math) runSpans(blank(node.from, node.to, /\$/g), node.from, opts.cjk, out); return false;
+        case "Label": case "Ref": case "Link": return false;
+        default: return undefined;
+      }
+    },
+  });
+  return out.sort((a, b) => a.from - b.from);
+}
+
 const add = (a: Counts, b: Counts): Counts => ({ words: a.words + b.words, chars: a.chars + b.chars, charsNoSpace: a.charsNoSpace + b.charsNoSpace });
 
 /**

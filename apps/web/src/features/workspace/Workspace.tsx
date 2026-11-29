@@ -11,6 +11,7 @@ import { useCollaborators } from "~/features/collab/hooks";
 import { LspConnection } from "~/features/editor/lsp/connection";
 import { useProblems } from "~/features/problems/store";
 import { watchSession } from "~/features/version/watch";
+import { startSharesModel } from "~/features/wordcount/sharesModel";
 import { refreshMissingFromServer, useMissingAssets } from "~/features/assets/missing";
 import { startWordCountModel } from "~/features/wordcount/model";
 import { startSpellDictionary } from "~/features/spell/dictionary";
@@ -100,6 +101,7 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
   usePresenceSync(session);
   useEffect(() => { if (narrow) setDrawer(false); }, [active, narrow]); // opening a file closes the drawer
   useEffect(() => startWordCountModel(session), [session]);
+  useEffect(() => startSharesModel(session), [session]);
   // Everything autosaves through Yjs, so the only thing worth a warning is edits that never reached the server.
   useEffect(() => {
     let unsynced = false;

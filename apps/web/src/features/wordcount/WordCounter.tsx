@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, X } from "lucide-react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, ChevronRight, X } from "lucide-react";
 import { basename } from "@typst-collab/shared";
 import { Popover } from "~/ui/Popover";
 import { useUi } from "~/lib/uiStore";
@@ -8,6 +8,9 @@ import { useWorkspace } from "~/features/workspace/store";
 import { useEditorStatus } from "~/features/editor/status";
 import { globToRegExp, isExcluded } from "./count";
 import { setExclusions, totals, useWordCount } from "./model";
+import { Tip } from "~/ui/Tooltip";
+import { AuthorShares, FileSplit, shareSummary, useAuthorShares } from "./AuthorShares";
+import { wantShares } from "./sharesModel";
 import "./wordcount.css";
 
 const fmt = (n: number) => n.toLocaleString();
@@ -22,14 +25,23 @@ export function WordCounter() {
   const selWords = useEditorStatus((s) => s.selectedWords);
   const { total } = useMemo(() => totals(perFile, exclude), [perFile, exclude]);
   const here = active ? perFile[active]?.words : undefined;
+  // the breakdown by author is computed only while the card is open or the button is being looked at
+  const [hover, setHover] = useState(false);
+  useEffect(() => { wantShares(open || hover); }, [open, hover]);
+  const { rows } = useAuthorShares(null, exclude);
+  const summary = shareSummary(rows);
 
   return (
     <>
-      <button ref={ref} type="button" className="sb-btn wc-btn tnum" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)} aria-label={`Word count: ${here ?? 0} in this file, ${total.words} in the project`}>
-        {selWords > 0 && <span className="wc-sel">{fmt(selWords)} selected ·</span>}
-        <span>{fmt(here ?? 0)} {here === 1 ? "word" : "words"}</span>
-        <span className="wc-total"> · {fmt(total.words)} total</span>
-      </button>
+      <span className="wc-wrap" onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)} onFocus={() => setHover(true)} onBlur={() => setHover(false)}>
+        <Tip label="Word count" desc={summary || "Click for the breakdown"} side="top">
+          <button ref={ref} type="button" className="sb-btn wc-btn tnum" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)} aria-label={`Word count: ${here ?? 0} in this file, ${total.words} in the project${summary ? `. ${summary}` : ""}`}>
+            {selWords > 0 && <span className="wc-sel">{fmt(selWords)} selected ·</span>}
+            <span>{fmt(here ?? 0)} {here === 1 ? "word" : "words"}</span>
+            <span className="wc-total"> · {fmt(total.words)} total</span>
+          </button>
+        </Tip>
+      </span>
       <Popover open={open} onClose={() => setOpen(false)} anchor={ref} placement="top-start" label="Word count" className="wc-pop">
         <WordCountPanel />
       </Popover>
@@ -48,6 +60,7 @@ function WordCountPanel() {
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "words", dir: -1 });
   const [pattern, setPattern] = useState("");
   const [q, setQ] = useState("");
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const { total, included } = useMemo(() => totals(perFile, exclude), [perFile, exclude]);
   const here = active ? perFile[active] : undefined;
 
@@ -72,6 +85,8 @@ function WordCountPanel() {
         <Stat label={`Project · ${included} ${included === 1 ? "file" : "files"}`} words={total.words} chars={total.chars} noSpace={total.charsNoSpace} extra={`≈ ${readingTime(total.words)} read`} />
       </div>
 
+      <AuthorShares active={active} exclude={exclude} />
+
       <div className="wc__tools">
         <button type="button" className="btn btn--sm" onClick={() => setExclusions(session, [...new Set([...exclude, ...Object.keys(perFile).filter((p) => !p.endsWith(".typ"))])])}>Exclude non-.typ files</button>
         <button type="button" className="btn btn--sm" onClick={() => setExclusions(session, [])} disabled={!exclude.length}>Include all</button>
@@ -79,18 +94,23 @@ function WordCountPanel() {
       </div>
 
       <div className="wc__table" role="table" aria-label="Words per file">
-        <div className="wc__row wc__row--head" role="row"><span /> {head("name", "File")} {head("words", "Words")}</div>
+        <div className="wc__row wc__row--head" role="row"><span /> {head("name", "File")} {head("words", "Words")}<span /></div>
         <div className="wc__body">
           {rows.length === 0 && <p className="wc__none">No files match.</p>}
           {rows.map(([path, c]) => {
             const exact = exactIdx(path) >= 0;
             const byPattern = !exact && isExcluded(path, exclude);
+            const open_ = expanded.has(path);
             return (
-              <div key={path} className={`wc__row${isExcluded(path, exclude) ? " is-off" : ""}${path === active ? " is-active" : ""}`} role="row">
-                <input type="checkbox" className="wc__check" checked={!isExcluded(path, exclude)} disabled={byPattern} onChange={() => toggle(path)} aria-label={`Include ${path}`} title={byPattern ? "Excluded by a pattern below" : undefined} />
-                <button type="button" className="wc__name" title={path} onClick={() => goto(path, { pin: true })}><span className="wc__base">{basename(path)}</span>{path.includes("/") && <span className="wc__dir">{path.slice(0, path.lastIndexOf("/"))}</span>}</button>
-                <span className="wc__num tnum">{c.words.toLocaleString()}</span>
-              </div>
+              <Fragment key={path}>
+                <div className={`wc__row${isExcluded(path, exclude) ? " is-off" : ""}${path === active ? " is-active" : ""}`} role="row">
+                  <input type="checkbox" className="wc__check" checked={!isExcluded(path, exclude)} disabled={byPattern} onChange={() => toggle(path)} aria-label={`Include ${path}`} title={byPattern ? "Excluded by a pattern below" : undefined} />
+                  <button type="button" className="wc__name" title={path} onClick={() => goto(path, { pin: true })}><span className="wc__base">{basename(path)}</span>{path.includes("/") && <span className="wc__dir">{path.slice(0, path.lastIndexOf("/"))}</span>}</button>
+                  <span className="wc__num tnum">{c.words.toLocaleString()}</span>
+                  <button type="button" className={`wc__exp${open_ ? " is-open" : ""}`} aria-expanded={open_} aria-label={`Who wrote ${path}`} onClick={() => setExpanded((s) => { const n = new Set(s); if (!n.delete(path)) n.add(path); return n; })}><ChevronRight size={13} /></button>
+                </div>
+                {open_ && <FileSplit path={path} />}
+              </Fragment>
             );
           })}
         </div>
