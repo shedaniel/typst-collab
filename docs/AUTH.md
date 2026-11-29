@@ -117,7 +117,7 @@ Charged to the **project owner**. Defaults from env/settings, per-user overrides
 | projects per user **[decided]** | unlimited | `DEFAULT_USER_MAX_PROJECTS` (0) |
 | project size **[decided]** | unlimited | `MAX_PROJECT_MB` (0) |
 | single upload **[decided]** | 100 MiB | `MAX_UPLOAD_MB` |
-| files per project | 2,000 | `MAX_FILES_PER_PROJECT` |
+| files per project (text files + assets; folders and `@preview` packages don't count) **[decided]** | 500 | `MAX_FILES_PER_PROJECT` (0 = unlimited) |
 | text file size | 2 MiB | existing |
 | live-document (Yjs) size per project | 64 MiB | `MAX_DOC_MB` |
 | concurrent compiles per user | 2 | `MAX_COMPILES_PER_USER` |
@@ -125,6 +125,7 @@ Charged to the **project owner**. Defaults from env/settings, per-user overrides
 | websocket connections per IP | 40 | `MAX_WS_PER_IP` |
 
 * Accounting: `project_usage` is maintained incrementally (asset bytes counted once per unique hash per project, text bytes, version snapshot bytes) with a nightly recompute; owner usage = sum. Auto snapshots are thinned as today; manual ones count.
+* The 500-file limit mainly protects the server (every file is materialised on disk for the compiler and tinymist, and kept in the live document). Projects that already exceed it are grandfathered: nothing is deleted, they just can't add files until they are under the limit. It applies to everyone except admins in `accounts` mode, and not at all in `none` mode (existing behaviour).
 * Enforcement: create project, upload, ZIP import (**streamed**: enforce real decompressed bytes, file count, nesting, path rules, not declared sizes), clone, version create, asset-by-URL fetch. The only quota that matters by default is the **owner's total storage (1 GiB)**; per-project size and project count are unlimited unless an admin sets them. Text edits are never blocked mid-keystroke: at 100 % of the owner's storage the owner's projects turn **soft-locked for uploads, imports, clones and new projects**; text edits continue until 110 %, then reject with a clear banner. Admins and `none` mode are not limited. Compile output is not stored.
 * Rate limits (in-memory with DB-backed lockout): login 10 / 15 min per IP+username then exponential lockout; share-link resolve 30 / min per IP; invite/register 10 / hour per IP; general API burst limit per principal.
 
