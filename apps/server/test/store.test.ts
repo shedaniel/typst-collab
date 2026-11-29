@@ -261,6 +261,34 @@ describe("workspace", () => {
     lease.release(); // idempotent
   });
 
+  test("rewriting a file never makes it disappear for readers (compile/LSP would see 'file not found')", async () => {
+    await store().writeText(id, "chapters/b.typ", "v0");
+    const lease = await store().acquireWorkspace(id);
+    await lease.flush();
+    const target = join(lease.dir, "chapters/b.typ");
+    let stop = false;
+    let misses = 0;
+    let reads = 0;
+    const reader = (async () => {
+      while (!stop) {
+        reads++;
+        if (!existsSync(target)) misses++;
+        else if (!/^v\d+$/.test(readFileSync(target, "utf8"))) misses++; // also never a partial/empty file
+        await new Promise<void>((r) => setImmediate(r)); // let I/O callbacks run between checks
+      }
+    })();
+    for (let i = 1; i <= 60; i++) {
+      await store().writeText(id, "chapters/b.typ", `v${i}`);
+      await lease.flush();
+    }
+    stop = true;
+    await reader;
+    expect(reads).toBeGreaterThan(100);
+    expect(misses).toBe(0);
+    expect(readFileSync(target, "utf8")).toBe("v60");
+    lease.release();
+  });
+
   test("leases are ref-counted; directory removed after the linger period", async () => {
     const a = await store().acquireWorkspace(id);
     const b = await store().acquireWorkspace(id);

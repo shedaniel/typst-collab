@@ -168,7 +168,10 @@ class Workspace {
     const tmp = join(this.root, ".tmp", `${this.id}-${crypto.randomUUID()}`);
     try {
       await w.write(tmp);
-      await rm(dest, { recursive: true, force: true }).catch(() => {}); // replaces a directory squatting on the path
+      // rename() replaces an existing file atomically, so readers (typst, tinymist) never see the file missing.
+      // Only a directory squatting on the path has to be removed first.
+      const st = await lstat(dest).catch(() => null);
+      if (st?.isDirectory()) await rm(dest, { recursive: true, force: true }).catch(() => {});
       await rename(tmp, dest);
     } catch (e) {
       await rm(tmp, { force: true }).catch(() => {});
