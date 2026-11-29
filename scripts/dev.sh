@@ -32,6 +32,8 @@ export PATH="$TOOLS_DIR:\$PATH"
 export PORT=3000
 export DATA_DIR="$ROOT/data"
 export PUBLIC_URL="http://localhost:3000"
+# the SPA has no login screens yet (docs/AUTH.md P5): develop against the open server unless AUTH_MODE is set
+export AUTH_MODE="\${AUTH_MODE:-none}"
 export S3_ENDPOINT="http://localhost:$port"
 export S3_REGION="$region"
 export S3_BUCKET="$bucket"

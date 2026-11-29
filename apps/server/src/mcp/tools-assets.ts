@@ -50,7 +50,7 @@ export function registerAssetTools(server: McpServer, deps: McpDeps): void {
     let contentType: string | null = null;
     if (url !== undefined) {
       try {
-        ({ data, contentType } = await downloadUrl(url, MAX_UPLOAD_BYTES));
+        ({ data, contentType } = await downloadUrl(url, MAX_UPLOAD_BYTES, { allowPrivate: deps.ctx.config.auth.allowPrivateFetch }));
       } catch (e) {
         if (e instanceof FetchError) throw new ToolError(e.message);
         throw e;

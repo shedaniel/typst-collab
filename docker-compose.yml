@@ -1,7 +1,8 @@
 # typst-collab: `docker compose up -d --build` is all you need.
 # Configuration comes from the optional `.env` file (copy `.env.example`); every variable has a default.
 #
-# NO AUTHENTICATION: anyone who can reach the app can read/edit every project. Internal networks only.
+# ACCOUNTS: by default (AUTH_MODE=accounts) users sign in; the first start creates the administrator admin/admin, which must change its
+# password at first sign-in (until then the instance is locked down). AUTH_MODE=none turns all of that off (internal networks only).
 #
 # Ports: this file publishes NOTHING (Coolify-friendly). `docker compose up` also auto-loads docker-compose.override.yml,
 # which publishes the app on ${APP_PORT:-3000} and the MinIO console on ${MINIO_CONSOLE_PORT:-9001}. Passing `-f docker-compose.yml`
@@ -53,6 +54,20 @@ services:
       S3_FORCE_PATH_STYLE: "${S3_FORCE_PATH_STYLE:-true}"
       # Where the server proxies/caches @preview packages (see README: air-gapped installs).
       PACKAGE_CACHE_DIR: "${PACKAGE_CACHE_DIR:-/data/packages}"
+      # Accounts and security (docs/AUTH.md). AUTH_MODE=none disables everything: no login, anyone can edit everything.
+      AUTH_MODE: "${AUTH_MODE:-accounts}"
+      # First start only: the administrator account. Without ADMIN_PASSWORD it is admin/admin and must be changed at first sign-in.
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      REGISTRATION: "${REGISTRATION:-closed}"
+      # Extra browser origins (comma separated) allowed to call the API / open websockets, besides the page's own origin and PUBLIC_URL.
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-auto}"
+      # Number of reverse proxies in front of the app (X-Forwarded-For hops that are trusted); 0 when the container is exposed directly.
+      TRUST_PROXY: "${TRUST_PROXY:-1}"
+      SHOW_IPS: "${SHOW_IPS:-everyone}"
+      ALLOW_PRIVATE_FETCH: "${ALLOW_PRIVATE_FETCH:-}"
+      ALLOW_GUEST_EDIT_LINKS: "${ALLOW_GUEST_EDIT_LINKS:-true}"
     volumes:
       - app-data:/data
     depends_on:

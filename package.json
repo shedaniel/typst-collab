@@ -9,6 +9,7 @@
     "dev:server": "bun run --cwd apps/server dev",
     "dev:web": "bun run --cwd apps/web dev",
     "build": "bun run --cwd apps/web build",
+    "admin": "bun run --cwd apps/server admin",
     "typecheck": "bun run --filter '@typst-collab/*' typecheck",
     "test": "bun run --filter '@typst-collab/*' test"
   }

@@ -1,8 +1,10 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import { MAX_ASSET_BYTES, MAX_TEXT_BYTES, randomIdentity, type SessionInfo } from "@typst-collab/shared";
+import { MAX_ASSET_BYTES, MAX_TEXT_BYTES, randomIdentity, type ProjectSummary, type SessionInfo } from "@typst-collab/shared";
+import { authOf } from "../auth";
 import type { AppContext } from "../context";
 import type { ProjectStoreImpl } from "./store";
+import { json, serverOf } from "./http";
 import { AssetBlobMissingError, NotFoundError, TooLargeError, ValidationError } from "./errors";
 import { parseZip, exportZip } from "./zip";
 import pkg from "../../package.json";
@@ -11,15 +13,6 @@ import { join } from "node:path";
 
 export const VERSION: string = pkg.version;
 const MAX_ZIP_BYTES = 512 * 1024 * 1024;
-
-const serverOf = (c: Context) => (c.env as { server?: unknown } | undefined)?.server;
-
-async function json<S extends z.ZodTypeAny>(c: Context, schema: S): Promise<z.infer<S>> {
-  const raw = await c.req.json().catch(() => { throw new ValidationError("Request body must be valid JSON"); });
-  const r = schema.safeParse(raw);
-  if (!r.success) throw new ValidationError(r.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "));
-  return r.data;
-}
 
 async function readBody(req: Request, max: number, what: string): Promise<Uint8Array> {
   const declared = Number(req.headers.get("content-length"));
@@ -43,6 +36,22 @@ async function readBody(req: Request, max: number, what: string): Promise<Uint8A
 function tail(c: Context, prefix: string): string {
   const raw = c.req.path.slice(prefix.length);
   try { return decodeURIComponent(raw); } catch { throw new ValidationError("Malformed percent-encoding in path"); }
+}
+
+const ASSET_SANDBOX = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:";
+/** Types that are safe to render inline from the app origin (they cannot run script there); everything else is forced to download. */
+const INLINE_SAFE_MIME = /^(?:image\/(?:png|jpeg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)|application\/pdf|font\/|application\/(?:x-)?font-|audio\/|video\/)/;
+
+/**
+ * accounts mode: uploaded files must never run script in the app origin. The mime type is client-supplied, so anything outside the
+ * inline-safe allowlist is served as an opaque download; SVG stays inline under the sandbox CSP (images cannot script anyway).
+ */
+function hardenAsset(headers: Headers, mime: string, path: string) {
+  if (/^image\/svg\+xml/.test(mime)) { headers.set("content-security-policy", ASSET_SANDBOX); return; }
+  if (INLINE_SAFE_MIME.test(mime)) return;
+  headers.set("content-type", "application/octet-stream");
+  headers.set("content-security-policy", ASSET_SANDBOX);
+  headers.set("content-disposition", contentDisposition(path.split("/").pop()!));
 }
 
 const contentDisposition = (name: string, type = "attachment") => {
@@ -79,7 +88,13 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
   const { store, config } = ctx;
   const build = readBuildId(config.webDistDir); // read once: a redeploy restarts the server
   const docs = core.docs;
+  const auth = authOf(ctx);
+  const accounts = auth.mode === "accounts";
   const who = (c: Context) => ctx.identityFromRequest(c.req.raw, serverOf(c));
+  /** Owner of projects created by this caller (accounts mode only). */
+  const ownerOf = (c: Context) => (accounts ? c.get("principal").userId ?? null : null);
+  /** accounts mode: add ownerId / ownerName / role to a project summary. */
+  const view = <T extends ProjectSummary>(c: Context, p: T) => auth.decorate([p], c.get("principal"))[0]!;
   const origin = (c: Context) => {
     const h = c.req.raw.headers;
     const proto = h.get("x-forwarded-proto")?.split(",")[0]?.trim() || new URL(c.req.url).protocol.replace(":", "");
@@ -92,7 +107,8 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
   // ---- meta
   app.get("/api/health", (c) => c.json({ ok: true, version: VERSION, build }));
   app.get("/api/session", (c) => {
-    const identity = { ...randomIdentity(docs.connectedNames()), ip: who(c).ip };
+    // accounts mode: the identity is the account's (server-stamped); none mode: a fresh random one
+    const identity = accounts ? who(c) : { ...randomIdentity(docs.connectedNames()), ip: who(c).ip };
     return c.json({ identity } satisfies SessionInfo);
   });
   app.get("/api/config", async (c) => {
@@ -101,11 +117,11 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
   });
 
   // ---- projects
-  app.get("/api/projects", async (c) => c.json(await store.listProjects()));
+  app.get("/api/projects", async (c) => c.json(auth.visible(await store.listProjects(), c.get("principal"))));
   app.get("/api/templates", (c) => c.json(store.listTemplates()));
   app.post("/api/projects", async (c) => {
     const body = await json(c, z.object({ name: z.string(), templateId: z.string().optional() }));
-    return c.json(await store.createProject({ name: body.name, templateId: body.templateId, creator: who(c) }), 201);
+    return c.json(view(c, await store.createProject({ name: body.name, templateId: body.templateId, creator: who(c), ownerId: ownerOf(c) })), 201);
   });
 
   app.post("/api/projects/import", async (c) => {
@@ -125,7 +141,7 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
     }
     const parsed = parseZip(zip);
     const actor = who(c);
-    const project = await store.createProject({ name: name?.trim() || "Imported project", creator: actor });
+    const project = await store.createProject({ name: name?.trim() || "Imported project", creator: actor, ownerId: ownerOf(c) });
     try {
       const mainCandidates = Object.keys(parsed.files).filter((p) => p.endsWith(".typ"));
       await core.withoutActivity(project.id, async () => { // one "import" activity event instead of one per file
@@ -144,13 +160,13 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
       await store.deleteProject(project.id).catch(() => {});
       throw e;
     }
-    return c.json({ ...(await store.getProject(project.id))!, skipped: parsed.skipped }, 201);
+    return c.json({ ...view(c, (await store.getProject(project.id))!), skipped: parsed.skipped }, 201);
   });
 
   app.get(P, async (c) => {
     const p = await store.getProject(c.req.param("id"));
     if (!p) throw new NotFoundError("Project not found");
-    return c.json(p);
+    return c.json(view(c, p));
   });
   app.patch(P, async (c) => {
     const id = c.req.param("id");
@@ -158,7 +174,7 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
     if (body.name === undefined && body.mainFile === undefined) throw new ValidationError("Nothing to update (expected name and/or mainFile)");
     if (body.mainFile !== undefined) await store.setMainFile(id, body.mainFile);
     if (body.name !== undefined) await store.renameProject(id, body.name);
-    return c.json((await store.getProject(id))!);
+    return c.json(view(c, (await store.getProject(id))!));
   });
   app.delete(P, async (c) => { await store.deleteProject(c.req.param("id")); return ok(c); });
 
@@ -241,7 +257,8 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
       "x-content-type-options": "nosniff",
       "last-modified": new Date(meta.updatedAt).toUTCString(),
     });
-    if (/^(?:image\/svg\+xml|text\/html)/.test(meta.mime)) headers.set("content-security-policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:");
+    if (/^(?:image\/svg\+xml|text\/html)/.test(meta.mime)) headers.set("content-security-policy", ASSET_SANDBOX);
+    if (accounts) hardenAsset(headers, meta.mime, path);
     if (c.req.query("download") !== undefined) headers.set("content-disposition", contentDisposition(path.split("/").pop()!));
     if (c.req.header("if-none-match")?.split(",").some((t) => t.trim() === etag || t.trim() === `W/${etag}`)) return new Response(null, { status: 304, headers });
 

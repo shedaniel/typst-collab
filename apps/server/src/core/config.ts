@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { resolve, join } from "node:path";
 import type { AppConfig } from "../context";
+import { loadAuthConfig } from "../auth/config";
 
 /** Where the image installs the font pack, and where scripts/fetch-fonts.sh puts it for local development. */
 export const IMAGE_FONT_DIR = "/usr/share/fonts/typst-collab";
@@ -35,5 +36,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     packageCacheDir: resolve(env.PACKAGE_CACHE_DIR || join(dataDir, "packages")),
     webDistDir: env.WEB_DIST_DIR ? resolve(env.WEB_DIST_DIR) : null,
     fontDir: resolveFontDir(env.FONT_DIR),
+    auth: loadAuthConfig(env),
   };
 }

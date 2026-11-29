@@ -1,0 +1,60 @@
+import type { Action, Decision, Principal, ProjectRole, Resource } from "./types";
+import type { RoleInfo } from "./roles";
+
+/** What each project role may do. Admin = owner-equivalent on every project. */
+const ROLE_ACTIONS: Record<ProjectRole, ReadonlySet<Action>> = {
+  viewer: new Set<Action>(["project:read"]),
+  commenter: new Set<Action>(["project:read", "project:comment"]),
+  editor: new Set<Action>(["project:read", "project:comment", "project:edit"]),
+  owner: new Set<Action>(["project:read", "project:comment", "project:edit", "project:manage", "project:delete", "project:transfer"]),
+};
+
+export const canDo = (role: ProjectRole, action: Action) => ROLE_ACTIONS[role].has(action);
+
+export interface AuthorizeDeps {
+  mode: "accounts" | "none";
+  roleOf(principal: Principal, projectId: string): RoleInfo | null;
+}
+
+const deny = (status: 401 | 403 | 404, code: string, message: string): Decision => ({ ok: false, status, code, message });
+
+export const UNAUTHENTICATED = deny(401, "unauthenticated", "Sign in to continue.");
+
+/**
+ * THE decision point. Every REST route, websocket, SSE stream and MCP call goes through here (directly or via the route guard);
+ * this is also the only function that knows about `AUTH_MODE`: in `none` mode it allows everything.
+ *
+ * Order: mode -> restriction (setup / forced password change) -> authentication -> project role.
+ * A project the caller has no role on is reported as 404 (its existence is not revealed); an insufficient role is 403.
+ */
+export function authorize(deps: AuthorizeDeps, principal: Principal, action: Action, resource: Resource = {}, opts: { allowRestricted?: boolean } = {}): Decision {
+  if (deps.mode === "none") return { ok: true, role: "owner" };
+  if (principal.restricted && !opts.allowRestricted) {
+    return principal.restricted === "setup_required"
+      ? deny(403, "setup_required", "This instance is not set up yet: sign in as the administrator and choose a new password.")
+      : deny(403, "password_change_required", "You must choose a new password before continuing.");
+  }
+  if (principal.kind !== "user") return UNAUTHENTICATED;
+  switch (action) {
+    case "authenticated":
+    case "project:create":
+      return { ok: true };
+    case "admin":
+      return principal.isAdmin ? { ok: true } : deny(403, "forbidden", "Administrator rights are required.");
+    default: {
+      if (!resource.projectId) return deny(403, "forbidden", "No project given.");
+      const info = deps.roleOf(principal, resource.projectId);
+      if (!info) return deny(404, "not_found", "Project not found");
+      if (!canDo(info.role, action)) return deny(403, "forbidden", forbiddenMessage(action));
+      return { ok: true, role: info.role, viaAdmin: info.viaAdmin };
+    }
+  }
+}
+
+function forbiddenMessage(action: Action): string {
+  switch (action) {
+    case "project:edit": return "You have view/comment-only access to this project.";
+    case "project:comment": return "You have view-only access to this project.";
+    default: return "Only the project owner can do that.";
+  }
+}

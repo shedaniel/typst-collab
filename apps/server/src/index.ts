@@ -4,10 +4,11 @@ import { log } from "./core/log";
 import { VERSION } from "./core/rest";
 
 const config = loadConfig();
+if (config.auth.mode === "none") log.info("AUTH_MODE=none: no authentication; anyone who can reach this server can read and edit every project.");
 const core = await createApp({ config });
 const server = serve(core.app, config.port);
 log.info("typst-collab listening", {
-  version: VERSION, port: server.port, dataDir: config.dataDir, publicUrl: config.publicUrl, s3: `${config.s3.endpoint}/${config.s3.bucket}`, web: config.webDistDir,
+  version: VERSION, port: server.port, dataDir: config.dataDir, publicUrl: config.publicUrl, s3: `${config.s3.endpoint}/${config.s3.bucket}`, web: config.webDistDir, auth: config.auth.mode,
 });
 
 let stopping = false;

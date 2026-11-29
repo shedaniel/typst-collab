@@ -5,6 +5,11 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { InvalidPathError } from "@typst-collab/shared";
 import type { AppConfig, AppContext, CompileService } from "../context";
+import { mountAdminRoutes } from "../auth/admin";
+import { mountAuthRoutes } from "../auth/routes";
+import { AuthService } from "../auth/service";
+import { buildCsp, inlineScriptHashes, originMiddleware, principalMiddleware, routeGuard, securityHeaders } from "../auth/middleware";
+import { ipRedaction } from "../auth/redact";
 import { mount as mountCite } from "../cite";
 import { mount as mountCompile } from "../compile";
 import { mount as mountLsp } from "../lsp";
@@ -12,12 +17,12 @@ import { mount as mountMcp } from "../mcp";
 import { S3BlobStore, type BlobStore } from "./blobstore";
 import { openDb } from "./db";
 import { AppError } from "./errors";
-import { identityFromRequest, ipFromRequest } from "./identity";
 import { log } from "./log";
 import { mountActivity } from "./activity-routes";
 import { mountFonts } from "./fonts";
 import { mountPackages } from "./packages";
-import { mountRest } from "./rest";
+import { mountRest, VERSION } from "./rest";
+import { mountThreads } from "./thread-routes";
 import { mountSpa } from "./static";
 import { ProjectStoreImpl, type StoreOptions } from "./store";
 import { websocket } from "./ws";
@@ -32,6 +37,8 @@ export interface CoreOptions {
   store?: Partial<StoreOptions>;
   /** Mount compile/mcp/lsp modules and the SPA (default true). */
   modules?: boolean;
+  /** Test hooks for the auth service (injectable clock). */
+  auth?: { now?: () => number };
 }
 
 async function loadCompileService(ctx: Pick<AppContext, "config" | "store">): Promise<CompileService> {
@@ -55,16 +62,31 @@ export async function createApp(opts: CoreOptions) {
   const db = opts.db ?? openDb(`${config.dataDir}/typst-collab.db`);
   const store = new ProjectStoreImpl({ config, db, blobs, ...opts.store });
 
+  const auth = new AuthService({ db, config: config.auth, publicUrl: config.publicUrl, version: VERSION, now: opts.auth?.now });
+  await auth.bootstrap();
+  const stopAuthMaintenance = auth.startMaintenance();
+
   const ctx: AppContext = {
     config,
     store,
     compile: undefined as unknown as CompileService,
-    identityFromRequest,
+    identityFromRequest: (req, server) => auth.principalOf(req, server).identity,
+    auth,
   };
   ctx.compile = await loadCompileService(ctx);
 
+  const accounts = auth.mode === "accounts";
   const app = new Hono();
-  app.use("*", cors({ origin: "*", allowHeaders: ["*"], exposeHeaders: ["X-Typst-Diagnostics", "Content-Disposition", "Content-Range", "ETag"], maxAge: 86400 }));
+  // Order matters: security headers wrap everything (also error responses); the Origin check runs before any state is touched;
+  // the principal is resolved once; the guard enforces ROUTE_POLICY before a handler runs.
+  if (accounts) app.use("*", securityHeaders(auth, buildCsp(inlineScriptHashes(config.webDistDir))));
+  if (accounts) {
+    // same-origin by default; only ALLOWED_ORIGINS get CORS (credentialed)
+    const allowed = new Set(config.auth.allowedOrigins);
+    app.use("*", cors({ origin: (o) => (allowed.has(o) ? o : null), credentials: true, allowHeaders: [], exposeHeaders: ["X-Typst-Diagnostics", "Content-Disposition", "Content-Range", "ETag"], maxAge: 86400 }));
+  } else {
+    app.use("*", cors({ origin: "*", allowHeaders: ["*"], exposeHeaders: ["X-Typst-Diagnostics", "Content-Disposition", "Content-Range", "ETag"], maxAge: 86400 }));
+  }
   app.use("*", async (c, next) => {
     const t0 = performance.now();
     await next();
@@ -72,9 +94,13 @@ export async function createApp(opts: CoreOptions) {
     if (c.req.path.startsWith("/api/") && !c.res.headers.has("cache-control")) c.res.headers.set("cache-control", "no-store");
     log.info("http", {
       method: c.req.method, path: c.req.path, status: c.res.status, ms: Math.round(performance.now() - t0),
-      ip: ipFromRequest(c.req.raw, (c.env as { server?: unknown } | undefined)?.server),
+      ip: auth.clientIp(c.req.raw, (c.env as { server?: unknown } | undefined)?.server),
     });
   });
+  if (accounts) app.use("*", originMiddleware(auth));
+  app.use("*", principalMiddleware(auth));
+  app.use("*", ipRedaction(auth));
+  app.use("*", routeGuard(auth));
 
   app.onError((err, c) => {
     const body = (status: number, code: string, message: string, details?: unknown) =>
@@ -88,23 +114,29 @@ export async function createApp(opts: CoreOptions) {
   app.notFound((c) => c.json({ error: { code: "not_found", message: `No route for ${c.req.method} ${c.req.path}` } }, 404));
 
   // core routes
+  mountAuthRoutes(app, auth, store);
+  mountAdminRoutes(app, auth);
   mountRest(app, ctx, store);
-  mountActivity(app, store);
+  mountThreads(app, ctx);
+  mountActivity(app, store, { auth });
   await mountCite(app, ctx);
   mountPackages(app, config);
   mountFonts(app, config);
-  const [guard, upgrade] = yjsWsHandlers(store.docs, store.repo);
+  const [guard, upgrade] = yjsWsHandlers(store.docs, store.repo, auth);
   app.get("/ws/yjs/:projectId", guard, upgrade);
 
   if (opts.modules !== false) {
     for (const [name, mount] of [["compile", mountCompile], ["mcp", mountMcp], ["lsp", mountLsp]] as const) {
       try { await mount(app, ctx); } catch (e) { log.error("module failed to mount", { module: name, error: e }); }
     }
-    if (config.webDistDir) mountSpa(app, config.webDistDir);
+    if (config.webDistDir) {
+      const workerCsp = accounts ? buildCsp(inlineScriptHashes(config.webDistDir), { workerEval: true }) : undefined;
+      mountSpa(app, config.webDistDir, { headersFor: (file) => (workerCsp && /\.worker-[^/\\]*\.js$/.test(file) ? { "content-security-policy": workerCsp } : undefined) });
+    }
   }
 
-  const close = () => { store.close(); db.close(); };
-  return { app, ctx, store, db, close };
+  const close = () => { stopAuthMaintenance(); store.close(); db.close(); };
+  return { app, ctx, store, db, auth, close };
 }
 
 /** Start Bun's HTTP + WebSocket server for `app`. */

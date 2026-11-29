@@ -235,13 +235,13 @@ export class ProjectStoreImpl implements ProjectStore {
     return this.repo.get(id);
   }
 
-  async createProject(input: { name: string; templateId?: string; creator?: ClientIdentity }): Promise<ProjectSummary> {
+  async createProject(input: { name: string; templateId?: string; creator?: ClientIdentity; ownerId?: string | null }): Promise<ProjectSummary> {
     const name = cleanName(input.name);
     const tpl = this.templates.get(input.templateId || "blank");
     if (!tpl) throw new ValidationError(`Unknown template "${input.templateId}"`);
     const id = newProjectId();
     const now = Date.now();
-    this.repo.insert({ id, name, createdAt: now, updatedAt: now, mainFile: tpl.mainFile, fileCount: Object.keys(tpl.files).length, lastEditor: input.creator ?? null });
+    this.repo.insert({ id, name, createdAt: now, updatedAt: now, mainFile: tpl.mainFile, fileCount: Object.keys(tpl.files).length, lastEditor: input.creator ?? null }, input.ownerId ?? null);
     this.with(id, (l) => this.docs.transact(l, "server", input.creator, () => {
       const files = getFiles(l.doc);
       for (const [p, content] of Object.entries(tpl.files)) files.set(p, new Y.Text(content));

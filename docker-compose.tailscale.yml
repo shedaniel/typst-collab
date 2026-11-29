@@ -9,8 +9,9 @@
 #
 # Tailnet setup: enable MagicDNS + HTTPS certificates (admin console > DNS), or use the HTTP variant (see README).
 # Auth key: https://login.tailscale.com/admin/settings/keys (reusable; tag it with `--advertise-tags` via TS_EXTRA_ARGS if you use ACL tags).
-# There is still NO authentication inside the app: everyone on your tailnet who may reach the node can edit every project.
-# Use tailnet ACLs / tags to restrict who can connect.
+# The app has its own accounts (AUTH_MODE=accounts, default): the first start creates admin/admin (change it at first sign-in; or set
+# ADMIN_PASSWORD). With AUTH_MODE=none everyone on your tailnet who may reach the node can edit every project: use tailnet ACLs / tags.
+# TRUST_PROXY defaults to 1 here (the tailscale sidecar is the one proxy in front of the app).
 #
 name: typst-collab
 
@@ -54,6 +55,20 @@ services:
       S3_FORCE_PATH_STYLE: "${S3_FORCE_PATH_STYLE:-true}"
       # Where the server proxies/caches @preview packages (see README: air-gapped installs).
       PACKAGE_CACHE_DIR: "${PACKAGE_CACHE_DIR:-/data/packages}"
+      # Accounts and security (docs/AUTH.md). AUTH_MODE=none disables everything: no login, anyone can edit everything.
+      AUTH_MODE: "${AUTH_MODE:-accounts}"
+      # First start only: the administrator account. Without ADMIN_PASSWORD it is admin/admin and must be changed at first sign-in.
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      REGISTRATION: "${REGISTRATION:-closed}"
+      # Extra browser origins (comma separated) allowed to call the API / open websockets, besides the page's own origin and PUBLIC_URL.
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-auto}"
+      # Number of reverse proxies in front of the app (X-Forwarded-For hops that are trusted); 0 when the container is exposed directly.
+      TRUST_PROXY: "${TRUST_PROXY:-1}"
+      SHOW_IPS: "${SHOW_IPS:-everyone}"
+      ALLOW_PRIVATE_FETCH: "${ALLOW_PRIVATE_FETCH:-}"
+      ALLOW_GUEST_EDIT_LINKS: "${ALLOW_GUEST_EDIT_LINKS:-true}"
     volumes:
       - app-data:/data
     depends_on:

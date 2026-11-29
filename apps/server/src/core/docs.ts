@@ -15,6 +15,8 @@ export interface DocConn {
   close(code: number, reason: string): void;
   /** Awareness client ids this peer has announced (removed again on disconnect). */
   controlled: Set<number>;
+  /** `SHOW_IPS`: this peer may not see other people's addresses (stripped from awareness sent to it). */
+  hideIps?: boolean;
 }
 
 export type Actor = ClientIdentity | null | undefined;

@@ -86,6 +86,8 @@ export interface ClientIdentity {
   /** Remote address as seen by the server (X-Forwarded-For aware). Informational only. */
   ip?: string;
   kind?: "human" | "agent";
+  /** Account id (`accounts` mode only; stamped by the server, never trust a client-supplied value). */
+  userId?: string;
 }
 
 /** GET /api/session response – server proposes a fresh random identity and reports caller IP. */

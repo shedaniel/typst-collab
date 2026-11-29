@@ -134,6 +134,12 @@ export class LspBridge {
       return this.fail(1007, "Invalid JSON");
     }
     if (typeof msg !== "object" || msg === null) return this.fail(1007, "Invalid JSON-RPC message");
+    if (this.confined && escapesProject(msg)) return this.fail(1008, "File URI outside the project");
+    if (this.confined && msg.method === "workspace/executeCommand") {
+      // tinymist commands can export to arbitrary paths / start servers; the editor never sends them (the bridge issues its own)
+      if (msg.id != null) this.transport.send(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "executeCommand is not available" } }));
+      return;
+    }
     if ((msg.method === JUMP_FROM_CLICK || msg.method === JUMP_FROM_CURSOR) && msg.id != null) return void this.answerJump(msg);
 
     switch (msg.method) {
@@ -176,8 +182,11 @@ export class LspBridge {
     if (!this.closing) this.transport.send(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }));
   }
 
+  /** accounts mode: the client may only touch its own project directory (viewers get a tinymist process too). */
+  private get confined() { return this.deps.config.auth.mode === "accounts"; }
+
   private currentSettings(): Record<string, unknown> {
-    this.settings = tinymistSettings(this.mapper.dir, this.clientSettings, this.deps.config.fontDir);
+    this.settings = tinymistSettings(this.mapper.dir, this.clientSettings, this.deps.config.fontDir, this.confined);
     return this.settings;
   }
 
@@ -188,6 +197,7 @@ export class LspBridge {
     params.processId = null; // the browser's pid means nothing here; lifetime is tied to the socket
     params.rootUri ??= `${CLIENT_ROOT}/`;
     params.workspaceFolders ??= [{ uri: `${CLIENT_ROOT}/`, name: "project" }];
+    if (this.confined) { delete params.rootPath; params.rootUri = `${CLIENT_ROOT}/`; params.workspaceFolders = [{ uri: `${CLIENT_ROOT}/`, name: "project" }]; }
   }
 
   private write(msg: Message): void {
@@ -333,4 +343,12 @@ export class LspBridge {
       this.lease.release();
     }
   }
+}
+
+/** Does the message name (in any `...uri` field) a `file:` URI that is not inside the virtual project root? Document text is never inspected. */
+export function escapesProject(value: unknown, key = ""): boolean {
+  if (typeof value === "string") return /uri$/i.test(key) && /^file:/i.test(value) && !(value === CLIENT_ROOT || value.startsWith(`${CLIENT_ROOT}/`));
+  if (Array.isArray(value)) return value.some((v) => escapesProject(v, key));
+  if (value !== null && typeof value === "object") return Object.entries(value).some(([k, v]) => escapesProject(v, k));
+  return false;
 }

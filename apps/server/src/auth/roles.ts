@@ -1,0 +1,79 @@
+import type { Database } from "bun:sqlite";
+import type { MemberRole, ProjectMember, ProjectMembers, ProjectRole } from "@typst-collab/shared";
+import { toUserRef, type UserRow } from "./users";
+import type { Principal } from "./types";
+
+export interface RoleInfo { role: ProjectRole; viaAdmin: boolean }
+
+/** Ownership and membership (`projects.owner_id`, `project_members`) and the role resolver. */
+export class ProjectAccessRepo {
+  constructor(private db: Database) {}
+
+  /** `undefined` = no such project; `null` = ownerless. */
+  ownerOf(projectId: string): string | null | undefined {
+    const r = this.db.query<{ owner_id: string | null }, [string]>("SELECT owner_id FROM projects WHERE id = ?").get(projectId);
+    return r ? r.owner_id : undefined;
+  }
+
+  memberRole(projectId: string, userId: string): MemberRole | null {
+    return this.db.query<{ role: MemberRole }, [string, string]>("SELECT role FROM project_members WHERE project_id = ? AND user_id = ?").get(projectId, userId)?.role ?? null;
+  }
+
+  /**
+   * `projectRole(principal, projectId)`: owner > editor > commenter > viewer, or null for no access. An admin is owner-equivalent on
+   * every project (`viaAdmin` when they are neither owner nor member). Guests and tokens do not resolve yet (P2/P4): no access.
+   */
+  projectRole(p: Principal, projectId: string): RoleInfo | null {
+    if (p.kind !== "user" || !p.userId) return null;
+    const owner = this.ownerOf(projectId);
+    if (owner === undefined) return p.isAdmin ? { role: "owner", viaAdmin: true } : null;
+    if (owner === p.userId) return { role: "owner", viaAdmin: false };
+    const m = this.memberRole(projectId, p.userId);
+    if (m) return { role: m, viaAdmin: false };
+    return p.isAdmin ? { role: "owner", viaAdmin: true } : null;
+  }
+
+  /** Roles on every project the user can see (admins: all, as owner-equivalent). */
+  accessible(p: Principal): Map<string, RoleInfo & { ownerId: string | null }> {
+    const out = new Map<string, RoleInfo & { ownerId: string | null }>();
+    if (p.kind !== "user" || !p.userId) return out;
+    const members = new Map(this.db.query<{ project_id: string; role: MemberRole }, [string]>("SELECT project_id, role FROM project_members WHERE user_id = ?").all(p.userId).map((r) => [r.project_id, r.role]));
+    for (const r of this.db.query<{ id: string; owner_id: string | null }, []>("SELECT id, owner_id FROM projects").all()) {
+      if (r.owner_id === p.userId) out.set(r.id, { role: "owner", viaAdmin: false, ownerId: r.owner_id });
+      else if (members.has(r.id)) out.set(r.id, { role: members.get(r.id)!, viaAdmin: false, ownerId: r.owner_id });
+      else if (p.isAdmin) out.set(r.id, { role: "owner", viaAdmin: true, ownerId: r.owner_id });
+    }
+    return out;
+  }
+
+  members(projectId: string): ProjectMembers {
+    const ownerId = this.ownerOf(projectId);
+    const user = (id: string) => this.db.query<UserRow, [string]>("SELECT * FROM users WHERE id = ?").get(id);
+    const owner = ownerId ? user(ownerId) : null;
+    const rows = this.db.query<UserRow & { m_role: MemberRole; added_by: string | null; m_created: number }, [string]>(
+      "SELECT u.*, m.role AS m_role, m.added_by AS added_by, m.created_at AS m_created FROM project_members m JOIN users u ON u.id = m.user_id WHERE m.project_id = ? ORDER BY m.created_at, u.username",
+    ).all(projectId);
+    return {
+      owner: owner ? toUserRef(owner) : null,
+      members: rows.map((r): ProjectMember => ({ ...toUserRef(r), role: r.m_role, addedBy: r.added_by, createdAt: r.m_created })),
+    };
+  }
+
+  setMember(projectId: string, userId: string, role: MemberRole, addedBy: string | null, now: number) {
+    this.db.query("INSERT INTO project_members (project_id, user_id, role, added_by, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(project_id, user_id) DO UPDATE SET role = excluded.role")
+      .run(projectId, userId, role, addedBy, now);
+  }
+  removeMember(projectId: string, userId: string): boolean {
+    return this.db.query("DELETE FROM project_members WHERE project_id = ? AND user_id = ?").run(projectId, userId).changes > 0;
+  }
+  setOwner(projectId: string, ownerId: string) {
+    this.db.transaction(() => {
+      this.db.query("UPDATE projects SET owner_id = ? WHERE id = ?").run(ownerId, projectId);
+      this.db.query("DELETE FROM project_members WHERE project_id = ? AND user_id = ?").run(projectId, ownerId);
+    })();
+  }
+  /** Give every ownerless project to `ownerId`. */
+  adoptOrphans(ownerId: string): number {
+    return this.db.query("UPDATE projects SET owner_id = ? WHERE owner_id IS NULL").run(ownerId).changes;
+  }
+}

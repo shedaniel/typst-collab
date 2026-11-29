@@ -36,6 +36,8 @@ export function cacheControl(path: string, isIndex: boolean): string {
 export interface SpaOptions {
   /** Precompress dist files with brotli in the background at startup (default true). */
   precompress?: boolean;
+  /** Extra response headers for a served file (e.g. a Content-Security-Policy for worker scripts). */
+  headersFor?: (file: string) => Record<string, string> | undefined;
 }
 
 /** Serve the built SPA: ETag/304, Range, br/gzip (cached in memory), long-lived caching and index.html history fallback. */
@@ -74,6 +76,7 @@ export function mountSpa(app: Hono, distDir: string, opts: SpaOptions = {}) {
     const headers = new Headers({
       "content-type": MIME[ext] ?? Bun.file(file).type ?? "application/octet-stream",
       "cache-control": cacheControl(file, file === join(root, "index.html")),
+      ...opts.headersFor?.(file),
     });
     return sendFile({ req: c.req.raw, path: file, size: info.size, etag: weakEtag(info.size, info.mtimeMs), headers, compressor: COMPRESSIBLE.test(file) ? compressor : null });
   });

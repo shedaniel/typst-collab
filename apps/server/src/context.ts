@@ -17,6 +17,7 @@ export interface AppConfig {
   packageCacheDir: string;      // PACKAGE_CACHE_DIR, default <dataDir>/packages
   webDistDir: string | null;    // WEB_DIST_DIR – built SPA to serve (null in dev)
   fontDir: string | null;       // FONT_DIR – preloaded font pack (ttf/otf/ttc), passed to typst/tinymist as --font-path and served at /api/fonts/*; null = none
+  auth: import("./auth/types").AuthConfig; // AUTH_MODE, ADMIN_*, REGISTRATION, ALLOWED_ORIGINS, COOKIE_SECURE, TRUST_PROXY, SHOW_IPS, ... (see auth/config.ts)
 }
 
 export type ChangeEvent =
@@ -45,7 +46,8 @@ export interface ProjectStore {
   // ---- projects
   listProjects(): Promise<ProjectSummary[]>;
   getProject(id: string): Promise<ProjectSummary | null>;
-  createProject(input: { name: string; templateId?: string; creator?: ClientIdentity }): Promise<ProjectSummary>;
+  /** `ownerId`: account that owns the project (`accounts` mode; null/absent = ownerless, e.g. `none` mode). */
+  createProject(input: { name: string; templateId?: string; creator?: ClientIdentity; ownerId?: string | null }): Promise<ProjectSummary>;
   renameProject(id: string, name: string): Promise<ProjectSummary>;
   deleteProject(id: string): Promise<void>;
   listTemplates(): TemplateSummary[];
@@ -224,8 +226,13 @@ export interface AppContext {
   config: AppConfig;
   store: ProjectStore;
   compile: CompileService;
-  /** Resolve the caller identity: from request headers (X-Collab-Name/Icon/Color) + remote IP. */
+  /**
+   * The caller identity used as `actor` for store writes. `none` mode: from request headers (X-Collab-Name/Icon/Color) + remote IP.
+   * `accounts` mode: stamped from the signed-in account (the headers are ignored).
+   */
   identityFromRequest(req: Request, server?: unknown): ClientIdentity;
+  /** Accounts / authorization (docs/AUTH.md). Absent in hand-built test contexts = `AUTH_MODE=none` (use `authOf(ctx)`). */
+  auth?: import("./auth/service").AuthService;
 }
 
 /** Each of these modules exports one function of this shape; composition root calls them. */

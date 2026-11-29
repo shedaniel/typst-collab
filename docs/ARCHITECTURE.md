@@ -1,6 +1,6 @@
 # typst-collab — Architecture & Contract
 
-A self-hosted, project-based, real-time collaborative Typst editor. **No accounts and no authentication anywhere** — it is deployed on an internal network. Every browser session gets a random identity (name + avatar icon + color), shown in presence along with the client's IP address.
+A self-hosted, project-based, real-time collaborative Typst editor. Accounts and per-project roles are on by default (`AUTH_MODE=accounts`, **see `docs/AUTH.md`**: sessions, ownership, members, route policy table, read-only Yjs, hardening). With `AUTH_MODE=none` there are **no accounts and no authentication** (internal networks): every browser session gets a random identity (name + avatar icon + color), shown in presence along with the client's IP address. The sections below describe the `none`-mode behaviour; `accounts` mode adds the auth layer on top without changing the data model (Y.Doc, S3, REST shapes).
 
 ## Decisions (made with the user)
 
@@ -9,7 +9,7 @@ A self-hosted, project-based, real-time collaborative Typst editor. **No account
 | Editor | CodeMirror 6 + **tinymist** LSP (server-side, over WebSocket): completion, diagnostics, hover, signature help, symbols/outline, go-to-def, rename, formatting (typstyle built into tinymist) |
 | Rendering | **In-browser WASM** (`@myriaddreamin/typst.ts`), incremental, vector live preview. Server also has the `typst` CLI for PDF export, PNG renders and MCP compile |
 | Collaboration | **Yjs CRDT**, one Y.Doc per project, y-websocket wire protocol, cursors + selections + presence |
-| Access | Open project list, anyone can open/edit anything. No auth, no tokens, no passwords. |
+| Access | `accounts` (default): sign-in, owner/editor/commenter/viewer per project, admin; `none`: open project list, anyone can open/edit anything. See docs/AUTH.md |
 | Backend | TypeScript on **Bun** + **Hono**; **SQLite** (`bun:sqlite`) for metadata/Yjs updates/versions |
 | Assets | **MinIO** (S3) in docker compose; Bun's built-in `S3Client` |
 | MCP | Streamable-HTTP MCP server at `/mcp`: files & project CRUD, compile & diagnostics (+PNG page renders) |
@@ -157,9 +157,13 @@ Edits go through `ProjectStore` (live Y.Doc) so human collaborators see agent ed
 * Env vars: `PORT`, `DATA_DIR`, `PUBLIC_URL`, `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`, `TYPST_BIN`, `TINYMIST_BIN`, `PACKAGE_CACHE_DIR`, `WEB_DIST_DIR`, `FONT_DIR`, `MINIO_ROOT_USER/PASSWORD`.
 * Typst version coupling: the browser compiler (typst.ts WASM) defines the Typst language version users see in preview; pin the server `typst` CLI + `tinymist` to the closest compatible versions and document it. (Local dev machine has typst 0.15.1; tinymist not installed — `scripts/fetch-tools.sh` should download dev binaries into `.tools/`.)
 
+## Auth layer (`apps/server/src/auth/`)
+
+* `AuthService` (on `ctx.auth`) owns users/sessions/audit/limits/roles; `authorize(principal, action, resource)` (`authorize.ts`) is the only decision point and the only code that knows `AUTH_MODE`. Middleware order in `core/app.ts`: security headers, CORS, request log, Origin check, principal resolution, SHOW_IPS redaction, route guard (`policy.ts` `ROUTE_POLICY`, enforced default-deny and checked by the inventory test). WebSockets authorise in the upgrade handler (`auth/ws.ts`) and close with 4401/4403/4404. MCP runs on a principal-scoped store (`auth/scoped.ts`). `ctx.identityFromRequest` returns the account identity in accounts mode (headers `X-Collab-*` ignored). Tables: migration 4 (`users`, `sessions`, `project_members`, `projects.owner_id`, `audit_log`, `login_attempts`, `settings`, plus empty `share_links`, `invites`, `api_tokens`, `project_usage`). Admin CLI: `apps/server/src/cli/admin.ts`.
+
 ## Non-goals
 
-Accounts/auth/permissions, billing, git integration, mobile apps.
+Billing, git integration, mobile apps.
 
 ## Core implementation notes (contract additions & behaviour)
 

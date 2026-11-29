@@ -4,7 +4,7 @@
 
 **A self-hosted, real-time collaborative [Typst](https://typst.app) editor.** Open a project, share the link, and edit together: live cursors, a vector live preview that updates as you type, and full language-server intelligence. Built for teams on an internal network, and for AI agents too: every project is also reachable through an MCP server.
 
-> **No accounts, no passwords, no authentication, by design.** Anyone who can reach the server can read, edit and delete every project. Run it on a trusted internal network, behind a VPN, or behind a reverse proxy that does the authentication. **Never expose it directly to the internet.** See [Security](#security).
+> **Accounts are on by default** (`AUTH_MODE=accounts`, see [Accounts](#accounts)); the first administrator is `admin`/`admin` and must change the password at first sign-in. With `AUTH_MODE=none` there is no authentication: anyone who can reach the server can read, edit and delete every project, so run that only on a trusted internal network or behind a VPN. See [Security](#security). (The web UI does not have the sign-in screens yet; use `AUTH_MODE=none` for the browser until it does.)
 
 ![Editing a report together: three collaborators, live preview following the cursor](docs/screenshots/workspace-light.png)
 
@@ -117,6 +117,15 @@ Everything is configured through environment variables; with Docker Compose put 
 | `APP_PORT` | `3000` | Host port for the web UI / API / MCP (published by `docker-compose.override.yml`, i.e. plain `docker compose up`) |
 | `APP_INTERNAL_PORT` | `3000` | Port the server listens on inside the container. Reverse proxies / Coolify route to this port |
 | `PUBLIC_URL` | _(empty)_ | Public base URL, used for the "Connect AI agent" snippets and PDF links, e.g. `http://typst.lan:3000` |
+| `AUTH_MODE` | `accounts` | `accounts`: sign-in and per-project roles ([Accounts](#accounts)). `none`: no authentication at all, anyone who can reach the server can edit everything |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / _(empty)_ | First start only: the administrator account. Without a password it is `admin`/`admin` and must be changed at the first sign-in |
+| `REGISTRATION` | `closed` | `closed` / `invite` / `open`. Only `closed` (admins create accounts) is implemented so far |
+| `ALLOWED_ORIGINS` | _(empty)_ | Extra browser origins (comma separated) allowed to call the API and open websockets, besides the page's own origin and `PUBLIC_URL` |
+| `COOKIE_SECURE` | `auto` | Session cookie `Secure` + `__Host-` prefix: `auto` (when the request is https), `true`, `false` |
+| `TRUST_PROXY` | `1` (compose files, behind a proxy) / `0` (bare, and plain `docker compose up`: the override publishes the port directly) | Number of reverse proxies in front of the app whose `X-Forwarded-*` headers are trusted. Use `0` if the container is reachable directly |
+| `SHOW_IPS` | `everyone` | Who sees other people's IP addresses: `everyone` / `admins` / `none` |
+| `ALLOW_PRIVATE_FETCH` | `false` (`true` with `AUTH_MODE=none`) | Let the MCP `upload_asset` URL fetch reach private/LAN addresses (loopback and metadata addresses are always blocked) |
+| `ALLOW_GUEST_EDIT_LINKS` | `true` | Reserved for share links (a later release) |
 | `APP_MEM_LIMIT` | `2g` | Memory limit of the app container |
 | `MINIO_ROOT_USER` | `typstcollab` | MinIO root user (also used as the app's S3 access key by default). **Change it.** |
 | `MINIO_ROOT_PASSWORD` | `change-me-minio-secret` | MinIO root password (min. 8 chars). **Change it before first start.** |
@@ -175,7 +184,7 @@ Project fonts (the `fonts/` folder of a project) take precedence over the pack w
 
 ## Connecting AI agents (MCP)
 
-The server speaks MCP over Streamable HTTP at `http://HOST:3000/mcp` (no authentication). Tools cover projects, files (read / write / search / edit), assets, compile with diagnostics, **rendering pages to PNG so the agent can see the result**, PDF export links and versions. The in-app "Connect AI agent" dialog shows ready-to-copy snippets using `PUBLIC_URL`.
+The server speaks MCP over Streamable HTTP at `http://HOST:3000/mcp` (no authentication with `AUTH_MODE=none`; a signed-in session in accounts mode). Tools cover projects, files (read / write / search / edit), assets, compile with diagnostics, **rendering pages to PNG so the agent can see the result**, PDF export links and versions. The in-app "Connect AI agent" dialog shows ready-to-copy snippets using `PUBLIC_URL`.
 
 **Claude Code**
 
@@ -273,9 +282,20 @@ The dev stack runs as its **own compose project, `typst-collab-dev`** (`-p` in `
 
 Layout: `packages/shared` (types, path rules, Yjs layout), `apps/server` (Hono server; `core`, `compile`, `mcp`, `lsp`), `apps/web` (React + Vite). Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
+## Accounts
+
+By default (`AUTH_MODE=accounts`) users sign in; every project has an owner and optional members with a role (editor, commenter, viewer); instance admins see everything. Details and the API: [`docs/AUTH.md`](docs/AUTH.md).
+
+* **First start:** the administrator `admin` / `admin` is created (or `ADMIN_USERNAME` / `ADMIN_PASSWORD`). With the default password the instance is **locked down** until it is changed: only sign-in and the password change work. Projects that existed before (e.g. from `AUTH_MODE=none`) are assigned to the administrator; the admin can transfer them to another account.
+* **Accounts** are created by admins (`POST /api/admin/users`, or `docker compose exec app bun run admin create-user <name> [--admin]`; a temporary password is printed and must be changed at first sign-in). Passwords: 10+ characters, stored as argon2id hashes; sessions are server-side, 30 days sliding, `HttpOnly` + `SameSite=Lax` cookies; failed sign-ins are rate limited with lockout.
+* **Lost password:** `docker compose exec app bun run admin reset-password <username>` prints a one-time temporary password. `list-users` lists accounts.
+* **Behind a proxy:** keep `TRUST_PROXY=1` (default in the compose files) and set `PUBLIC_URL`; the proxy must pass websockets and `X-Forwarded-For`/`-Proto`/`-Host`. Mutating requests and websocket upgrades from other origins are refused (`ALLOWED_ORIGINS` for exceptions).
+* **MCP** needs an account session for now (API tokens for agents follow); in `none` mode it stays open.
+* The web UI does not have the sign-in screens yet: until it does, use `AUTH_MODE=none` for the browser (the dev script sets it by default).
+
 ## Security
 
-typst-collab has **no authentication or authorization**. Everyone with network access can read, modify and delete all projects, call the MCP tools and see collaborators' IP addresses. This is intentional for internal deployments.
+With `AUTH_MODE=none` typst-collab has **no authentication or authorization**: everyone with network access can read, modify and delete all projects, call the MCP tools and see collaborators' IP addresses. The notes below apply to that mode; with accounts see [Accounts](#accounts).
 
 - Do **not** publish the ports to the internet. Bind to an internal interface if needed (e.g. `"10.0.0.5:3000:3000"` in `docker-compose.override.yml`).
 - If you need remote access, put it behind a VPN (WireGuard, Tailscale) or a reverse proxy that authenticates users (OAuth2 Proxy, Authelia, Cloudflare Access, ...). The proxy must pass WebSocket upgrades (`/ws/*`) and set `X-Forwarded-For` (used to display client IPs).
@@ -295,7 +315,7 @@ TS_AUTHKEY=tskey-auth-xxxxxxxx docker compose -f docker-compose.tailscale.yml up
 3. Set `PUBLIC_URL=https://typst-collab.<your-tailnet>.ts.net` so the "Connect AI agent" snippets show the right address, and change the MinIO credentials (`.env`).
 4. Open the node's URL from any device on your tailnet. Collaborators' presence shows their Tailscale IPs.
 
-Variables: `TS_AUTHKEY` (required), `TS_HOSTNAME` (default `typst-collab`), `TS_EXTRA_ARGS`, `TS_SERVE_PROTO` (`https`|`http`), `TAILSCALE_IMAGE`. Node state lives in the `tailscale-state` volume, so the key is only needed on first start. The sidecar uses userspace networking (no `/dev/net/tun`, no extra capabilities), so it also runs under Coolify: use this file as the compose file and do **not** assign any domain to a service (Coolify would then publish it through its proxy). Use tailnet ACLs/tags to control who may connect: the app itself has no authentication. The data volumes are the same as the plain compose file (`name: typst-collab`), so you can switch between the two.
+Variables: `TS_AUTHKEY` (required), `TS_HOSTNAME` (default `typst-collab`), `TS_EXTRA_ARGS`, `TS_SERVE_PROTO` (`https`|`http`), `TAILSCALE_IMAGE`. Node state lives in the `tailscale-state` volume, so the key is only needed on first start. The sidecar uses userspace networking (no `/dev/net/tun`, no extra capabilities), so it also runs under Coolify: use this file as the compose file and do **not** assign any domain to a service (Coolify would then publish it through its proxy). Use tailnet ACLs/tags to control who may connect: with `AUTH_MODE=none` the app itself has no authentication. The data volumes are the same as the plain compose file (`name: typst-collab`), so you can switch between the two.
 
 ## Deploying on Coolify (or any reverse-proxy platform)
 
@@ -307,7 +327,7 @@ Variables: `TS_AUTHKEY` (required), `TS_HOSTNAME` (default `typst-collab`), `TS_
 4. Set `PUBLIC_URL` to the public URL (e.g. `https://typst.example.com`) so the MCP snippets show the right address, and change `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`.
 5. Leave `minio` without a domain: it only needs to be reachable from `app` inside the compose network. Persistent volumes (`app-data`, `minio-data`) are created by Coolify automatically.
 
-WebSockets (`/ws/yjs/*`, `/ws/lsp/*`) and the MCP endpoint (`/mcp`) work through Coolify's proxy without extra configuration. Remember there is no authentication; protect the domain with Coolify's access controls, a VPN or an authenticating proxy if it is reachable from outside your network.
+WebSockets (`/ws/yjs/*`, `/ws/lsp/*`) and the MCP endpoint (`/mcp`) work through Coolify's proxy without extra configuration. With `AUTH_MODE=none` there is no authentication; protect the domain with Coolify's access controls, a VPN or an authenticating proxy if it is reachable from outside your network.
 
 ## Troubleshooting
 
