@@ -84,6 +84,7 @@
 .tmsg__time, .tmsg__edited { color: var(--ink-3); font-size: 11.5px; white-space: nowrap; }
 .tmsg__edited { font-style: italic; }
 .tmsg__edit { margin-left: auto; opacity: 0; }
+.tmsg__edit + .tmsg__edit { margin-left: 0; }
 .tmsg:hover .tmsg__edit, .tmsg__edit:focus-visible { opacity: 1; }
 .tmsg__text { font-size: 13px; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; }
 .tmsg__text code { font-size: 0.9em; background: var(--surface-2); padding: 0 4px; border-radius: 3px; }

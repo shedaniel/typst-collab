@@ -7,6 +7,9 @@ import { Tip } from "~/ui/Tooltip";
 import { Menu, useMenu } from "~/ui/Menu";
 import { confirmDialog } from "~/ui/confirm";
 import { useCan } from "~/features/auth/access";
+import { isMine } from "~/features/auth/ownership";
+import { useCommentUi } from "./store";
+import { isAccounts } from "~/lib/auth";
 import { useIdentity } from "~/lib/identity";
 import { absoluteTime, relativeTime } from "~/lib/time";
 import { formatShortcut } from "~/lib/platform";
@@ -62,7 +65,9 @@ export function ThreadView({ doc, thread: t, focusReply, onClose, onAccept, line
   const [reply, setReply] = useState("");
   const more = useMenu();
   const open = isOpen(t);
-  const mine = t.author?.name === myName;
+  const mine = isMine(t.author, myName);
+  // accounts mode: your own thread while nobody else replied, or any thread for owners and admins; none mode: your own, as before
+  const canDeleteThread = isAccounts() ? can.canComment && (can.canManage || (mine && t.messages.every((m) => isMine(m.author, myName)))) : mine && can.canEdit;
   const orphaned = isOrphaned(t);
   const sugg = t.kind === "suggestion" ? t.suggestion : undefined;
 
@@ -92,7 +97,7 @@ export function ThreadView({ doc, thread: t, focusReply, onClose, onAccept, line
             </button>
           </Tip>
         )}
-        {mine && can.canEdit && (
+        {canDeleteThread && (
           <>
             <Tip label="More"><button ref={more.ref} type="button" className="icon-btn icon-btn--sm" aria-label="More actions" aria-haspopup="menu" onClick={more.toggle}><MoreHorizontal size={15} /></button></Tip>
             <Menu anchor={more.ref} open={more.open} onClose={more.close} placement="bottom-end" items={[{ id: "del", label: "Delete thread", icon: <Trash2 size={14} />, danger: true, onSelect: () => void remove() }]} />
@@ -118,7 +123,10 @@ export function ThreadView({ doc, thread: t, focusReply, onClose, onAccept, line
       )}
 
       <ol className="thread__msgs">
-        {t.messages.map((m) => <Message key={m.id} doc={doc} threadId={t.id} m={m} mine={m.author?.name === myName && can.canEdit} />)}
+        {t.messages.map((m, i) => {
+          const own = isMine(m.author, myName) && can.canComment;
+          return <Message key={m.id} doc={doc} threadId={t.id} m={m} mine={own} onDelete={isAccounts() && can.canComment && (own || can.canManage) ? () => void removeMessage(t, m, i === 0 && t.kind === "comment", onClose) : undefined} />;
+        })}
         {t.messages.length === 0 && <li className="thread__empty">No messages yet.</li>}
       </ol>
 
@@ -133,7 +141,20 @@ export function ThreadView({ doc, thread: t, focusReply, onClose, onAccept, line
   );
 }
 
-function Message({ doc, threadId, m, mine }: { doc: Y.Doc; threadId: string; m: ThreadMessage; mine: boolean }) {
+async function removeMessage(t: ThreadEntry, m: ThreadMessage, isRoot: boolean, onClose: () => void) {
+  const card = useCommentUi.getState().popover; // the confirm dialog counts as an outside click and closes the card
+  const ok = await confirmDialog({
+    title: isRoot ? "Delete this comment?" : "Delete this message?",
+    message: isRoot ? "This is the first message of the thread, so the whole thread and its replies are removed for everyone." : "The message is removed for everyone.",
+    confirmLabel: "Delete", danger: true,
+  });
+  if (!ok) return;
+  await threadActions.removeMessage(t.id, m.id);
+  if (isRoot) onClose();
+  else if (card?.type === "thread" && !useCommentUi.getState().popover) useCommentUi.getState().set({ popover: card }); // a reply went: keep the thread open
+}
+
+function Message({ doc, threadId, m, mine, onDelete }: { doc: Y.Doc; threadId: string; m: ThreadMessage; mine: boolean; onDelete?: () => void }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(m.text);
   const save = () => { if (draft.trim() && draft.trim() !== m.text) threadActions.edit(doc, threadId, m.id, draft); setEditing(false); };
@@ -144,9 +165,11 @@ function Message({ doc, threadId, m, mine }: { doc: Y.Doc; threadId: string; m: 
         <div className="tmsg__meta">
           <span className="tmsg__name">{m.author?.name ?? "Someone"}</span>
           {m.author?.kind === "agent" && <span className="badge">agent</span>}
+          {m.author?.guest && <span className="badge" title="Joined with a link, without an account">guest</span>}
           <time className="tmsg__time" dateTime={new Date(m.createdAt).toISOString()} title={absoluteTime(m.createdAt)}>{relativeTime(m.createdAt)}</time>
           {m.editedAt && <span className="tmsg__edited" title={`Edited ${absoluteTime(m.editedAt)}`}>edited</span>}
           {mine && !editing && <Tip label="Edit message"><button type="button" className="icon-btn icon-btn--sm tmsg__edit" aria-label="Edit message" onClick={() => { setDraft(m.text); setEditing(true); }}><Pencil size={12} /></button></Tip>}
+          {onDelete && !editing && <Tip label="Delete message"><button type="button" className="icon-btn icon-btn--sm tmsg__edit" aria-label="Delete message" onClick={onDelete}><Trash2 size={12} /></button></Tip>}
         </div>
         {editing ? (
           <div className="tmsg__editor">

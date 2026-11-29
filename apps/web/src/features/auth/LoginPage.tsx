@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Navigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { AlertCircle, Info, LogIn } from "lucide-react";
 import { ApiError } from "~/lib/api";
 import { login, safeNext, useAuth } from "~/lib/auth";
@@ -22,6 +22,7 @@ export function LoginPage() {
   const [params] = useSearchParams();
   const next = safeNext(params.get("next"));
   const me = useAuth((s) => s.me);
+  const registration = useAuth((s) => s.config?.registration);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -56,7 +57,7 @@ export function LoginPage() {
   };
 
   return (
-    <AuthShell title="Sign in" lead="Use your Typst Collab account to open your projects.">
+    <AuthShell title="Sign in" lead="Use your Typst Collab account to open your projects." footer={registration === "open" ? <>New here? <Link to={`/register?next=${encodeURIComponent(next)}`} className="authx__link">Create an account</Link></> : undefined}>
       {params.get("reason") === "expired" && <div className="authx__note" role="status"><Info size={15} aria-hidden="true" /><span>Your session ended. Sign in to continue where you were.</span></div>}
       <form className="authx__form" onSubmit={(e) => void submit(e)} noValidate>
         <div className="field">

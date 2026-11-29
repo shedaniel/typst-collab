@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Navigate, useParams } from "react-router-dom";
-import { Ban, Check, Copy, KeyRound, MoreHorizontal, ShieldCheck, ShieldOff, Trash2, UserPlus } from "lucide-react";
+import { Ban, Check, Copy, KeyRound, MonitorSmartphone, MoreHorizontal, ShieldCheck, ShieldOff, Trash2, UserPlus } from "lucide-react";
 import type { AdminUser } from "@typst-collab/shared";
 import { NotFound } from "~/app/NotFound";
 import { Avatar } from "~/ui/Avatar";
@@ -13,6 +13,9 @@ import { relativeTime } from "~/lib/time";
 import { AppBar, ADMIN_SECTIONS } from "./AppBar";
 import { InstanceRoleChip } from "./RoleChip";
 import { adminApi } from "./authApi";
+import { InvitesPanel } from "./AdminInvites";
+import { SettingsPanel } from "./AdminSettings";
+import { UserSessionsDialog } from "./UserSessionsDialog";
 import "./auth.css";
 
 /** A one-time secret. It lives in this component's state only: never a store, a toast, a log or a URL. */
@@ -91,11 +94,12 @@ function DeleteDialog({ user, users, onClose, onDone }: { user: AdminUser | null
   );
 }
 
-function RowMenu({ user, self, onAction }: { user: AdminUser; self: boolean; onAction(kind: "toggle" | "role" | "reset" | "delete"): void }) {
+function RowMenu({ user, self, onAction }: { user: AdminUser; self: boolean; onAction(kind: "toggle" | "role" | "reset" | "delete" | "sessions"): void }) {
   const m = useMenu();
   const items: MenuItem[] = [
     { id: "role", label: user.role === "admin" ? "Make a regular user" : "Make an admin", icon: user.role === "admin" ? <ShieldOff size={14} /> : <ShieldCheck size={14} />, disabled: self, onSelect: () => onAction("role") },
     { id: "toggle", label: user.disabled ? "Enable account" : "Disable account", icon: <Ban size={14} />, disabled: self, onSelect: () => onAction("toggle") },
+    { id: "sessions", label: "Sessions…", icon: <MonitorSmartphone size={14} />, onSelect: () => onAction("sessions") },
     { id: "reset", label: "Reset password…", icon: <KeyRound size={14} />, onSelect: () => onAction("reset") },
     { separator: true },
     { id: "delete", label: "Delete…", icon: <Trash2 size={14} />, danger: true, disabled: self, onSelect: () => onAction("delete") },
@@ -112,6 +116,7 @@ function UsersPanel() {
   const [secret, setSecret] = useState<{ username: string; password: string; why: string } | null>(null);
   const [deleting, setDeleting] = useState<AdminUser | null>(null);
   const [resetting, setResetting] = useState<AdminUser | null>(null);
+  const [sessionsOf, setSessionsOf] = useState<AdminUser | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const load = useCallback(() => { adminApi.users().then(setUsers, (e) => setError(errorMessage(e))); }, []);
   useEffect(load, [load]);
@@ -120,10 +125,11 @@ function UsersPanel() {
   const patch = async (u: AdminUser, p: Parameters<typeof adminApi.updateUser>[1], ok: string) => {
     try { await adminApi.updateUser(u.id, p); toast.success(ok); load(); } catch (e) { toast.error("Couldn’t update the user", errorMessage(e)); }
   };
-  const act = (u: AdminUser, kind: "toggle" | "role" | "reset" | "delete") => {
+  const act = (u: AdminUser, kind: "toggle" | "role" | "reset" | "delete" | "sessions") => {
     if (kind === "toggle") void patch(u, { disabled: !u.disabled }, u.disabled ? `${u.username} can sign in again` : `${u.username} was disabled and signed out`);
     else if (kind === "role") void patch(u, { role: u.role === "admin" ? "user" : "admin" }, `${u.username} is now ${u.role === "admin" ? "a regular user" : "an admin"}`);
     else if (kind === "reset") setResetting(u);
+    else if (kind === "sessions") setSessionsOf(u);
     else setDeleting(u);
   };
   const doReset = async () => {
@@ -151,7 +157,7 @@ function UsersPanel() {
               <tr key={u.id} className={u.disabled ? "is-off" : ""}>
                 <td><div className="adm__user"><Avatar identity={{ name: u.displayName, icon: u.icon, color: u.color }} size={28} live /><div style={{ minWidth: 0 }}><b>{u.displayName}{u.id === me?.id && " (you)"}</b><small>@{u.username}</small></div></div></td>
                 <td><InstanceRoleChip role={u.role} /></td>
-                <td>{u.disabled ? <InstanceRoleChip role={u.role} disabled /> : u.mustChangePassword ? <span className="rchip rchip--commenter">Must change password</span> : <span className="rchip rchip--editor">Active</span>}</td>
+                <td>{u.disabled ? <InstanceRoleChip role={u.role} disabled /> : u.mustChangePassword ? <span className="rolechip rolechip--commenter">Must change password</span> : <span className="rolechip rolechip--editor">Active</span>}</td>
                 <td className="adm__num">{u.projectCount}</td>
                 <td>{u.lastLoginAt ? relativeTime(u.lastLoginAt) : "Never"}</td>
                 <td style={{ textAlign: "right" }}><RowMenu user={u} self={u.id === me?.id} onAction={(k) => act(u, k)} /></td>
@@ -161,6 +167,7 @@ function UsersPanel() {
         </table>
       </div>
       <CreateDialog open={creating} onClose={() => setCreating(false)} onCreated={(u, tmp) => { setCreating(false); load(); toast.success(`Created ${u.username}`); if (tmp) setSecret({ username: u.username, password: tmp, why: "They must change it when they first sign in." }); }} />
+      <UserSessionsDialog user={sessionsOf} onClose={() => setSessionsOf(null)} onChanged={load} />
       <TempPasswordDialog secret={secret} onClose={() => setSecret(null)} />
       <DeleteDialog user={deleting} users={users ?? []} onClose={() => setDeleting(null)} onDone={() => { setDeleting(null); load(); }} />
       <Dialog open={!!resetting} onClose={() => setResetting(null)} title={`Reset ${resetting?.username ?? ""}’s password?`} width={440}
@@ -182,7 +189,7 @@ export function AdminPage() {
   return (
     <div className="acct">
       <AppBar area="admin" />
-      <main className="acct__main"><UsersPanel /></main>
+      <main className="acct__main">{section === "invites" ? <InvitesPanel /> : section === "settings" ? <SettingsPanel /> : <UsersPanel />}</main>
     </div>
   );
 }

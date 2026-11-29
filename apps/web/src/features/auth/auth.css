@@ -39,12 +39,12 @@
 .strength--bad .strength__label, .strength--weak .strength__label { color: var(--error); }
 
 /* chips */
-.rchip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px 0 6px; border-radius: 10px; background: var(--surface-3); color: var(--ink-2); font-size: 11px; font-weight: 600; white-space: nowrap; }
-.rchip--owner, .rchip--admin { background: var(--accent-soft); color: var(--accent-strong); }
-.rchip--editor { background: color-mix(in oklch, var(--ok) 16%, transparent); color: var(--ok); }
-.rchip--commenter { background: var(--warn-soft); color: var(--warn); }
-.rchip--viewer, .rchip--user { background: var(--surface-3); color: var(--ink-2); }
-.rchip--disabled { background: var(--error-soft); color: var(--error); }
+.rolechip { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px 0 6px; border-radius: 10px; background: var(--surface-3); color: var(--ink-2); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.rolechip--owner, .rolechip--admin { background: var(--accent-soft); color: var(--accent-strong); }
+.rolechip--editor { background: color-mix(in oklch, var(--ok) 16%, transparent); color: var(--ok); }
+.rolechip--commenter { background: var(--warn-soft); color: var(--warn); }
+.rolechip--viewer, .rolechip--user { background: var(--surface-3); color: var(--ink-2); }
+.rolechip--disabled { background: var(--error-soft); color: var(--error); }
 
 /* account and admin pages */
 .acct { height: 100%; display: grid; grid-template-rows: auto 1fr; background: var(--paper); overflow: hidden; }
@@ -91,5 +91,34 @@
 @media (max-width: 760px) { .acct__bar { padding: 10px 14px; flex-wrap: wrap; } .acct__main { padding: 16px; } .adm__table th:nth-child(n+4), .adm__table td:nth-child(n+4) { display: none; } }
 .authx__glyph { color: var(--ink-faint); }
 .authx__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.authx__actions .btn, .authx .btn { text-decoration: none; }
 .rochip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px 0 8px; border-radius: 12px; background: var(--warn-soft); color: var(--warn); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .rochip--comment { background: var(--accent-soft); color: var(--accent-strong); }
+
+/* profile editor (account page, guest menu) */
+.pedit { display: grid; gap: 14px; }
+.pedit__head { display: flex; align-items: center; gap: 14px; }
+.pedit__name { flex: 1; min-width: 0; }
+.acct__card .identity-pop__icons { grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); max-width: 520px; justify-items: start; }
+.acct__card .identity-pop__swatches { grid-template-columns: repeat(auto-fill, minmax(26px, 28px)); max-width: 520px; }
+.guestchip { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px 0 8px; border-radius: 12px; background: var(--surface-3); color: var(--ink-2); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.guestmenu__role { margin-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; }
+.guestmenu__sep { height: 1px; background: var(--line-soft); margin: 0 -14px; }
+
+/* share-link entry */
+.entry__meta { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; color: var(--ink-3); font-size: 12.5px; margin-top: -4px; }
+.entry__meta span { display: inline-flex; align-items: center; gap: 4px; }
+.entry__alt { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; font-size: 12.5px; }
+.entry__alt a { display: inline-flex; align-items: center; gap: 5px; color: var(--accent-strong); text-decoration: none; }
+.entry__alt a:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+/* admin settings */
+.set__radios, .set__list { display: grid; gap: 12px; }
+.set__opt { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; font-size: 13px; }
+.set__opt input { margin-top: 3px; accent-color: var(--accent); }
+.set__opt span { display: grid; gap: 2px; }
+.set__opt b { font-weight: 600; }
+.set__opt small { color: var(--ink-3); font-size: 12.5px; line-height: 1.45; }
+.set__opt:has(input:disabled) { cursor: default; }
+.inv--embedded { display: grid; gap: 12px; padding: 18px; border: 1px solid var(--line-soft); border-radius: var(--r-md); background: var(--surface); }
+.inv--embedded h2 { font-size: 13px; font-weight: 650; letter-spacing: 0.02em; }

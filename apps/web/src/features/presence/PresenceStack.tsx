@@ -36,7 +36,7 @@ function PersonAvatar({ person }: { person: Collaborator }) {
   return (
     <>
       <button
-        ref={ref} type="button" className={`pstack__item${person.isSelf ? " is-self" : ""}${following ? " is-followed" : ""}`} aria-label={`${person.user.name}${person.isSelf ? " (you)" : ""}, ${formatIp(person.user.ip, person.isSelf).text}`}
+        ref={ref} type="button" className={`pstack__item${person.isSelf ? " is-self" : ""}${following ? " is-followed" : ""}`} aria-label={`${person.user.name}${person.user.guest ? " (guest)" : ""}${person.isSelf ? " (you)" : ""}, ${formatIp(person.user.ip, person.isSelf).text}`}
         aria-expanded={open} onPointerEnter={show} onPointerLeave={hide} onFocus={show} onBlur={hide} onClick={() => { if (!person.isSelf) toggleFollow(); else setOpen((o) => !o); }}
         onContextMenu={(e) => { e.preventDefault(); setOpen(false); setMenu({ x: e.clientX, y: e.clientY }); }}
       >
@@ -71,7 +71,7 @@ export function PersonCard({ person }: { person: Collaborator }) {
       <div className="pcard__head">
         <Avatar identity={user} size={40} live />
         <div className="pcard__who">
-          <div className="pcard__name">{user.name}{person.isSelf && <span className="badge badge--accent">You</span>}{user.kind === "agent" && <span className="badge">AI agent</span>}</div>
+          <div className="pcard__name">{user.name}{person.isSelf && <span className="badge badge--accent">You</span>}{user.kind === "agent" && <span className="badge">AI agent</span>}{user.guest && <span className="badge" title="Joined with a link, without an account">Guest</span>}</div>
           {(user.ip || !isAccounts()) && <button type="button" className="pcard__ip" onClick={copyIp} disabled={!user.ip} title="Copy IP address">
             <Globe size={12} aria-hidden="true" /><span className="tnum" title={ip.full || undefined}>{ip.text}{ip.hint && <em className="pcard__hint"> · {ip.hint}</em>}</span>{user.ip && <Copy size={11} aria-hidden="true" />}
           </button>}

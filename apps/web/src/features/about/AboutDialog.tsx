@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Bot, Braces, History, Server, Users, Zap } from "lucide-react";
 import { Dialog } from "~/ui/Dialog";
 import { api } from "~/lib/api";
+import { useAuth } from "~/lib/auth";
 import * as Art from "./art";
 import { BADGES, GROUPS, type ArtKey } from "./features";
 import "./about.css";
@@ -14,6 +15,7 @@ const ARTS: Record<ArtKey, ReactNode> = {
   stale: <Art.StaleArt />, source: <Art.SourceArt />, ptools: <Art.PageToolsArt />, export: <Art.ExportArt />, assets: <Art.PackagesArt />, templates: <Art.TemplatesArt />,
   tools: <Art.ToolsArt />, connect: <Art.ConnectArt />, snapshots: <Art.SnapshotArt />, review: <Art.ReviewArt />, agentAuthors: <Art.AgentAuthorsArt />,
   compose: <Art.ComposeArt />, tailnet: <Art.TailnetArt />, private: <Art.PrivateArt />, update: <Art.UpdateArt />,
+  roles: <Art.RolesArt />, links: <Art.LinksArt />, guests: <Art.GuestsArt />, invites: <Art.InvitesArt />, copy: <Art.CopyArt />, admin: <Art.AdminArt />,
 };
 const ICONS = { users: Users, braces: Braces, zap: Zap, bot: Bot, history: History, server: Server } as const;
 
@@ -26,6 +28,7 @@ export function AboutDialog({ open, onClose }: { open: boolean; onClose(): void 
     return () => { live = false; };
   }, [open, info]);
 
+  const accounts = useAuth((s) => s.mode === "accounts");
   let n = 0;
   return (
     <Dialog
@@ -44,7 +47,7 @@ export function AboutDialog({ open, onClose }: { open: boolean; onClose(): void 
           <Art.HeroArt />
         </section>
 
-        {GROUPS.filter((g) => !g.hidden).map((g) => (
+        {GROUPS.filter((g) => !g.hidden && (!g.accountsOnly || accounts)).map((g) => (
           <section key={g.id} className="about__group" aria-labelledby={`about-${g.id}`}>
             <h3 id={`about-${g.id}`} className="about__group-title">{g.title}</h3>
             <div className="about__grid">

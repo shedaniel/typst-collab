@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, authEvents, reportAuthFailure } from "./api";
-import { bootAuth, expireSession, isAccounts, loginUrl, resetAuthForTests, safeNext, useAuth } from "./auth";
+import { bootAuth, endGuestSession, expireSession, isAccounts, isGuest, loginUrl, refreshConfig, rememberShareToken, resetAuthForTests, safeNext, shareTokenFor, updateProfile, useAuth } from "./auth";
 import { authorId, isAccountIdentity, useIdentity } from "./identity";
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } }));
@@ -102,4 +102,71 @@ describe("return URLs are same-origin paths only", () => {
     expect(loginUrl("/p/abc?x=1")).toBe("/login?next=%2Fp%2Fabc%3Fx%3D1");
     expect(loginUrl("//evil.example")).toBe("/login?next=%2F");
   });
+});
+
+const guest = { kind: "guest", project: { id: "p1", name: "Thesis" }, role: "commenter", linkId: "l1", name: "Gina", icon: "fox", color: "#123456", authorId: "g:l1:Gina", sessionId: "s-1", allowClone: false, setupRequired: false };
+
+describe("a share-link guest", () => {
+  const bootAsGuest = async () => {
+    vi.stubGlobal("fetch", vi.fn((url: string) => (url.includes("/config") ? json(200, accountsConfig) : json(200, guest))));
+    await bootAuth();
+  };
+  it("boots as a guest, not as a signed-out visitor: no account, the guest's author id and session", async () => {
+    await bootAsGuest();
+    expect(useAuth.getState()).toMatchObject({ boot: "ready", mode: "accounts", me: null });
+    expect(isGuest()).toBe(true);
+    expect(authorId()).toBe("g:l1:Gina");
+    expect(useIdentity.getState().identity).toMatchObject({ name: "Gina", icon: "fox", color: "#123456" });
+    expect(localStorage.getItem("typst-collab/identity")).toBeNull();
+    expect(localStorage.getItem("typst-collab:identity")).toBeNull();
+  });
+  it("a 401 for a guest is the end of the link, not a trip to the sign-in page", async () => {
+    await bootAsGuest();
+    reportAuthFailure(new ApiError(401, "unauthenticated", "x"));
+    expect(assign).not.toHaveBeenCalled();
+    expect(useAuth.getState().ended).toBe("unknown");
+  });
+  it("the server's reason is kept (a socket close or the activity stream tells revoked from expired)", async () => {
+    await bootAsGuest();
+    endGuestSession("expired");
+    endGuestSession("revoked"); // the first reason stands
+    expect(useAuth.getState().ended).toBe("expired");
+  });
+  it("an unknown reason string becomes `unknown`; accounts are not guests, so nothing is ended", async () => {
+    await bootAsGuest(); endGuestSession("weird text"); expect(useAuth.getState().ended).toBe("unknown");
+    resetAuthForTests(); useAuth.setState({ mode: "accounts" }); endGuestSession("revoked"); expect(useAuth.getState().ended).toBeNull();
+  });
+  it("renaming changes the guest's author id with the name", async () => {
+    await bootAsGuest();
+    vi.stubGlobal("fetch", vi.fn(() => json(200, { ...guest, name: "Gina G", authorId: "g:l1:Gina G" })));
+    await updateProfile({ displayName: "Gina G" });
+    expect(useAuth.getState().guest?.name).toBe("Gina G");
+    expect(authorId()).toBe("g:l1:Gina G");
+    expect(useIdentity.getState().identity.name).toBe("Gina G");
+  });
+  it("the link is remembered for this tab only", () => {
+    rememberShareToken("p1", "tok");
+    expect(shareTokenFor("p1")).toBe("tok");
+    expect(shareTokenFor("p2")).toBeNull();
+    expect(localStorage.length).toBe(0);
+  });
+});
+
+describe("profile and configuration", () => {
+  it("an account's profile change reaches the store, the identity and nothing in localStorage", async () => {
+    vi.stubGlobal("fetch", vi.fn((url: string) => (url.includes("/config") ? json(200, accountsConfig) : json(200, { user, mustChangePassword: false, setupRequired: false }))));
+    await bootAuth();
+    vi.stubGlobal("fetch", vi.fn((_u: string, init?: RequestInit) => { expect(init?.method).toBe("PATCH"); expect(JSON.parse(init?.body as string)).toEqual({ color: "#abcdef" }); return json(200, { kind: "user", user: { ...user, color: "#abcdef" }, mustChangePassword: false, setupRequired: false }); }));
+    await updateProfile({ color: "#abcdef" });
+    expect(useAuth.getState().me?.user.color).toBe("#abcdef");
+    expect(useIdentity.getState().identity.color).toBe("#abcdef");
+    expect(authorId()).toBe("u:u1");
+    expect(localStorage.getItem("typst-collab:identity")).toBeNull();
+  });
+  it("refreshConfig picks up a changed setting without a reload", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => json(200, { ...accountsConfig, registration: "open" })));
+    await refreshConfig();
+    expect(useAuth.getState().config?.registration).toBe("open");
+  });
+  it("`/register` is not a post-login destination", () => { expect(safeNext("/register")).toBe("/"); });
 });

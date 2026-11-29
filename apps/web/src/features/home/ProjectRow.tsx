@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Download, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { Download, MoreHorizontal, Pencil, Share2, Trash2 } from "lucide-react";
 import type { ProjectSummary } from "@typst-collab/shared";
 import { Avatar } from "~/ui/Avatar";
 import { HoverCard } from "~/ui/HoverCard";
@@ -14,6 +14,7 @@ import { toast } from "~/lib/toasts";
 import { useAuth } from "~/lib/auth";
 import { ProjectRoleChip } from "~/features/auth/RoleChip";
 import type { HomeProject } from "~/features/auth/projectAuth";
+import { ShareDialog } from "~/features/auth/ShareDialog";
 
 interface Props {
   project: ProjectSummary;
@@ -27,6 +28,7 @@ export function ProjectRow({ project, onChange, onDeleted }: Props) {
   const manage = !accounts || info.role === "owner"; // renaming and deleting belong to the owner (or an admin)
   const menu = useMenu();
   const [renaming, setRenaming] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [draft, setDraft] = useState(project.name);
   const inputRef = useRef<HTMLInputElement>(null);
   const cancelled = useRef(false);
@@ -93,10 +95,12 @@ export function ProjectRow({ project, onChange, onDeleted }: Props) {
         open={menu.open} onClose={menu.close} anchor={menu.ref} placement="bottom-end"
         items={[
           ...(manage ? [{ id: "rename", label: "Rename", icon: <Pencil size={14} />, onSelect: () => { cancelled.current = false; setDraft(project.name); setRenaming(true); } }] : []),
+          ...(accounts && manage ? [{ id: "share", label: "Share…", icon: <Share2 size={14} />, onSelect: () => setSharing(true) }] : []),
           { id: "zip", label: "Download ZIP", icon: <Download size={14} />, onSelect: () => downloadUrl(exportUrl(project.id, "zip")) },
           ...(manage ? [{ separator: true as const }, { id: "delete", label: "Delete…", icon: <Trash2 size={14} />, danger: true, onSelect: () => void remove() }] : []),
         ]}
       />
+      {accounts && manage && <ShareDialog open={sharing} onClose={() => setSharing(false)} projectId={project.id} projectName={project.name} />}
     </li>
   );
 }

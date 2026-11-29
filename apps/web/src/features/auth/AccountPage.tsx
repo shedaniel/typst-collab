@@ -2,16 +2,17 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Navigate } from "react-router-dom";
 import { KeyRound, LogOut, MonitorSmartphone, Bot } from "lucide-react";
 import type { AuthSessionInfo } from "@typst-collab/shared";
-import { Avatar } from "~/ui/Avatar";
 import { toast } from "~/lib/toasts";
 import { errorMessage } from "~/lib/api";
 import { changePassword, logout, logoutEverywhere, ipsVisible, useAuth } from "~/lib/auth";
 import { formatIp } from "~/lib/ip";
 import { relativeTime } from "~/lib/time";
 import { PasswordField } from "./AuthShell";
+import { InvitesPanel } from "./AdminInvites";
 import { StrengthMeter, weakPasswordMessage } from "./SetupPage";
 import { passwordProblem } from "./password";
 import { InstanceRoleChip } from "./RoleChip";
+import { ProfileEditor } from "./ProfileEditor";
 import { AppBar } from "./AppBar";
 import { authApi } from "./authApi";
 import { describeUserAgent } from "./userAgent";
@@ -63,7 +64,7 @@ function SessionsCard() {
         {list?.map((s) => (
           <li key={s.id} className="sess__row">
             <div className="sess__main">
-              <b title={s.userAgent ?? undefined}><MonitorSmartphone size={13} style={{ verticalAlign: "-2px", marginRight: 6 }} aria-hidden="true" />{describeUserAgent(s.userAgent)}{s.current && <span className="rchip rchip--owner" style={{ marginLeft: 8 }}>This device</span>}</b>
+              <b title={s.userAgent ?? undefined}><MonitorSmartphone size={13} style={{ verticalAlign: "-2px", marginRight: 6 }} aria-hidden="true" />{describeUserAgent(s.userAgent)}{s.current && <span className="rolechip rolechip--owner" style={{ marginLeft: 8 }}>This device</span>}</b>
               <small>{showIp && s.ip ? `${formatIp(s.ip).text} · ` : ""}active {relativeTime(s.lastSeenAt)}, signed in {relativeTime(s.createdAt)}</small>
             </div>
             <button type="button" className="btn btn--sm" onClick={() => void revoke(s)}>{s.current ? "Sign out" : "Revoke"}</button>
@@ -77,8 +78,10 @@ function SessionsCard() {
 
 export function AccountPage() {
   const me = useAuth((s) => s.me);
+  const usersCanInvite = useAuth((s) => s.config?.usersCanInvite);
   if (!me) return <Navigate to="/login?next=%2Faccount" replace />;
   const u = me.user;
+  const canInvite = usersCanInvite && u.role !== "admin";
   return (
     <div className="acct">
       <AppBar area="account" />
@@ -88,14 +91,15 @@ export function AccountPage() {
           <section className="acct__card" aria-labelledby="acct-profile">
             <h2 id="acct-profile">Profile</h2>
             <div className="acct__who">
-              <Avatar identity={{ name: u.displayName, icon: u.icon, color: u.color }} size={52} live />
-              <div><b>{u.displayName}</b><small>@{u.username}</small></div>
+              <div><small>Signed in as</small><b>@{u.username}</b></div>
               <InstanceRoleChip role={u.role} />
             </div>
-            <p className="acct__note">Your name, avatar and colour come from your account and are shown to collaborators. Changing them is managed by an administrator for now.</p>
+            <ProfileEditor name={u.displayName} icon={u.icon} color={u.color} />
+            <p className="acct__note">Your name, avatar and colour are shown to everyone in the projects you open, and on the text you write. Changes apply at once, in every open project.</p>
           </section>
           <PasswordCard />
           <SessionsCard />
+          {canInvite && <InvitesPanel embedded />}
           <section className="acct__card" aria-labelledby="acct-agents">
             <h2 id="acct-agents"><Bot size={13} style={{ verticalAlign: "-2px", marginRight: 6 }} aria-hidden="true" />Agent tokens</h2>
             <p className="acct__note">AI agents will connect with a personal token, created here, with a label and a read or write scope. Tokens arrive in a later update.</p>

@@ -262,3 +262,30 @@
 .art__toast .art__who b { font-size: 10.5px; }
 .art__spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--accent); border-right-color: transparent; flex: none; }
 .art__later { color: var(--ink-3); font-weight: 600; }
+
+/* sharing and accounts */
+.art--roles { flex-direction: column; justify-content: center; gap: 5px; }
+.art__role { display: flex; align-items: center; gap: 8px; font-size: 10.5px; }
+.art__tag { display: inline-flex; align-items: center; height: 17px; padding: 0 8px; border-radius: 9px; background: var(--surface-3); color: var(--ink-2); font: 650 10px var(--font-ui); min-width: 66px; justify-content: center; }
+.art__tag--owner { background: var(--accent-soft); color: var(--accent-strong); }
+.art__tag--editor { background: color-mix(in oklch, var(--ok) 16%, transparent); color: var(--ok); }
+.art__tag--commenter { background: var(--warn-soft); color: var(--warn); }
+.art__tag--guest { min-width: 0; background: var(--surface-3); }
+.art--links { flex-direction: column; justify-content: center; gap: 6px; }
+.art__linkrow { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 8px; background: var(--overlay); border: 1px solid var(--line); }
+.art__linkrow .art__who { flex: 1; min-width: 0; }
+.art__linkrow.is-off { opacity: 0.55; }
+.art__url { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; border-radius: 6px; border: 1px dashed var(--line); font-family: var(--font-mono); font-size: 10px; }
+.art--guests { flex-direction: column; justify-content: center; align-items: center; gap: 8px; text-align: center; }
+.art__guest { display: inline-flex; align-items: center; gap: 6px; }
+.art--invites { flex-direction: column; justify-content: center; gap: 6px; }
+.art__invite { padding: 6px 9px; border-radius: 8px; background: var(--accent-soft); }
+.art__fields { display: flex; gap: 6px; }
+.art__fields .art__field { flex: 1; padding: 3px 8px; border-radius: 5px; background: var(--paper); border: 1px solid var(--line); color: var(--ink-3); font-size: 10px; }
+.art__btn--wide { text-align: center; }
+.art--copy { align-items: center; justify-content: center; gap: 14px; }
+.art__sheet { width: 64px; height: 84px; padding: 10px 8px; border-radius: 3px; background: var(--paper); box-shadow: var(--page-shadow); display: grid; align-content: start; gap: 6px; }
+.art__sheet--mine { outline: 1.5px solid var(--accent-line); }
+.art__sheet small { font-size: 8.5px; color: var(--accent-strong); font-weight: 650; }
+.art__to { font-size: 18px; color: var(--ink-3); }
+.art--admin { flex-direction: column; justify-content: center; gap: 6px; }

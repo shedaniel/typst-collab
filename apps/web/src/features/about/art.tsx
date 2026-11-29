@@ -391,3 +391,66 @@ export function UpdateArt() {
     </div>
   );
 }
+
+/* ---- Sharing and accounts ---- */
+
+export function RolesArt() {
+  const rows = [["Owner", "owner", "manages and shares"], ["Editor", "editor", "edits the text"], ["Commenter", "commenter", "comments, suggests"], ["Viewer", "viewer", "reads, exports"]] as const;
+  return (
+    <div className="art art--roles" aria-hidden="true">
+      {rows.map(([label, tone, what]) => <div key={label} className="art__role"><b className={`art__tag art__tag--${tone}`}>{label}</b><span>{what}</span></div>)}
+    </div>
+  );
+}
+
+export function LinksArt() {
+  return (
+    <div className="art art--links" aria-hidden="true">
+      <div className="art__linkrow"><b className="art__tag art__tag--editor">Editor</b><span className="art__who"><b>Reviewers</b><small>expires in 6 days · 3 uses</small></span><b className="art__btn">Revoke</b></div>
+      <div className="art__linkrow is-off"><b className="art__tag art__tag--viewer">Viewer</b><span className="art__who"><b>Handout</b><small>revoked</small></span></div>
+      <div className="art__url"><span>…/s/k3Qx9</span><b className="art__btn art__btn--on">Copy link</b></div>
+    </div>
+  );
+}
+
+export function GuestsArt() {
+  return (
+    <div className="art art--guests" aria-hidden="true">
+      <div className="art__people-row">
+        <span className="art__guest"><Avatar identity={ada} size={26} /><b className="art__tag art__tag--guest">Guest</b></span>
+        <span className="art__guest"><Avatar identity={kai} size={26} /><b className="art__tag art__tag--guest">Guest</b></span>
+      </div>
+      <p className="art__prose art__prose--sm">No account. A name and a colour, and you are in.</p>
+    </div>
+  );
+}
+
+export function InvitesArt() {
+  return (
+    <div className="art art--invites" aria-hidden="true">
+      <div className="art__invite"><span className="art__who"><b>Ada invited you</b><small>and added you to “Thesis” as Editor</small></span></div>
+      <div className="art__fields"><span className="art__field">username</span><span className="art__field">password</span></div>
+      <b className="art__btn art__btn--on art__btn--wide">Create account</b>
+    </div>
+  );
+}
+
+export function CopyArt() {
+  return (
+    <div className="art art--copy" aria-hidden="true">
+      <div className="art__sheet"><Lines widths={[80, 60, 70]} /></div>
+      <b className="art__to">→</b>
+      <div className="art__sheet art__sheet--mine"><Lines widths={[80, 60, 70]} tone="accent" /><small>Thesis (copy)</small></div>
+    </div>
+  );
+}
+
+export function AdminArt() {
+  return (
+    <div className="art art--admin" aria-hidden="true">
+      {([[ada, "Ada", "Admin"], [kai, "Kai", "User"], [you, "You", "User"]] as const).map(([id, n, r]) => (
+        <div key={n} className="art__event"><Avatar identity={id} size={18} /><span>{n}</span><b className="art__tag art__tag--viewer">{r}</b></div>
+      ))}
+    </div>
+  );
+}

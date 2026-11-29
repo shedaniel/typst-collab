@@ -4,11 +4,12 @@ export type ArtKey =
   | "coedit" | "presence" | "follow" | "comments" | "authorship" | "activity" | "versions"
   | "stale" | "source" | "ptools" | "export" | "assets" | "templates"
   | "tools" | "connect" | "snapshots" | "review" | "agentAuthors"
-  | "compose" | "tailnet" | "private" | "update";
+  | "compose" | "tailnet" | "private" | "update"
+  | "roles" | "links" | "guests" | "invites" | "copy" | "admin";
 
 export interface Feature { title: string; text: string; art: ArtKey }
 /** `hidden` groups are kept in the data but not rendered until what they describe ships. */
-export interface FeatureGroup { id: string; title: string; items: Feature[]; hidden?: boolean }
+export interface FeatureGroup { id: string; title: string; items: Feature[]; hidden?: boolean; /** Shown only when the server runs with accounts. */ accountsOnly?: boolean }
 
 export const GROUPS: FeatureGroup[] = [
   { id: "write", title: "Write", items: [
@@ -51,8 +52,15 @@ export const GROUPS: FeatureGroup[] = [
     { art: "private", title: "Self-contained", text: "No external services at runtime. Fonts, packages and spell dictionaries are served from your own machine." },
     { art: "update", title: "New-version banner", text: "After a redeploy, open tabs show a Reload card instead of failing on a missing file. It waits for pending edits to sync before reloading." },
   ] },
-  // Not rendered yet: accounts, roles and share links ship on their own branch; flip `hidden` and add the cards when they do.
-  { id: "sharing", title: "Sharing and accounts", hidden: true, items: [] },
+  // Only meaningful when the server runs with accounts: the dialog shows this group in that mode only (`AUTH_MODE=none` is unchanged).
+  { id: "sharing", title: "Sharing and accounts", accountsOnly: true, items: [
+    { art: "roles", title: "Accounts and roles", text: "Sign in with a username. On each project you are an owner, editor, commenter or viewer, and the editor, the preview and the API all follow that role." },
+    { art: "links", title: "Share links", text: "Send a link that views, comments or edits. Set an expiry from one hour to never, a use limit, and require an account. Revoke it and everyone who came in through it is out at once." },
+    { art: "guests", title: "Guests, no account needed", text: "Whoever opens a link picks a name and gets a colour. Guests show up in presence and comments with a Guest badge, and can change their name and colour any time." },
+    { art: "invites", title: "Invites and registration", text: "No email needed: an invite link creates an account, and can add the new person to a project. Registration can be closed, by invite, or open." },
+    { art: "copy", title: "Copy to my account", text: "Where the owner allows it, anyone with an account can copy a shared project into their own: files and assets, none of the history." },
+    { art: "admin", title: "Administration", text: "Administrators manage users, sign people out of any device, create invites and decide the sharing policy: who may register, invite, edit through links and export." },
+  ] },
 ];
 
 export const BADGES = [

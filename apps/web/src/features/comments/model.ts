@@ -99,11 +99,12 @@ export type StatusFilter = "open" | "resolved" | "all";
 export type KindFilter = "all" | ThreadKind;
 export interface ThreadFilter { status: StatusFilter; kind: KindFilter; mine: boolean; query: string }
 
-export function matchesFilter(e: ThreadEntry, f: ThreadFilter, me: string): boolean {
+/** `mineOf` decides "written by me" (accounts mode compares author ids); without it the display name is compared. */
+export function matchesFilter(e: ThreadEntry, f: ThreadFilter, me: string, mineOf: (a: ThreadEntry["author"] | undefined) => boolean = (a) => a?.name === me): boolean {
   if (f.status === "open" && !isOpen(e)) return false;
   if (f.status === "resolved" && isOpen(e)) return false;
   if (f.kind !== "all" && e.kind !== f.kind) return false;
-  if (f.mine && e.author?.name !== me && !e.messages.some((m) => m.author?.name === me)) return false;
+  if (f.mine && !mineOf(e.author) && !e.messages.some((m) => mineOf(m.author))) return false;
   const q = f.query.trim().toLowerCase();
   if (q) {
     const hay = [e.anchor.quote, e.anchor.file, e.author?.name ?? "", e.suggestion?.replacement ?? "", ...e.messages.map((m) => `${m.author?.name ?? ""} ${m.text}`)].join("\n").toLowerCase();

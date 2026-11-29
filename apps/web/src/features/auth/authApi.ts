@@ -1,5 +1,14 @@
-import type { AdminUser, AuthSessionInfo, MemberRole, ProjectAccess, ProjectMembers } from "@typst-collab/shared";
+import type {
+  AdminSettings, AdminUser, AuthSessionInfo, InviteInfo, InviteLookup, MemberRole, ProjectAccess, ProjectMembers, ProjectSummary,
+  ShareLinkInfo, ShareResolveInfo, SharePreset, UserLookupResult,
+} from "@typst-collab/shared";
 import { apiJson, apiSend } from "~/lib/api";
+import { publicRequest } from "~/lib/auth";
+
+/** What the Share dialog sends to create a link. `expires` is always explicit: leaving it out means seven days on the server. */
+export interface NewShareLink { role: MemberRole; label?: string; requireAccount: boolean; allowClone: boolean; expires: SharePreset; maxUses?: number | null }
+export type ShareLinkPatch = Partial<Pick<ShareLinkInfo, "label" | "role" | "requireAccount" | "allowClone" | "maxUses">> & { expires?: SharePreset; revoked?: true };
+export interface NewInvite { kind?: "user" | "admin"; projectId?: string; projectRole?: MemberRole; note?: string; expires: Exclude<SharePreset, "never"> }
 
 export const authApi = {
   sessions: () => apiJson<AuthSessionInfo[]>("/api/auth/sessions"),
@@ -8,6 +17,27 @@ export const authApi = {
   members: (projectId: string) => apiJson<ProjectMembers>(`/api/projects/${projectId}/members`),
   setMember: (projectId: string, who: { userId?: string; username?: string }, role: MemberRole) => apiJson<ProjectMembers>(`/api/projects/${projectId}/members`, apiSend("PUT", { ...who, role })),
   removeMember: (projectId: string, userId: string) => apiJson<ProjectMembers>(`/api/projects/${projectId}/members/${userId}`, { method: "DELETE" }),
+  setMemberClone: (projectId: string, userId: string, role: MemberRole, allowClone: boolean) => apiJson<ProjectMembers>(`/api/projects/${projectId}/members`, apiSend("PUT", { userId, role, allowClone })),
+  lookup: (q: string) => apiJson<UserLookupResult>(`/api/users/lookup?q=${encodeURIComponent(q)}`),
+  shares: (projectId: string) => apiJson<ShareLinkInfo[]>(`/api/projects/${projectId}/shares`),
+  createShare: (projectId: string, body: NewShareLink) => apiJson<{ link: ShareLinkInfo; token: string; url: string }>(`/api/projects/${projectId}/shares`, apiSend("POST", body)),
+  updateShare: (projectId: string, linkId: string, patch: ShareLinkPatch) => apiJson<ShareLinkInfo>(`/api/projects/${projectId}/shares/${linkId}`, apiSend("PATCH", patch)),
+  deleteShare: (projectId: string, linkId: string) => apiJson<{ ok: true; endedGuests: number }>(`/api/projects/${projectId}/shares/${linkId}`, { method: "DELETE" }),
+  clone: (projectId: string, name?: string) => apiJson<ProjectSummary & { skipped?: string[] }>(`/api/projects/${projectId}/clone`, apiSend("POST", name ? { name } : {})),
+};
+
+/** The public entry points of share links and invites. They never feed the central 401/403 handler. */
+export const publicApi = {
+  resolveShare: (token: string) => publicRequest<ShareResolveInfo>("POST", "/api/shares/resolve", { token }),
+  joinShare: (token: string, displayName?: string) => publicRequest<{ ok: true; kind: "user" | "guest"; projectId: string; role: MemberRole; name?: string }>("POST", `/api/shares/${encodeURIComponent(token)}/join`, displayName ? { displayName } : {}),
+  invite: (token: string) => publicRequest<InviteLookup>("GET", `/api/invites/${encodeURIComponent(token)}`),
+};
+
+/** Edit and delete messages and threads over REST (the only way for roles that cannot write the Y.Doc, and the way that stays correct for everybody in accounts mode). */
+export const commentApi = {
+  editMessage: (projectId: string, threadId: string, messageId: string, text: string) => apiJson<unknown>(`/api/projects/${projectId}/threads/${threadId}/messages/${messageId}`, apiSend("PATCH", { text })),
+  deleteMessage: (projectId: string, threadId: string, messageId: string) => apiJson<{ ok: true; threadDeleted: boolean; thread: unknown }>(`/api/projects/${projectId}/threads/${threadId}/messages/${messageId}`, { method: "DELETE" }),
+  deleteThread: (projectId: string, threadId: string) => apiJson<{ ok: true }>(`/api/projects/${projectId}/threads/${threadId}`, { method: "DELETE" }),
 };
 
 export const adminApi = {
@@ -15,5 +45,17 @@ export const adminApi = {
   createUser: (body: { username: string; displayName?: string; role?: "user" | "admin"; password?: string }) => apiJson<{ user: AdminUser; temporaryPassword?: string }>("/api/admin/users", apiSend("POST", body)),
   updateUser: (id: string, patch: { disabled?: boolean; role?: "user" | "admin"; displayName?: string }) => apiJson<AdminUser>(`/api/admin/users/${id}`, apiSend("PATCH", patch)),
   resetPassword: (id: string) => apiJson<{ ok: true; temporaryPassword: string }>(`/api/admin/users/${id}/reset-password`, { method: "POST" }),
+  sessions: (id: string) => apiJson<AuthSessionInfo[]>(`/api/admin/users/${id}/sessions`),
+  revokeSession: (id: string, sid: string) => apiJson<{ ok: true }>(`/api/admin/users/${id}/sessions/${sid}`, { method: "DELETE" }),
+  revokeAllSessions: (id: string) => apiJson<{ ok: true; revoked: number }>(`/api/admin/users/${id}/sessions`, { method: "DELETE" }),
+  settings: () => apiJson<AdminSettings>("/api/admin/settings"),
+  updateSettings: (patch: Partial<Pick<AdminSettings, "registration" | "usersCanInvite" | "guestEditLinks" | "guestExport">>) => apiJson<AdminSettings>("/api/admin/settings", apiSend("PATCH", patch)),
   deleteUser: (id: string, transferTo?: string) => apiJson<{ ok: true; transferredProjects: number }>(`/api/admin/users/${id}${transferTo ? `?transferTo=${encodeURIComponent(transferTo)}` : ""}`, { method: "DELETE" }),
+};
+
+/** Invites: admins see all, other accounts (when allowed) their own. */
+export const inviteApi = {
+  list: () => apiJson<InviteInfo[]>("/api/admin/invites"),
+  create: (body: NewInvite) => apiJson<{ invite: InviteInfo; token: string; url: string }>("/api/admin/invites", apiSend("POST", body)),
+  remove: (id: string) => apiJson<{ ok: true }>(`/api/admin/invites/${id}`, { method: "DELETE" }),
 };

@@ -14,6 +14,7 @@ import { watchSession } from "~/features/version/watch";
 import { DowngradeBanner, useWorkspaceAccess } from "~/features/auth/WorkspaceAccess";
 import { useAccess } from "~/features/auth/access";
 import { AccessEnded } from "~/features/auth/AccessScreens";
+import { useAuth } from "~/lib/auth";
 import { startSharesModel } from "~/features/wordcount/sharesModel";
 import { refreshMissingFromServer, useMissingAssets } from "~/features/assets/missing";
 import { startWordCountModel } from "~/features/wordcount/model";
@@ -104,6 +105,7 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
   usePresenceSync(session);
   useWorkspaceAccess(session);
   const lost = useAccess((s) => s.lost);
+  const endedGuest = useAuth((s) => s.ended);
   useEffect(() => { if (narrow) setDrawer(false); }, [active, narrow]); // opening a file closes the drawer
   useEffect(() => startWordCountModel(session), [session]);
   useEffect(() => startSharesModel(session), [session]);
@@ -170,7 +172,7 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
   };
 
   const showSidebar = narrow ? drawer : ui.sidebarOpen;
-  if (lost) return <AccessEnded code={lost} />;
+  if (lost || endedGuest) return <AccessEnded code={lost ?? 4401} />;
   return (
     <div className="ws">
       <TopBar project={project} session={session} narrow={narrow} pane={pane} onPane={setPane} onProjectRenamed={onRenamed} sidebarOpen={showSidebar} onSidebar={() => (narrow ? setDrawer((d) => !d) : ui.set("sidebarOpen", !ui.sidebarOpen))} />

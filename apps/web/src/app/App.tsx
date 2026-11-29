@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Route, Routes, useParams } from "react-router-dom";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { NotFound } from "./NotFound";
 import { Toasts } from "~/ui/Toasts";
@@ -12,6 +12,11 @@ import { LoginPage } from "~/features/auth/LoginPage";
 import { SetupPage } from "~/features/auth/SetupPage";
 import { AccountPage } from "~/features/auth/AccountPage";
 import { AdminPage } from "~/features/auth/AdminPage";
+import { GuestEntryPage } from "~/features/auth/GuestEntryPage";
+import { InvitePage } from "~/features/auth/InvitePage";
+import { RegisterPage } from "~/features/auth/RegisterPage";
+
+const InviteRoute = () => <InvitePage token={useParams().token ?? ""} />;
 
 const WorkspacePage = lazy(() => import("~/features/workspace/WorkspacePage"));
 
@@ -23,6 +28,9 @@ export function App() {
           <Routes>
             <Route path="/login" element={<AccountsOnly><LoginPage /></AccountsOnly>} />
             <Route path="/setup" element={<AccountsOnly><SetupPage /></AccountsOnly>} />
+            <Route path="/register" element={<AccountsOnly><RegisterPage /></AccountsOnly>} />
+            <Route path="/invite/:token" element={<AccountsOnly><InviteRoute /></AccountsOnly>} />
+            <Route path="/s/:token" element={<AccountsOnly><GuestEntryPage /></AccountsOnly>} />
             <Route path="/account" element={<AccountsOnly><AccountPage /></AccountsOnly>} />
             <Route path="/admin" element={<AccountsOnly><AdminPage /></AccountsOnly>} />
             <Route path="/admin/:section" element={<AccountsOnly><AdminPage /></AccountsOnly>} />

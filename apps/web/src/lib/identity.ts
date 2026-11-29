@@ -52,12 +52,20 @@ export const authorId = () => account?.authorId ?? currentAuthorId;
  * Accounts mode: the identity (name, icon, colour) and the author id (`u:<userId>`) belong to the account. Nothing here is ever
  * written to localStorage, so `none` mode and the stored random identity are unaffected.
  */
-let account: { authorId: string } | null = null;
+let account: { authorId: string; guest: boolean; sessionId?: string } | null = null;
 export function applyAccountIdentity(u: { id: string; displayName: string; icon: string; color: string } | null) {
-  account = u ? { authorId: `u:${u.id}` } : null;
+  account = u ? { authorId: `u:${u.id}`, guest: false } : null;
   if (u) useIdentity.setState((s) => ({ identity: { ...s.identity, name: u.displayName, icon: u.icon, color: u.color, kind: "human" }, ready: true }));
 }
+/** A share-link guest: the name, icon and colour of the guest session, the server's author id (`g:<link>:<name>`) and the session id that makes a comment editable by its author. */
+export function applyGuestIdentity(g: { name: string; icon: string; color: string; authorId: string; sessionId: string } | null) {
+  account = g ? { authorId: g.authorId, guest: true, sessionId: g.sessionId } : null;
+  if (g) useIdentity.setState((s) => ({ identity: { ...s.identity, name: g.name, icon: g.icon, color: g.color, kind: "human" }, ready: true }));
+}
 export const isAccountIdentity = () => account !== null;
+/** The id of this guest session (guests only): "is this comment mine?" compares it, never the display name. */
+export const guestSessionId = () => (account?.guest ? account.sessionId ?? null : null);
+export const isGuestIdentity = () => account?.guest === true;
 if (initial && !initial.authorId) persist({ name: initial.name, icon: initial.icon, color: initial.color }); // older identity: give it its stable id now
 
 export const useIdentity = create<IdentityState>((set, get) => ({

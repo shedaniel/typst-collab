@@ -14,6 +14,8 @@ export class CollabSession {
   private denied: string | null = null;
   /** Close code 4401/4403/4404: the server ended this connection for good. */
   private closedCode: number | null = null;
+  /** The reason string of that close (`revoked`, `expired`, `disabled`, `access-lost`, or a descriptive text). */
+  private closedWhy = "";
   private synced = false;
   private listeners = new Set<() => void>();
   /** Bumped on every status/sync change so React can subscribe cheaply. */
@@ -28,7 +30,7 @@ export class CollabSession {
     // accounts mode: the server tells read-only roles that their writes are dropped (y-protocols "permission denied")
     this.provider.messageHandlers[2] = (_enc, dec, p) => authProtocol.readAuthMessage(dec, p.doc, (_doc, reason) => { this.denied = reason; this.emit(); });
     // y-websocket stops reconnecting on 4400-4499 and reports it here
-    this.provider.on("closed", (e: { code: number }) => { if (e.code === 4401 || e.code === 4403 || e.code === 4404) { this.closedCode = e.code; this.emit(); } });
+    this.provider.on("closed", (e: { code: number; reason?: string }) => { if (e.code === 4401 || e.code === 4403 || e.code === 4404) { this.closedCode = e.code; this.closedWhy = e.reason ?? ""; this.emit(); } });
   }
 
   get awareness() { return this.provider.awareness; }
@@ -36,6 +38,7 @@ export class CollabSession {
   get isSynced() { return this.synced; }
   get readOnlyReason() { return this.denied; }
   get closeCode() { return this.closedCode; }
+  get closeReason() { return this.closedWhy; }
   get clientId() { return this.doc.clientID; }
 
   setIdentity(user: ClientIdentity, file: string | null | undefined) {
@@ -52,7 +55,7 @@ export class CollabSession {
     this.listeners.add(fn);
     return () => { this.listeners.delete(fn); };
   };
-  snapshot = () => { void this.version; return `${this.status}|${this.synced}|${this.denied ?? ""}|${this.closedCode ?? ""}`; };
+  snapshot = () => { void this.version; return `${this.status}|${this.synced}|${this.denied ?? ""}|${this.closedCode ?? ""}|${this.closedWhy}`; };
   private emit() { this.version++; this.listeners.forEach((l) => l()); }
 
   destroy() {

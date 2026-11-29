@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useCallback, useDeferredValue, useMemo, useState } from "react";
 import { Eye, EyeOff, Search, UserRound } from "lucide-react";
 import { basename } from "@typst-collab/shared";
 import type { CollabSession } from "~/features/collab/session";
@@ -7,6 +7,7 @@ import { Avatar } from "~/ui/Avatar";
 import { Tip } from "~/ui/Tooltip";
 import { Kbd } from "~/ui/Kbd";
 import { useIdentity } from "~/lib/identity";
+import { isMine } from "~/features/auth/ownership";
 import { absoluteTime, relativeTime } from "~/lib/time";
 import { useThreads } from "./actions";
 import { countThreads, groupByFile, isOpen, isOrphaned, matchesFilter, type KindFilter, type StatusFilter, type ThreadEntry, type ThreadFilter } from "./model";
@@ -30,9 +31,10 @@ export function CommentsPanel({ session }: { session: CollabSession }) {
   const patch = (p: Partial<ThreadFilter>) => setFilter((f) => ({ ...f, ...p }));
 
   // each filter row counts what it would show with the other filters applied
-  const counts = useMemo(() => countThreads(threads.filter((t) => matchesFilter(t, { ...filter, query, status: "all" }, myName))), [threads, filter, query, myName]);
-  const kindCounts = useMemo(() => countThreads(threads.filter((t) => matchesFilter(t, { ...filter, query, kind: "all" }, myName))), [threads, filter, query, myName]);
-  const groups = useMemo(() => groupByFile(threads.filter((t) => matchesFilter(t, { ...filter, query }, myName))), [threads, filter, query, myName]);
+  const mineOf = useCallback((a: ThreadEntry["author"] | undefined) => isMine(a, myName), [myName]);
+  const counts = useMemo(() => countThreads(threads.filter((t) => matchesFilter(t, { ...filter, query, status: "all" }, myName, mineOf))), [threads, filter, query, myName, mineOf]);
+  const kindCounts = useMemo(() => countThreads(threads.filter((t) => matchesFilter(t, { ...filter, query, kind: "all" }, myName, mineOf))), [threads, filter, query, myName, mineOf]);
+  const groups = useMemo(() => groupByFile(threads.filter((t) => matchesFilter(t, { ...filter, query }, myName, mineOf))), [threads, filter, query, myName, mineOf]);
 
   return (
     <section className="cpanel" aria-label="Comments">
@@ -99,7 +101,7 @@ function ThreadRow({ t, onOpen }: { t: ThreadEntry; onOpen(): void }) {
       <button type="button" className={`crow${open ? "" : " is-closed"}`} style={{ ["--tc" as string]: t.author?.color ?? "var(--accent)" }} onClick={onOpen}>
         <span className="crow__top">
           {t.author && <Avatar identity={t.author} size={18} />}
-          <span className="crow__name">{t.author?.name ?? "Someone"}</span>
+          <span className="crow__name">{t.author?.name ?? "Someone"}</span>{t.author?.guest && <span className="badge" title="Joined with a link, without an account">guest</span>}
           <span className="crow__kind" aria-label={t.kind}><KindIcon kind={t.kind} size={12} /></span>
           <time className="crow__time" title={absoluteTime(t.createdAt)}>{relativeTime(t.createdAt)}</time>
         </span>

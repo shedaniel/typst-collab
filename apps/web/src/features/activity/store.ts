@@ -1,4 +1,6 @@
 import { checkAuthResponse } from "~/lib/api";
+import { endGuestSession } from "~/lib/auth";
+import { useAccess } from "~/features/auth/access";
 import { create } from "zustand";
 import type { ActivityEvent } from "@typst-collab/shared";
 import { upsert } from "./model";
@@ -82,6 +84,14 @@ export function startActivity(projectId: string): () => void {
         useActivity.setState((s) => ({ events: upsert(s.events, [e]), agentPulse: e.kind === "agent-session" ? s.agentPulse + 1 : s.agentPulse }));
       }
       catch { /* malformed frame */ }
+    });
+    // accounts mode: the session or the access to this project ended (the same reasons the sockets close with)
+    es.addEventListener("session-ended", (ev) => {
+      let reason = "";
+      try { reason = (JSON.parse((ev as MessageEvent<string>).data) as { reason?: string }).reason ?? ""; } catch { /* no reason */ }
+      stopped = true; es?.close();
+      useAccess.setState({ lost: reason === "access-lost" ? 4404 : 4401 });
+      endGuestSession(reason);
     });
     es.onerror = () => {
       useActivity.setState({ live: "offline" });

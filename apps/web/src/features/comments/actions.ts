@@ -8,6 +8,9 @@ import { useIdentity } from "~/lib/identity";
 import { useWorkspace } from "~/features/workspace/store";
 import { toast } from "~/lib/toasts";
 import { commentsViaRest } from "~/features/auth/access";
+import { authorStamp } from "~/features/auth/ownership";
+import { commentApi } from "~/features/auth/authApi";
+import { isAccounts } from "~/lib/auth";
 import { apiJson, apiSend, errorMessage } from "~/lib/api";
 import { ThreadIndex } from "./model";
 
@@ -30,7 +33,7 @@ export function useThreads(doc: Y.Doc) {
 
 export const me = (): ClientIdentity => {
   const { name, icon, color, ip, kind } = useIdentity.getState().identity;
-  return { name, icon, color, ip, kind: kind ?? "human" };
+  return { name, icon, color, ip, kind: kind ?? "human", ...authorStamp() };
 };
 
 function guard<T>(what: string, fn: () => T): T | null {
@@ -67,13 +70,20 @@ export const threadActions = {
     return guard("reply", () => doc.transact(() => addThreadMessage(doc, id, me(), text.trim()), ORIGIN));
   },
   edit(doc: Y.Doc, id: string, messageId: string, text: string) {
+    // accounts mode: the server decides whose message it is (author ids), for every role
+    if (isAccounts()) return void rest.run("edit the message", () => commentApi.editMessage(projectIdOf(), id, messageId, text.trim()));
     return guard("edit the message", () => editThreadMessage(doc, id, messageId, text.trim()));
+  },
+  /** One message (accounts mode only; the root message of a comment takes the whole thread with it). */
+  removeMessage(threadId: string, messageId: string) {
+    return rest.run("delete the message", () => commentApi.deleteMessage(projectIdOf(), threadId, messageId));
   },
   resolve(doc: Y.Doc, id: string, resolved: boolean) {
     if (commentsViaRest()) return void rest.resolve(projectIdOf(), id, resolved);
     return guard(resolved ? "resolve" : "reopen", () => setThreadResolved(doc, id, resolved, me()));
   },
   remove(doc: Y.Doc, id: string) {
+    if (isAccounts()) return void rest.run("delete the thread", () => commentApi.deleteThread(projectIdOf(), id));
     return guard("delete the thread", () => deleteThread(doc, id));
   },
   reject(doc: Y.Doc, id: string) {

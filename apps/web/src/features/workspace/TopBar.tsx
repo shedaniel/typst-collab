@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { History, Bot, PanelLeft, Eye, Pencil } from "lucide-react";
+import { History, Bot, PanelLeft, Eye, Pencil, Share2 } from "lucide-react";
 import type { ProjectSummary } from "@typst-collab/shared";
 import { getMeta } from "@typst-collab/shared";
 import { LogoMark } from "~/app/Logo";
@@ -9,6 +9,9 @@ import { IdentityMenu } from "~/app/IdentityMenu";
 import { Tip } from "~/ui/Tooltip";
 import { api, errorMessage } from "~/lib/api";
 import { toast } from "~/lib/toasts";
+import { useAuth } from "~/lib/auth";
+import { ShareDialog } from "~/features/auth/ShareDialog";
+import { GuestBadge } from "~/features/auth/GuestMenu";
 import type { CollabSession } from "~/features/collab/session";
 import { useCollaborators } from "~/features/collab/hooks";
 import { PresenceStack } from "~/features/presence/PresenceStack";
@@ -35,6 +38,12 @@ interface Props {
 export function TopBar({ project, session, narrow, pane, onPane, onProjectRenamed, sidebarOpen, onSidebar }: Props) {
   const people = useCollaborators(session);
   const { setVersionsOpen, setConnectOpen } = useWorkspace();
+  const accounts = useAuth((s) => s.mode === "accounts");
+  const guest = useAuth((s) => s.guest);
+  const { canManage } = useCan();
+  const guestExport = useAuth((s) => s.config?.guestExport);
+  const exportAllowed = !guest || guestExport !== false;
+  const [shareOpen, setShareOpen] = useState(false);
 
   return (
     <header className="topbar">
@@ -44,7 +53,7 @@ export function TopBar({ project, session, narrow, pane, onPane, onProjectRename
             <PanelLeft size={17} />
           </button>
         </Tip>
-        <Tip label="All projects"><Link to="/" className="topbar__logo" aria-label="All projects"><LogoMark size={24} /></Link></Tip>
+        {guest ? <span className="topbar__logo" aria-hidden="true"><LogoMark size={24} /></span> : <Tip label="All projects"><Link to="/" className="topbar__logo" aria-label="All projects"><LogoMark size={24} /></Link></Tip>}
         <ProjectName session={session} project={project} onRenamed={onProjectRenamed} />
       </div>
 
@@ -59,16 +68,19 @@ export function TopBar({ project, session, narrow, pane, onPane, onProjectRename
         <ReviewChip session={session} />
         <PresenceStack people={people} />
         <ReadOnlyChip />
+        <GuestBadge />
         <ConnectionPill session={session} />
         <span className="topbar__sep" />
         <Tip label="Version history"><button type="button" className="btn btn--ghost btn--sm" aria-label="Version history" onClick={() => setVersionsOpen(true)}><History size={15} /><span className="topbar__btn-label">Versions</span></button></Tip>
         <ActivityButton />
-        <Tip label="Connect an AI agent over MCP"><button type="button" className="btn btn--ghost btn--sm" aria-label="Connect an AI agent" onClick={() => setConnectOpen(true)}><Bot size={15} /><span className="topbar__btn-label">Agents</span></button></Tip>
-        <ExportMenu projectId={project.id} projectName={project.name} />
+        {!guest && <Tip label="Connect an AI agent over MCP"><button type="button" className="btn btn--ghost btn--sm" aria-label="Connect an AI agent" onClick={() => setConnectOpen(true)}><Bot size={15} /><span className="topbar__btn-label">Agents</span></button></Tip>}
+        {accounts && canManage && !guest && <Tip label="Share this project" desc="People and links"><button type="button" className="btn btn--sm" aria-label="Share" onClick={() => setShareOpen(true)}><Share2 size={14} /><span className="topbar__btn-label">Share</span></button></Tip>}
+        {exportAllowed && <ExportMenu projectId={project.id} projectName={project.name} />}
         <SettingsPopover />
         <ThemeMenu />
         <IdentityMenu takenNames={people.filter((p) => !p.isSelf).map((p) => p.user.name)} />
       </div>
+      {accounts && canManage && !guest && <ShareDialog open={shareOpen} onClose={() => setShareOpen(false)} projectId={project.id} projectName={project.name} />}
     </header>
   );
 }

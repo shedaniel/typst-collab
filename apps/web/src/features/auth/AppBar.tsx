@@ -5,9 +5,9 @@ import { isAdmin } from "~/lib/auth";
 
 export const ADMIN_SECTIONS: { id: string; label: string; ready: boolean }[] = [
   { id: "users", label: "Users", ready: true },
-  { id: "invites", label: "Invites", ready: false },
+  { id: "invites", label: "Invites", ready: true },
   { id: "projects", label: "Projects", ready: false },
-  { id: "settings", label: "Settings", ready: false },
+  { id: "settings", label: "Settings", ready: true },
   { id: "audit", label: "Audit log", ready: false },
 ];
 

@@ -3,21 +3,24 @@ import { Eye, MessageSquare, ShieldAlert } from "lucide-react";
 import type { CollabSession } from "~/features/collab/session";
 import { useConnection } from "~/features/collab/hooks";
 import { Tip } from "~/ui/Tooltip";
-import { isAccounts } from "~/lib/auth";
+import { endGuestSession, isAccounts } from "~/lib/auth";
 import { noteReadOnly, useAccess, useCan } from "./access";
 import { YJS_READ_ONLY_PREFIX } from "@typst-collab/shared";
 
 /** Feeds the socket's verdicts into the access store, and raises a notice when something wrote locally despite being read-only. */
 export function useWorkspaceAccess(session: CollabSession) {
-  const { denied, closed } = useConnection(session);
+  const { denied, closed, closedReason } = useConnection(session);
   useEffect(() => {
     if (!isAccounts()) return;
     const role = denied?.startsWith(YJS_READ_ONLY_PREFIX) ? denied.slice(YJS_READ_ONLY_PREFIX.length) : null;
     useAccess.setState({ denied: role === "viewer" || role === "commenter" ? role : null });
   }, [denied]);
   useEffect(() => {
-    if (closed === 4401 || closed === 4403 || closed === 4404) useAccess.setState({ lost: closed });
-  }, [closed]);
+    if (closed === 4401 || closed === 4403 || closed === 4404) {
+      useAccess.setState({ lost: closed });
+      endGuestSession(closedReason); // a guest has no sign-in page: the screen says what happened to the link
+    }
+  }, [closed, closedReason]);
   // the safety net: a local change to the shared document while read-only will be dropped by the server, so say so
   useEffect(() => {
     if (!isAccounts()) return;
