@@ -1,0 +1,121 @@
+# typst-collab: `docker compose up -d --build` is all you need.
+# Configuration comes from the optional `.env` file (copy `.env.example`); every variable has a default.
+#
+# NO AUTHENTICATION: anyone who can reach port ${APP_PORT} can read/edit every project. Internal networks only.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # ---------------------------------------------------------------------------
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      # Typst toolchain pins. Unset -> defaults from scripts/versions.env (single source of truth).
+      # Keep matched to the Typst version embedded in @myriaddreamin/typst.ts (see README).
+      args:
+        - TYPST_VERSION
+        - TINYMIST_VERSION
+        - EXTRA_FONT_PACKAGES
+    image: typst-collab:local
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      PORT: "3000"
+      DATA_DIR: /data
+      # Public base URL used in the "Connect AI agent" snippets (MCP URL). Empty = derive from the request.
+      PUBLIC_URL: "${PUBLIC_URL:-}"
+      # S3 / MinIO. Defaults wire up the bundled MinIO; override all S3_* in .env to use any other S3 server.
+      S3_ENDPOINT: "${S3_ENDPOINT:-http://minio:9000}"
+      S3_REGION: "${S3_REGION:-us-east-1}"
+      S3_BUCKET: "${S3_BUCKET:-typst-collab}"
+      S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:-${MINIO_ROOT_USER:-typstcollab}}"
+      S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:-${MINIO_ROOT_PASSWORD:-change-me-minio-secret}}"
+      S3_FORCE_PATH_STYLE: "${S3_FORCE_PATH_STYLE:-true}"
+      # Where the server proxies/caches @preview packages (see README: air-gapped installs).
+      PACKAGE_CACHE_DIR: "${PACKAGE_CACHE_DIR:-/data/packages}"
+    volumes:
+      - app-data:/data
+    depends_on:
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: ${APP_MEM_LIMIT:-2g}
+    logging: *default-logging
+
+  # ---------------------------------------------------------------------------
+  # S3-compatible object store for project assets (images, fonts, PDFs, ...).
+  # NOTE: the official minio/minio images were removed from Docker Hub and quay.io, so this defaults to the
+  # last Bitnami-built MinIO (bitnamilegacy/minio, MinIO 2025-07-23, frozen/unmaintained). See README
+  # ("MinIO image") for alternatives. Swap with MINIO_IMAGE in .env. The app only needs an S3 endpoint.
+  minio:
+    image: ${MINIO_IMAGE:-docker.io/bitnamilegacy/minio:2025.7.23-debian-12-r5}
+    restart: unless-stopped
+    entrypoint: ["minio"]
+    command: ["server", "/bitnami/minio/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: "${MINIO_ROOT_USER:-typstcollab}"
+      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:-change-me-minio-secret}"
+      MINIO_REGION: "${S3_REGION:-us-east-1}"
+    ports:
+      # Admin console. The S3 API (9000) is only reachable inside the compose network by default.
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+      # Uncomment to expose the S3 API on the host (e.g. for `mc`, backups, or local `bun run dev`):
+      # - "${MINIO_API_PORT:-9000}:9000"
+    volumes:
+      - minio-data:/bitnami/minio/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: ${MINIO_MEM_LIMIT:-1g}
+    logging: *default-logging
+
+  # One-shot: create the (private) bucket idempotently. Uses the `mc` bundled in the MinIO image;
+  # override MC_IMAGE if you swapped MINIO_IMAGE for an image without mc.
+  minio-init:
+    image: ${MC_IMAGE:-${MINIO_IMAGE:-docker.io/bitnamilegacy/minio:2025.7.23-debian-12-r5}}
+    restart: "no"
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MC_CONFIG_DIR: /tmp/.mc
+      MINIO_ROOT_USER: "${MINIO_ROOT_USER:-typstcollab}"
+      MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:-change-me-minio-secret}"
+      S3_BUCKET: "${S3_BUCKET:-typst-collab}"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -eu
+        until mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" >/dev/null 2>&1; do
+          echo "waiting for minio..."; sleep 1
+        done
+        mc mb --ignore-existing "local/$$S3_BUCKET"
+        mc anonymous set none "local/$$S3_BUCKET"
+        echo "bucket '$$S3_BUCKET' ready (private)"
+    logging: *default-logging
+
+volumes:
+  app-data:
+  minio-data:

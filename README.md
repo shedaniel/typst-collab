@@ -2,4 +2,266 @@
 
 # typst-collab
 
-Created in [T3 Code](https://t3.codes).
+**A self-hosted, real-time collaborative [Typst](https://typst.app) editor.** Open a project, share the link, and edit together: live cursors, a vector live preview that updates as you type, and full language-server intelligence. Built for teams on an internal network, and for AI agents too: every project is also reachable through an MCP server.
+
+> **No accounts, no passwords, no authentication, by design.** Anyone who can reach the server can read, edit and delete every project. Run it on a trusted internal network, behind a VPN, or behind a reverse proxy that does the authentication. **Never expose it directly to the internet.** See [Security](#security).
+
+<!-- Screenshots: drop images into docs/screenshots/ and reference them here. -->
+> Screenshots: _coming soon_ (project browser, editor + live preview, version history, connect-an-agent dialog).
+
+## Features
+
+- **Real-time collaboration** on a Yjs CRDT: multi-cursor editing, selections, "who is in which file" presence. Each browser session gets a random name, avatar and colour (editable); collaborators' IP addresses are shown on hover.
+- **Editor**: CodeMirror 6 with Typst syntax highlighting and the **tinymist** language server (completion, diagnostics, hover, signature help, outline, go to definition, rename, formatting).
+- **Live preview**: Typst compiled to WebAssembly in the browser (`@myriaddreamin/typst.ts`), incremental vector rendering, compile errors surfaced in place.
+- **Projects**: open project list, templates (article, report, CV, letter, slides, ...), ZIP import/export, PDF export, images / fonts / PDFs as assets stored in S3 (MinIO).
+- **Version history**: automatic and named snapshots, diff view, one-click restore.
+- **Packages**: `@preview` packages are proxied and cached by the server; custom fonts per project.
+- **AI agents over MCP**: a Streamable-HTTP MCP endpoint (`/mcp`) to read and edit files, compile, and *see* rendered pages as images. Agent edits appear live to human collaborators.
+- **Single `docker compose up`**: app, MinIO and bucket bootstrap included. Multi-arch images (amd64 and arm64).
+
+## Quick start
+
+Requirements: Docker with the Compose plugin (v2.20+).
+
+```bash
+git clone <this repo> typst-collab && cd typst-collab
+cp .env.example .env        # optional but recommended: change the MinIO credentials
+docker compose up -d --build
+```
+
+Open <http://localhost:3000>. The first build downloads the Typst toolchain and compiles the web app, so it takes a few minutes.
+
+| URL | What |
+|---|---|
+| `http://HOST:3000` | The editor (and `/api`, `/ws`, `/mcp`) |
+| `http://HOST:9001` | MinIO admin console (login: `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`) |
+
+Stop / remove:
+
+```bash
+docker compose down        # keep data
+docker compose down -v     # also delete the app-data and minio-data volumes (destroys all projects!)
+```
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Browser["Browser (many users)"]
+    CM["CodeMirror 6 editor"]
+    WASM["typst.ts WASM<br/>live preview"]
+    YC["Yjs doc + awareness"]
+  end
+  Agent["AI agent<br/>(Claude, Cursor, ...)"]
+
+  subgraph App["app container (Bun + Hono)"]
+    REST["REST /api"]
+    YWS["/ws/yjs<br/>y-websocket"]
+    LSPB["/ws/lsp<br/>LSP bridge"]
+    MCP["/mcp<br/>Streamable HTTP"]
+    SQL[("SQLite<br/>metadata, Yjs log, versions")]
+    WS[("workspaces + package cache<br/>/data")]
+    TY["typst CLI<br/>PDF / PNG export"]
+    TM["tinymist<br/>one process per editor tab"]
+  end
+
+  subgraph MinIO["minio container"]
+    S3[("S3 bucket<br/>assets, content-addressed")]
+  end
+
+  Pkg["packages.typst.org"]
+
+  CM <--> YC
+  YC <-->|"CRDT updates"| YWS
+  CM <-->|"LSP JSON-RPC"| LSPB
+  WASM -->|"packages (proxy + cache)"| REST
+  CM -->|"uploads, export"| REST
+  Agent -->|"MCP tools"| MCP
+  YWS --- SQL
+  MCP --> SQL
+  REST --> S3
+  REST --> TY
+  MCP --> TY
+  LSPB --> TM
+  TY --- WS
+  TM --- WS
+  REST -->|"on cache miss"| Pkg
+```
+
+- **Text files** live only in the project's Yjs document (persisted in SQLite). **Assets** (images, fonts, PDFs) are content-addressed blobs in S3.
+- The server keeps an on-disk **workspace** per open project, in sync with the live document, for the `typst` CLI and tinymist.
+- The **browser compiler** decides which Typst version users see while editing; the server's `typst` CLI and `tinymist` are pinned to the same version (see [Typst version pinning](#typst-version-pinning)).
+
+## Configuration
+
+Everything is configured through environment variables; with Docker Compose put them in `.env` (see [`.env.example`](.env.example)). All have defaults.
+
+| Variable | Default | Description |
+|---|---|---|
+| `APP_PORT` | `3000` | Host port for the web UI / API / MCP |
+| `PUBLIC_URL` | _(empty)_ | Public base URL, used for the "Connect AI agent" snippets and PDF links, e.g. `http://typst.lan:3000` |
+| `APP_MEM_LIMIT` | `2g` | Memory limit of the app container |
+| `MINIO_ROOT_USER` | `typstcollab` | MinIO root user (also used as the app's S3 access key by default). **Change it.** |
+| `MINIO_ROOT_PASSWORD` | `change-me-minio-secret` | MinIO root password (min. 8 chars). **Change it before first start.** |
+| `MINIO_CONSOLE_PORT` | `9001` | Host port for the MinIO console |
+| `MINIO_API_PORT` | `9000` | Host port for the S3 API; only used if you uncomment the mapping in `docker-compose.yml` |
+| `MINIO_MEM_LIMIT` | `1g` | Memory limit of the MinIO container |
+| `MINIO_IMAGE` / `MC_IMAGE` | `docker.io/bitnamilegacy/minio:2025.7.23-debian-12-r5` | S3 server image, and the image providing `mc` for bucket creation (see [MinIO image](#minio-image)) |
+| `S3_ENDPOINT` | `http://minio:9000` | S3 endpoint the app talks to |
+| `S3_REGION` | `us-east-1` | S3 region |
+| `S3_BUCKET` | `typst-collab` | Bucket name (created privately by `minio-init`) |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | `MINIO_ROOT_*` | S3 credentials |
+| `S3_FORCE_PATH_STYLE` | `true` | Path-style addressing (required for MinIO) |
+| `PACKAGE_CACHE_DIR` | `/data/packages` | Cache of `@preview` package archives served to browsers |
+| `TYPST_VERSION` / `TINYMIST_VERSION` | `0.14.2` / `0.14.20` | **Build-time**: toolchain versions baked into the image. Defaults live in [`scripts/versions.env`](scripts/versions.env) |
+| `EXTRA_FONT_PACKAGES` | _(empty)_ | **Build-time**: extra apt font packages for server-side export, e.g. `fonts-noto-cjk fonts-noto-color-emoji` |
+
+Set inside the image (rarely changed): `PORT=3000`, `DATA_DIR=/data`, `WEB_DIST_DIR=/app/apps/web/dist`, `TYPST_BIN`, `TINYMIST_BIN`. The app image runs as a non-root user (`bun`), under `tini`, with a health check on `/api/health`.
+
+Using an external S3 (AWS S3, Cloudflare R2, Garage, SeaweedFS, ...): set all `S3_*` variables in `.env`, create the bucket yourself, and start only the app: `docker compose up -d --build --no-deps app`.
+
+### Typst version pinning
+
+The browser preview runs Typst as WebAssembly via `@myriaddreamin/typst.ts`. The server-side `typst` CLI (PDF export, MCP compile/render) and `tinymist` (language server) must be the **same Typst version**, otherwise the preview, the diagnostics and the exported PDF can disagree.
+
+| Component | Version | Typst version |
+|---|---|---|
+| `@myriaddreamin/typst.ts` (latest stable on npm) | 0.7.0 | **0.14.2** |
+| `typst` CLI | 0.14.2 | 0.14.2 |
+| `tinymist` | v0.14.20 (last release of the 0.14 line) | bundles 0.14.2 |
+
+Newer Typst releases exist (0.15.x with tinymist 0.15.x), but the browser compiler is the limiting factor. To upgrade, bump `@myriaddreamin/typst.ts` in `apps/web`, then set a matching pair in `scripts/versions.env` (the single place; or override via `.env`) and rebuild: `docker compose build --no-cache app && docker compose up -d`. The tinymist release notes / `Cargo.lock` tell you which Typst version a tinymist release bundles. The running version is shown in `/api/config`.
+
+### MinIO image
+
+MinIO stopped publishing community Docker images: `minio/minio` on Docker Hub and `quay.io/minio/minio` are gone, and the GitHub repository is archived (source-only distribution). The compose file therefore defaults to the **last Bitnami build of MinIO** (`bitnamilegacy/minio`, MinIO release 2025-07-23, multi-arch, frozen and no longer updated). It speaks the S3 API fine, which is all the app needs. Caveats:
+
+- It receives **no security updates**; keep it on the internal network (the S3 port is not published by default).
+- The community console of recent MinIO releases is reduced to administration (users, buckets, settings) and has no object browser; use `mc` for browsing objects.
+
+Alternatives: set `MINIO_IMAGE` to your own mirror/build (`go build` from [github.com/minio/minio](https://github.com/minio/minio) at a release tag works; the `minio` service uses `entrypoint: minio` and mounts its volume at `/bitnami/minio/data`, adapt if your image differs), or use any other S3 server as described above.
+
+## Connecting AI agents (MCP)
+
+The server speaks MCP over Streamable HTTP at `http://HOST:3000/mcp` (no authentication). Tools cover projects, files (read / write / search / edit), assets, compile with diagnostics, **rendering pages to PNG so the agent can see the result**, PDF export links and versions. The in-app "Connect AI agent" dialog shows ready-to-copy snippets using `PUBLIC_URL`.
+
+**Claude Code**
+
+```bash
+claude mcp add --transport http typst-collab http://HOST:3000/mcp
+```
+
+**Claude Desktop / Cursor / other clients** (JSON config; clients without native HTTP support can bridge with `mcp-remote`):
+
+```json
+{
+  "mcpServers": {
+    "typst-collab": {
+      "url": "http://HOST:3000/mcp"
+    }
+  }
+}
+```
+
+```json
+{
+  "mcpServers": {
+    "typst-collab": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://HOST:3000/mcp", "--allow-http"]
+    }
+  }
+}
+```
+
+## Backup and restore
+
+All state is in two named volumes (`<project>_app-data`, `<project>_minio-data`): SQLite (projects, Yjs history, versions) and workspaces/package cache in `app-data`, and the asset blobs in `minio-data`. **Back up both consistently**: stop the app first, or accept that a live backup may be slightly inconsistent.
+
+**Volume snapshot** (simplest; replace `typst-collab` with your compose project name, see `docker volume ls`):
+
+```bash
+docker compose stop app
+docker run --rm -v typst-collab_app-data:/data -v "$PWD":/backup alpine \
+  tar czf /backup/app-data.tgz -C /data .
+docker run --rm -v typst-collab_minio-data:/data -v "$PWD":/backup alpine \
+  tar czf /backup/minio-data.tgz -C /data .
+docker compose start app
+```
+
+Restore: create the (empty) volumes, extract the archives into them with the same `tar xzf` commands, then `docker compose up -d`. To keep file ownership intact, extract as root (the default in the commands above) and avoid `--no-same-owner`.
+
+**S3 mirror** (assets only, can run while live; expose the S3 API port first, see `docker-compose.yml`):
+
+```bash
+mc alias set tc http://HOST:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"
+mc mirror --overwrite tc/typst-collab ./backup/typst-collab      # backup
+mc mirror --overwrite ./backup/typst-collab tc/typst-collab      # restore
+```
+
+Individual projects can also be exported from the UI as ZIP (`/api/projects/:id/export.zip`) and re-imported on the home page.
+
+## Upgrading
+
+```bash
+git pull
+docker compose up -d --build        # rebuilds the image, keeps volumes
+```
+
+Data lives in volumes and survives rebuilds. Before upgrading across versions, take a [backup](#backup-and-restore). Changing `TYPST_VERSION` / `TINYMIST_VERSION` only needs a rebuild of the `app` image.
+
+## Development
+
+Requirements: [Bun](https://bun.sh) (1.3+), Docker (for MinIO).
+
+```bash
+bun install
+scripts/dev.sh run      # starts MinIO (docker), fetches typst + tinymist into .tools/, runs `bun run dev`
+```
+
+or step by step:
+
+```bash
+scripts/fetch-tools.sh                          # typst + tinymist (pinned versions) -> .tools/
+scripts/dev.sh up                               # MinIO with the S3 API on localhost:9000 + bucket
+eval "$(scripts/dev.sh env)"                    # PATH, S3_*, TYPST_BIN, ...
+bun run dev                                     # server (watch) + web (vite)
+```
+
+| Command | What |
+|---|---|
+| `bun run dev` / `dev:server` / `dev:web` | Run everything / server only / web only |
+| `bun run build` | Build the SPA to `apps/web/dist` |
+| `bun run typecheck` | Type-check all workspaces |
+| `bun run test` | Run tests |
+| `scripts/dev.sh down [-v]` | Stop dev MinIO (`-v` deletes its data) |
+
+Layout: `packages/shared` (types, path rules, Yjs layout), `apps/server` (Hono server; `core`, `compile`, `mcp`, `lsp`), `apps/web` (React + Vite). Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+## Security
+
+typst-collab has **no authentication or authorization**. Everyone with network access can read, modify and delete all projects, call the MCP tools and see collaborators' IP addresses. This is intentional for internal deployments.
+
+- Do **not** publish the ports to the internet. Bind to an internal interface if needed (e.g. `"10.0.0.5:3000:3000"` in `docker-compose.yml`).
+- If you need remote access, put it behind a VPN (WireGuard, Tailscale) or a reverse proxy that authenticates users (OAuth2 Proxy, Authelia, Cloudflare Access, ...). The proxy must pass WebSocket upgrades (`/ws/*`) and set `X-Forwarded-For` (used to display client IPs).
+- Change `MINIO_ROOT_PASSWORD` before first start, and do not publish the MinIO ports.
+- The image runs as a non-root user; the MinIO image is frozen (see [MinIO image](#minio-image)).
+
+## Troubleshooting
+
+- **Port already in use**: set `APP_PORT` / `MINIO_CONSOLE_PORT` in `.env`, then `docker compose up -d`.
+- **`app` stays in "waiting" / MinIO errors**: check `docker compose logs minio minio-init`. If you changed `MINIO_ROOT_USER/PASSWORD` *after* the first start, the old credentials are stored in the `minio-data` volume: either change them back, or delete the volume (`docker compose down -v`, destroys data) / change the credentials with `mc admin user`.
+- **`access denied` / signature errors from the app**: `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` must match the MinIO root credentials (they default to them). Set `S3_FORCE_PATH_STYLE=true` for MinIO.
+- **Preview and exported PDF differ / "unknown function"**: the browser and the server run different Typst versions. Check `TYPST_VERSION` against [Typst version pinning](#typst-version-pinning).
+- **Missing glyphs (CJK, emoji) in PDF export**: the image only ships Typst's embedded fonts. Upload fonts into a project's `fonts/` folder (used by the preview and by the server), or build with `EXTRA_FONT_PACKAGES="fonts-noto-cjk fonts-noto-color-emoji"`.
+- **`@preview` packages fail to download**: the server (and `typst` / `tinymist`) fetch packages from `https://packages.typst.org` on first use, so the app container needs outbound HTTPS (configure the proxy for the container if needed: `HTTPS_PROXY` in `docker-compose.yml`).
+- **Air-gapped installs**: pre-seed the caches on a connected machine and copy them into the `app-data` volume:
+  - browser-facing proxy cache `PACKAGE_CACHE_DIR` (`/data/packages`): files named `<name>-<version>.tar.gz` fetched from `https://packages.typst.org/preview/` plus `index.json`;
+  - server-side `typst` / `tinymist` cache `TYPST_PACKAGE_CACHE_PATH` (`/data/typst-packages`): the layout of `typst`'s own cache (`preview/<name>/<version>/...`; run `typst compile` on a connected machine and copy `~/.cache/typst/packages/`).
+
+  ```bash
+  docker run --rm -v typst-collab_app-data:/data -v "$PWD/seed":/seed alpine sh -c \
+    'mkdir -p /data/packages /data/typst-packages && cp -r /seed/packages/. /data/packages/ && cp -r /seed/typst-packages/. /data/typst-packages/ && chown -R 1000:1000 /data'
+  ```
+- **Logs**: `docker compose logs -f app`. Health: `curl http://localhost:3000/api/health`.

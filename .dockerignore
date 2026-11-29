@@ -1,0 +1,31 @@
+# VCS / editor / OS
+.git
+.gitignore
+.DS_Store
+.idea
+.vscode
+
+# dependencies & build output (rebuilt inside the image)
+**/node_modules
+**/dist
+**/.vite
+**/coverage
+**/*.log
+**/*.tsbuildinfo
+playwright-report
+test-results
+
+# local state / secrets / tools
+data
+.tools
+.env
+.env.*
+!.env.example
+
+# docs & compose files are not needed in the build context
+docs
+README.md
+assets
+docker-compose*.yml
+Dockerfile
+.dockerignore

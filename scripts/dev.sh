@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Local development helper: bundled MinIO in docker + typst/tinymist from .tools/ + `bun run dev`.
+#
+#   scripts/dev.sh up      start MinIO (+ create bucket) with the S3 API on localhost:9000, fetch tools
+#   scripts/dev.sh env     print `export ...` lines:   eval "$(scripts/dev.sh env)"
+#   scripts/dev.sh run     up + run `bun run dev` (server + web) with that environment
+#   scripts/dev.sh down    stop MinIO (data kept); `down -v` also deletes the MinIO volume
+#
+# Credentials/ports come from ./.env (same variables as docker compose), with the same defaults.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+export TOOLS_DIR="${TOOLS_DIR:-$ROOT/.tools}"
+COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.dev.yml)
+
+# read a variable from .env (not sourced) with a default
+envval() { local v; v="$(grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true)"; echo "${v:-$2}"; }
+
+env_lines() {
+  local user pass bucket port region
+  user="$(envval MINIO_ROOT_USER typstcollab)"
+  pass="$(envval MINIO_ROOT_PASSWORD change-me-minio-secret)"
+  bucket="$(envval S3_BUCKET typst-collab)"
+  region="$(envval S3_REGION us-east-1)"
+  port="$(envval MINIO_API_PORT 9000)"
+  cat <<ENV
+export PATH="$TOOLS_DIR:\$PATH"
+export PORT=3000
+export DATA_DIR="$ROOT/data"
+export PUBLIC_URL="http://localhost:3000"
+export S3_ENDPOINT="http://localhost:$port"
+export S3_REGION="$region"
+export S3_BUCKET="$bucket"
+export S3_ACCESS_KEY_ID="$user"
+export S3_SECRET_ACCESS_KEY="$pass"
+export S3_FORCE_PATH_STYLE=true
+export TYPST_BIN="$TOOLS_DIR/typst"
+export TINYMIST_BIN="$TOOLS_DIR/tinymist"
+ENV
+}
+
+up() {
+  "$ROOT/scripts/fetch-tools.sh"
+  "${COMPOSE[@]}" up -d minio minio-init
+  # wait for the one-shot bucket creation
+  for _ in $(seq 1 60); do
+    st="$("${COMPOSE[@]}" ps -a --format '{{.State}} {{.ExitCode}}' minio-init 2>/dev/null | head -1 || true)"
+    case "$st" in "exited 0") break ;; "exited "*) echo "minio-init failed" >&2; "${COMPOSE[@]}" logs minio-init >&2; exit 1 ;; esac
+    sleep 1
+  done
+  echo
+  echo "MinIO S3 API: http://localhost:$(envval MINIO_API_PORT 9000)   console: http://localhost:$(envval MINIO_CONSOLE_PORT 9001)"
+  echo "Now run the app with this environment:"
+  echo "  eval \"\$(scripts/dev.sh env)\" && bun install && bun run dev"
+  echo "(or simply: scripts/dev.sh run)"
+}
+
+case "${1:-}" in
+  up) up ;;
+  env) env_lines ;;
+  run) up >&2; eval "$(env_lines)"; mkdir -p "$DATA_DIR"; exec bun run dev ;;
+  down) shift; "${COMPOSE[@]}" down "$@" ;;
+  *) sed -n '2,10p' "$0"; exit 1 ;;
+esac

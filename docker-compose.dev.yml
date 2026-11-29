@@ -1,0 +1,6 @@
+# Dev override (used by scripts/dev.sh): expose the S3 API on the host so `bun run dev` can reach it.
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d minio minio-init
+services:
+  minio:
+    ports:
+      - "${MINIO_API_PORT:-9000}:9000"
