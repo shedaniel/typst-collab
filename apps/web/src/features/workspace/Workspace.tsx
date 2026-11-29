@@ -10,6 +10,7 @@ import { FollowBanner } from "~/features/presence/FollowBanner";
 import { useCollaborators } from "~/features/collab/hooks";
 import { LspConnection } from "~/features/editor/lsp/connection";
 import { useProblems } from "~/features/problems/store";
+import { watchSession } from "~/features/version/watch";
 import { refreshMissingFromServer, useMissingAssets } from "~/features/assets/missing";
 import { startWordCountModel } from "~/features/wordcount/model";
 import { startSpellDictionary } from "~/features/spell/dictionary";
@@ -111,6 +112,7 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
     return () => { session.doc.off("update", onUpdate); session.provider.off("sync", onSync); window.removeEventListener("beforeunload", onUnload); };
   }, [session]);
   useEffect(() => startSpellDictionary(session), [session]);
+  useEffect(() => watchSession(session), [session]); // a reconnect after a drop re-checks the deployed version
   useFollow(session);
   const people = useCollaborators(session);
   useWorkspaceShortcuts();

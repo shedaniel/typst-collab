@@ -6,6 +6,7 @@ import { Toasts } from "~/ui/Toasts";
 import { ConfirmHost } from "~/ui/confirm";
 import { HomePage } from "~/features/home/HomePage";
 import { BootScreen } from "./BootScreen";
+import { UpdateBanner } from "~/features/version/UpdateBanner";
 
 const WorkspacePage = lazy(() => import("~/features/workspace/WorkspacePage"));
 
@@ -22,6 +23,7 @@ export function App() {
         </Suspense>
       </BrowserRouter>
       <ConfirmHost />
+      <UpdateBanner />
       <Toasts />
     </ErrorBoundary>
   );

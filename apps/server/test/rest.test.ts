@@ -2,6 +2,10 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { unzipSync, zipSync, strToU8 } from "fflate";
 import { mountPackages } from "../src/core/packages";
 import { Hono } from "hono";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { readBuildId } from "../src/core/rest";
 import { makeCore, type TestCore } from "./helpers";
 
 let core: TestCore;
@@ -26,6 +30,30 @@ describe("meta endpoints", () => {
     const cfg = await (await call("/api/config", { headers: { host: "typst.lan:3000" } })).json();
     expect(cfg).toMatchObject({ publicUrl: "http://typst.lan:3000", mcpUrl: "http://typst.lan:3000/mcp", version: expect.any(String) });
     expect(cfg.typstVersion === null || typeof cfg.typstVersion === "string").toBe(true);
+  });
+});
+
+describe("build identity", () => {
+  test("health reports build: null without a web dist, and keeps its other fields", async () => {
+    expect(await (await call("/api/health")).json()).toMatchObject({ ok: true, version: expect.any(String), build: null });
+  });
+  test("build-id.txt is read, trimmed; missing or empty is null", () => {
+    const dist = mkdtempSync(join(tmpdir(), "typst-collab-build-"));
+    try {
+      expect(readBuildId(dist)).toBeNull();
+      writeFileSync(join(dist, "build-id.txt"), "20261129-ab12cd\n");
+      expect(readBuildId(dist)).toBe("20261129-ab12cd");
+      writeFileSync(join(dist, "build-id.txt"), "  \n");
+      expect(readBuildId(dist)).toBeNull();
+      expect(readBuildId(null)).toBeNull();
+    } finally { rmSync(dist, { recursive: true, force: true }); }
+  });
+  test("health serves the build of the configured dist", async () => {
+    const dist = mkdtempSync(join(tmpdir(), "typst-collab-build-"));
+    writeFileSync(join(dist, "build-id.txt"), "build-xyz");
+    const c = await makeCore({ config: { ...core.config, dataDir: join(dist, "data"), webDistDir: dist } });
+    try { expect(await (await c.app.request("/api/health")).json()).toMatchObject({ build: "build-xyz" }); }
+    finally { c.cleanup(); rmSync(dist, { recursive: true, force: true }); }
   });
 });
 

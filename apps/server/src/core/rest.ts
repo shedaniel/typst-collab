@@ -6,6 +6,8 @@ import type { ProjectStoreImpl } from "./store";
 import { AssetBlobMissingError, NotFoundError, TooLargeError, ValidationError } from "./errors";
 import { parseZip, exportZip } from "./zip";
 import pkg from "../../package.json";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 export const VERSION: string = pkg.version;
 const MAX_ZIP_BYTES = 512 * 1024 * 1024;
@@ -67,8 +69,15 @@ const detectTypst = (bin: string) => (typstVersion ??= (async () => {
   } catch { return null; }
 })());
 
+/** The id of the web build being served (`WEB_DIST_DIR/build-id.txt`), or null in dev / when absent. */
+export function readBuildId(webDistDir: string | null): string | null {
+  if (!webDistDir) return null;
+  try { return readFileSync(join(webDistDir, "build-id.txt"), "utf8").trim() || null; } catch { return null; }
+}
+
 export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
   const { store, config } = ctx;
+  const build = readBuildId(config.webDistDir); // read once: a redeploy restarts the server
   const docs = core.docs;
   const who = (c: Context) => ctx.identityFromRequest(c.req.raw, serverOf(c));
   const origin = (c: Context) => {
@@ -81,7 +90,7 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
   const ok = (c: Context) => c.json({ ok: true });
 
   // ---- meta
-  app.get("/api/health", (c) => c.json({ ok: true, version: VERSION }));
+  app.get("/api/health", (c) => c.json({ ok: true, version: VERSION, build }));
   app.get("/api/session", (c) => {
     const identity = { ...randomIdentity(docs.connectedNames()), ip: who(c).ip };
     return c.json({ identity } satisfies SessionInfo);
