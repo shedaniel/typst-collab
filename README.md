@@ -269,6 +269,21 @@ typst-collab has **no authentication or authorization**. Everyone with network a
 - Change `MINIO_ROOT_PASSWORD` before first start, and do not publish the MinIO ports.
 - The image runs as a non-root user; the MinIO image is frozen (see [MinIO image](#minio-image)).
 
+## Private deployment on your tailnet (Tailscale)
+
+`docker-compose.tailscale.yml` runs the whole stack **without publishing anything**: a `tailscale` sidecar joins your tailnet and `tailscale serve` proxies `https://typst-collab.<your-tailnet>.ts.net` to the app. Only devices on your tailnet (and allowed by your ACLs) can reach it, including WebSockets (`/ws/*`) and the MCP endpoint (`/mcp`, so agents on your tailnet can connect to `https://typst-collab.<your-tailnet>.ts.net/mcp`).
+
+```bash
+TS_AUTHKEY=tskey-auth-xxxxxxxx docker compose -f docker-compose.tailscale.yml up -d --build
+```
+
+1. Create an auth key at <https://login.tailscale.com/admin/settings/keys> (reusable is convenient; if the key is tagged also set `TS_EXTRA_ARGS=--advertise-tags=tag:typst-collab`).
+2. In the Tailscale admin console enable **MagicDNS** and **HTTPS certificates** (DNS page). No certificates / no HTTPS? Use the HTTP variant: `TS_SERVE_CONFIG_FILE=./deploy/tailscale-serve-http.json` (served at `http://typst-collab.<tailnet>.ts.net`; some browser features such as the installable app and Keyboard Lock need HTTPS).
+3. Set `PUBLIC_URL=https://typst-collab.<your-tailnet>.ts.net` so the "Connect AI agent" snippets show the right address, and change the MinIO credentials (`.env`).
+4. Open the node's URL from any device on your tailnet. Collaborators' presence shows their Tailscale IPs.
+
+Variables: `TS_AUTHKEY` (required), `TS_HOSTNAME` (default `typst-collab`), `TS_EXTRA_ARGS`, `TS_SERVE_CONFIG_FILE`, `TAILSCALE_IMAGE`. Node state lives in the `tailscale-state` volume, so the key is only needed on first start. The sidecar uses userspace networking (no `/dev/net/tun`, no extra capabilities), so it also runs under Coolify: use this file as the compose file and do **not** assign any domain to a service (Coolify would then publish it through its proxy). Use tailnet ACLs/tags to control who may connect: the app itself has no authentication. The data volumes are the same as the plain compose file (`name: typst-collab`), so you can switch between the two.
+
 ## Deploying on Coolify (or any reverse-proxy platform)
 
 `docker-compose.yml` publishes **no host ports**, so it works as-is with Coolify, Traefik, Caddy or Portainer; the host-port mappings live in `docker-compose.override.yml`, which only plain `docker compose up` loads (Coolify runs `docker compose -f docker-compose.yml ...`, which skips it).
