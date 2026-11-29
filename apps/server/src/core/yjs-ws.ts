@@ -1,3 +1,4 @@
+import type { ServerWebSocket } from "bun";
 import { createMiddleware } from "hono/factory";
 import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
@@ -11,10 +12,13 @@ import type { AuthService } from "../auth/service";
 import { refreshAuthorsOnConnect } from "../auth/profile";
 import { watchAccess, wsAccess, wsAccessFor, wsTuning, type WsAccess } from "../auth/ws";
 import type { DocConn, DocManager, LoadedDoc } from "./docs";
+import { NO_ACTIVITY } from "./activity-observer";
 import type { ProjectsRepo } from "./repo";
 import { log } from "./log";
 import { ipFromRequest } from "./identity";
-import { upgradeWebSocket } from "./ws";
+import { dropSlowPeer, isSlowPeer, upgradeWebSocket } from "./ws";
+
+const MIB = 1024 * 1024;
 
 // y-websocket message types
 const MSG_SYNC = 0, MSG_AWARENESS = 1, MSG_QUERY_AWARENESS = 3;
@@ -151,13 +155,14 @@ export const denyNotice = (reason: string) => {
 };
 
 /** Does this sync step 2 / update message ADD content (any new struct)? Pure deletions only carry a delete set and stay allowed (freeing space). */
-function addsContent(message: Uint8Array): boolean {
+function inspectUpdate(message: Uint8Array): { adds: boolean; deletes: boolean } {
   try {
     const d = decoding.createDecoder(message);
     decoding.readVarUint(d); // outer type
     decoding.readVarUint(d); // sync sub-type
-    return Y.decodeUpdate(decoding.readVarUint8Array(d)).structs.length > 0;
-  } catch { return true; }
+    const u = Y.decodeUpdate(decoding.readVarUint8Array(d));
+    return { adds: u.structs.length > 0, deletes: u.ds.clients.size > 0 };
+  } catch { return { adds: true, deletes: true }; }
 }
 
 /** Keys of the text-file and asset maps (`f:<path>` / `a:<path>`); folders and packages do not count towards MAX_FILES_PER_PROJECT. */
@@ -181,6 +186,63 @@ function enforceFileLimit(docs: DocManager, l: LoadedDoc, g: { limit: number; be
 }
 
 /**
+ * Quota refusals on the websocket (`quota-exceeded`, `doc-too-large`, `project-size-limit`). The update is applied and the structs it newly
+ * integrated are deleted again in the SAME transaction, so nobody (the sender included) ever sees the text, and, as for `enforceFileLimit`, the
+ * sender's Yjs clock chain stays intact: dropping the update instead left a hole in that client's clocks, every later edit of it queued as
+ * "pending" on the server and silently never synced, even after space was freed. Only content that arrived with this message is removed
+ * (the client-id clock ranges between the state vector before and after); other people's text is never touched. Deletions in the message are
+ * kept (they free space). A rename/replace (a new file entry in the same message that removed one) would otherwise lose the old file, so
+ * the entries it removed are put back.
+ */
+function applyThenRevert(docs: DocManager, l: LoadedDoc, apply: () => void, mayDelete: boolean): number {
+  const files = getFiles(l.doc), assets = getAssets(l.doc);
+  // (only a message that also deletes something can lose a file; skip the snapshot of every text otherwise)
+  const textBefore = new Map<string, string>(), assetsBefore = new Map<string, unknown>();
+  if (mayDelete) {
+    for (const [k, t] of files) textBefore.set(k, t.toString());
+    for (const [k, a] of assets) assetsBefore.set(k, a);
+  }
+  const before = Y.decodeStateVector(Y.encodeStateVector(l.doc));
+  let addedEntry = false;
+  let reverted = 0;
+  docs.transact(l, "server", undefined, (tr) => {
+    tr.meta.set(NO_ACTIVITY, true);
+    apply();
+    addedEntry = mayDelete && [...files.keys()].some((k) => !textBefore.has(k)) || [...assets.keys()].some((k) => !assetsBefore.has(k));
+    const ds = Y.createDeleteSet();
+    for (const [client, clock] of Y.decodeStateVector(Y.encodeStateVector(l.doc))) {
+      const from = before.get(client) ?? 0;
+      if (clock > from) ds.clients.set(client, [{ clock: from, len: clock - from }] as never);
+    }
+    // The attribution records (`authors` map, Y.PermanentUserData `users`) are tiny metadata, not content: they stay, otherwise the text this
+    // client types after space was freed would show as unattributed (the web app writes them once per session, with its first edit).
+    Y.iterateDeletedStructs(tr, ds, (s) => {
+      if (!(s instanceof Y.Item) || s.deleted || isAttributionRecord(l.doc, s)) return;
+      s.delete(tr);
+      reverted++;
+    });
+  }, { serverClient: true });
+  if (!addedEntry) return reverted;
+  // (a separate transaction: applying a peer's update marks the one above as remote, and the server must not create structs in it)
+  docs.transact(l, "server", undefined, (tr) => {
+    tr.meta.set(NO_ACTIVITY, true);
+    for (const [k, text] of textBefore) if (!files.has(k)) files.set(k, new Y.Text(text));
+    for (const [k, a] of assetsBefore) if (!assets.has(k)) assets.set(k, a as never);
+  }, { serverClient: true });
+  return reverted;
+}
+
+/** Is this struct part of the attribution records (root `authors` or `users`)? */
+function isAttributionRecord(doc: Y.Doc, item: Y.Item): boolean {
+  try {
+    let t = item.parent as Y.AbstractType<any>;
+    while (t._item) t = t._item.parent as Y.AbstractType<any>;
+    const key = Y.findRootTypeKey(t);
+    return key === "authors" || key === "users";
+  } catch { return false; }
+}
+
+/**
  * y-websocket compatible endpoint: `new WebsocketProvider("<origin>/ws/yjs", projectId, doc)`.
  *
  * `accounts` mode: the upgrade is authorised first (nothing is loaded for a denied caller); denied callers are accepted and closed with
@@ -188,7 +250,7 @@ function enforceFileLimit(docs: DocManager, l: LoadedDoc, g: { limit: number; be
  * read-only: sync step 2 and update messages from them are dropped (step 1, awareness and queries still work) and the client gets a
  * y-protocols auth "permission denied" message with reason `read-only:<role>`. Awareness identity is stamped from the account.
  */
-export function yjsWsHandlers(docs: DocManager, repo: ProjectsRepo, auth?: AuthService) {
+export function yjsWsHandlers(docs: DocManager, repo: ProjectsRepo, auth?: AuthService, maxBufferedMb: () => number = () => 0) {
   const guard = createMiddleware(async (c, next) => {
     const projectId = c.req.param("projectId") ?? "";
     const a = auth && auth.mode === "accounts" ? wsAccess(auth, c, projectId) : null;
@@ -214,6 +276,8 @@ export function yjsWsHandlers(docs: DocManager, repo: ProjectsRepo, auth?: AuthS
     let releaseSlot = () => {};
     let lastCheck = Date.now();
     let lastNotice = 0;
+    let slow = false;
+    let largest = 0;
 
     const notice = (role: string) => {
       const now = Date.now();
@@ -279,7 +343,21 @@ export function yjsWsHandlers(docs: DocManager, repo: ProjectsRepo, auth?: AuthS
         conn = {
           controlled: new Set(),
           hideIps: !!auth && !!principal && !auth.canSeeIps(principal),
-          send(data) { try { ws.send(data as Uint8Array<ArrayBuffer>); } catch { /* socket closing */ } },
+          send(data) {
+            if (slow) return;
+            const raw = ws.raw as ServerWebSocket<unknown>;
+            // allowance: the cap plus the biggest message this peer was ever sent (one legitimately huge sync is in flight for a healthy peer too)
+            largest = Math.max(largest, data.byteLength);
+            const cap = maxBufferedMb() * MIB;
+            if (isSlowPeer(raw, cap > 0 ? cap + largest : 0)) {
+              slow = true; // the peer does not read (WS_MAX_BUFFERED_MB): drop it, it resyncs on reconnect
+              log.warn("slow websocket consumer closed", { project: projectId, bufferedBytes: raw.getBufferedAmount() });
+              auth?.limits.noteHit("slow_consumer", null);
+              dropSlowPeer(raw);
+              return;
+            }
+            try { ws.send(data as Uint8Array<ArrayBuffer>); } catch { /* socket closing */ }
+          },
           close(code, reason) { try { ws.close(code, reason); } catch { /* already closed */ } },
         };
         doc.conns.add(conn);
@@ -301,15 +379,23 @@ export function yjsWsHandlers(docs: DocManager, repo: ProjectsRepo, auth?: AuthS
               if (!access.canWrite && decoding.peekVarUint(dec) !== syncProtocol.messageYjsSyncStep1) { notice(access.role); break; }
               // the owner is out of space (110 %) / the document is full: edits that add content are dropped, deletions still work
               let fileGuard: { limit: number; before: Set<string> } | null = null;
+              let refused: string | null = null, refusedMayDelete = false;
               if (accounts && auth && decoding.peekVarUint(dec) !== syncProtocol.messageYjsSyncStep1) {
                 const block = auth.limits.writeBlock(projectId, access.principal);
-                if (block && addsContent(new Uint8Array(evt.data as ArrayBuffer))) { quotaNotice(block); break; }
-                const limit = auth.limits.fileLimitFor(projectId, access.principal);
-                if (limit > 0) fileGuard = { limit, before: entryKeys(l.doc) };
+                const insp = block ? inspectUpdate(new Uint8Array(evt.data as ArrayBuffer)) : null;
+                if (block && insp!.adds) { refused = block; refusedMayDelete = insp!.deletes; }
+                else {
+                  const limit = auth.limits.fileLimitFor(projectId, access.principal);
+                  if (limit > 0) fileGuard = { limit, before: entryKeys(l.doc) };
+                }
               }
               const enc = encoding.createEncoder();
               encoding.writeVarUint(enc, MSG_SYNC);
-              syncProtocol.readSyncMessage(dec, enc, l.doc, conn);
+              if (refused) {
+                const doc = l;
+                // (an update that only registered attribution records reverts nothing: no notice)
+                if (applyThenRevert(docs, doc, () => syncProtocol.readSyncMessage(dec, enc, doc.doc, conn), refusedMayDelete) > 0) quotaNotice(refused);
+              } else syncProtocol.readSyncMessage(dec, enc, l.doc, conn);
               if (encoding.length(enc) > 1) conn.send(encoding.toUint8Array(enc));
               if (fileGuard) enforceFileLimit(docs, l, fileGuard, () => { auth!.limits.noteHit("file_limit", auth!.access.ownerOf(projectId) ?? null); quotaNotice("file-limit"); });
               break;

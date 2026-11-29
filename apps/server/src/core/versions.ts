@@ -104,6 +104,12 @@ export class VersionsRepo {
     this.onChange?.(projectId);
   }
 
+  removeMany(projectId: string, ids: string[]) {
+    const del = this.db.query("DELETE FROM versions WHERE project_id = ? AND id = ?");
+    this.db.transaction(() => { for (const id of ids) del.run(projectId, id); })();
+    this.onChange?.(projectId);
+  }
+
   /**
    * Bound history growth: auto snapshots are kept densely for 24h, hourly for 7 days, daily after that (max 200 total).
    * Agent-session baselines are always kept for 7 days and then thinned like old auto snapshots (one per day).

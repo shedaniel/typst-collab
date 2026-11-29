@@ -1,3 +1,4 @@
+import { WS_CLOSE } from "@typst-collab/shared";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
@@ -76,6 +77,8 @@ export class LspBridge {
     if (text.length > MAX_MESSAGE_BYTES) return this.fail(1009, "Message too large");
     this.chain = this.chain.then(() => this.forwardToServer(text)).catch((e) => log.warn("lsp: client message failed", { error: e }));
   }
+
+  private largestSent = 0;
 
   /** The browser went away (or the server is shutting down). */
   close(): void {
@@ -269,7 +272,9 @@ export class LspBridge {
       this.onCompileSettled = null;
     }
 
-    if (this.transport.bufferedAmount() > MAX_BUFFERED_BYTES) return this.fail(1013, "Client is too slow");
+    const cap = this.deps.config.runtime.wsMaxBufferedMb * 1024 * 1024; // WS_MAX_BUFFERED_MB (+ the biggest message sent: one huge answer is in flight for a healthy client too)
+    this.largestSent = Math.max(this.largestSent, text.length);
+    if (cap > 0 && this.transport.bufferedAmount() > cap + this.largestSent) return this.fail(WS_CLOSE.slowConsumer, "slow_consumer");
     this.transport.send(this.mapper.mentionsServerPaths(text) ? JSON.stringify(this.mapper.toClient(msg)) : text);
   }
 

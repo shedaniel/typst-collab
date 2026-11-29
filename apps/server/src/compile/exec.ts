@@ -17,6 +17,8 @@ export interface ExecOptions {
   timeoutMs: number;
   /** Max bytes captured per stream (default 8 MiB). */
   maxBytes?: number;
+  /** Aborting kills the process group at once (the caller discards the result). */
+  signal?: AbortSignal;
 }
 
 /** Kill a detached child and everything it spawned (the child leads its own process group). */
@@ -67,6 +69,8 @@ export function exec(bin: string, args: string[], opts: ExecOptions): Promise<Ex
     child.stdout!.on("data", (c: Buffer) => (outBytes = collect(out, outBytes, c)));
     child.stderr!.on("data", (c: Buffer) => (errBytes = collect(err, errBytes, c)));
 
+    const onAbort = () => killTree(child.pid);
+    if (opts.signal?.aborted) onAbort(); else opts.signal?.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => {
       timedOut = true;
       killTree(child.pid);
@@ -74,10 +78,12 @@ export function exec(bin: string, args: string[], opts: ExecOptions): Promise<Ex
 
     child.once("error", (e) => {
       clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", onAbort);
       reject(e);
     });
     child.once("close", (code) => {
       clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", onAbort);
       // The group may still hold orphans (e.g. after a crash); make sure nothing lingers.
       killTree(child.pid);
       resolve({ code, stdout: Buffer.concat(out), stderr: Buffer.concat(err).toString("utf8"), timedOut, truncated });

@@ -7,31 +7,39 @@ import type { AppContext } from "../context";
 import type { ProjectStoreImpl } from "./store";
 import { json, serverOf } from "./http";
 import { AppError, AssetBlobMissingError, NotFoundError, TooLargeError, ValidationError } from "./errors";
-import { parseZip, exportZip } from "./zip";
+import { exportZip, planZip, readZipAssets } from "./zip";
+import { formFields, memorySource, scanMultipart, sliceSource, type ByteSource } from "./multipart";
+import { spoolBody, sweepSpool } from "./spool";
 import pkg from "../../package.json";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const VERSION: string = pkg.version;
-const MAX_ZIP_BYTES = 512 * 1024 * 1024;
 
-/** Read a request body of at most `max` bytes: `Content-Length` is checked first, and the real byte count again while streaming (a lying header buys nothing). */
-async function readBody(req: Request, max: number, what: string, tooLarge: () => Error = () => new TooLargeError(`${what} exceeds the ${Math.round(max / 1024 / 1024)} MiB limit`)): Promise<Uint8Array> {
+/**
+ * Read a request body of at most `max` bytes: `Content-Length` is checked first, and the real byte count again while streaming (a lying header
+ * buys nothing). The body lands in ONE buffer (sized from Content-Length when it is plausible) instead of a chunk list that is concatenated
+ * afterwards, which would hold the upload twice. `hasher` is fed while the bytes arrive, so e.g. an asset's sha256 costs no extra pass later.
+ */
+async function readBody(req: Request, max: number, what: string, tooLarge: () => Error = () => new TooLargeError(`${what} exceeds the ${Math.round(max / 1024 / 1024)} MiB limit`), hasher?: Bun.CryptoHasher): Promise<Uint8Array> {
   const declared = Number(req.headers.get("content-length"));
   if (declared > max) throw tooLarge();
-  const chunks: Uint8Array[] = [];
+  let buf = new Uint8Array(Number.isInteger(declared) && declared > 0 ? declared : 64 * 1024);
   let n = 0;
   if (req.body) {
     for await (const chunk of req.body as unknown as AsyncIterable<Uint8Array>) {
+      if (n + chunk.byteLength > max) throw tooLarge();
+      if (n + chunk.byteLength > buf.length) { // no / wrong Content-Length (chunked upload): grow geometrically, never beyond `max`
+        const bigger = new Uint8Array(Math.min(max, Math.max(n + chunk.byteLength, buf.length * 2)));
+        bigger.set(buf.subarray(0, n));
+        buf = bigger;
+      }
+      buf.set(chunk, n);
+      hasher?.update(chunk);
       n += chunk.byteLength;
-      if (n > max) throw tooLarge();
-      chunks.push(chunk);
     }
   }
-  const out = new Uint8Array(n);
-  let o = 0;
-  for (const ch of chunks) { out.set(ch, o); o += ch.byteLength; }
-  return out;
+  return n === buf.length ? buf : buf.length - n > 1024 * 1024 ? buf.slice(0, n) : buf.subarray(0, n);
 }
 
 /** Everything after `<prefix>` in the (still percent-encoded) request path, decoded. */
@@ -89,6 +97,7 @@ export function readBuildId(webDistDir: string | null): string | null {
 export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
   const { store, config } = ctx;
   const build = readBuildId(config.webDistDir); // read once: a redeploy restarts the server
+  sweepSpool(config.dataDir);
   const docs = core.docs;
   const auth = authOf(ctx);
   const accounts = auth.mode === "accounts";
@@ -131,44 +140,55 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
     const principal = c.get("principal");
     assertCanCreateProject(auth, principal, { kind: "import" }); // project count and "storage is full" before anything is read
     const type = c.req.header("content-type") ?? "";
-    let zip: Uint8Array, name: string | undefined;
-    if (type.startsWith("multipart/form-data")) {
-      // the body is read with a byte cap first (never trust Content-Length), then parsed
-      const raw = await readBody(c.req.raw, MAX_ZIP_BYTES + 1024 * 1024, "ZIP");
-      const form = await new Response(raw, { headers: { "content-type": type } }).formData().catch(() => { throw new ValidationError("Malformed multipart body"); });
-      const file = form.get("file");
-      if (!(file instanceof File)) throw new ValidationError('Multipart field "file" (the ZIP) is required');
-      zip = new Uint8Array(await file.arrayBuffer());
-      if (zip.byteLength > MAX_ZIP_BYTES) throw new TooLargeError("ZIP too large");
-      const n = form.get("name");
-      name = typeof n === "string" && n.trim() ? n : file.name.replace(/\.zip$/i, "");
-    } else {
-      zip = await readBody(c.req.raw, MAX_ZIP_BYTES, "ZIP");
-      name = c.req.query("name");
-    }
-    const parsed = parseZip(zip, auth.limits.zipLimits(principal));
-    assertCanCreateProject(auth, principal, { kind: "import", bytes: parsed.totalBytes, fileCount: parsed.fileCount });
-    const actor = who(c);
-    const project = await store.createProject({ name: name?.trim() || "Imported project", creator: actor, ownerId: ownerOf(c) });
+    const maxZip = config.runtime.maxZipMb * 1024 * 1024; // MAX_ZIP_MB
+    const multipart = type.startsWith("multipart/form-data");
+    // The body goes to a temp file, not memory (a 200 MB archive used to cost ~850 MB of RSS to import, 1.4 GB through the web UI's multipart form):
+    // the ZIP is then read from disk in slices, twice. Pass 1 validates every limit and learns what is in it (text files in full, assets only
+    // counted); pass 2 streams the assets into storage one at a time, so the archive is never held next to all of its inflated contents.
+    const spool = await spoolBody(c.req.raw, maxZip + (multipart ? 1024 * 1024 : 0), () => new TooLargeError(`ZIP exceeds the ${config.runtime.maxZipMb} MiB limit`), config.dataDir);
     try {
-      const mainCandidates = Object.keys(parsed.files).filter((p) => p.endsWith(".typ"));
-      await core.withoutActivity(project.id, async () => { // one "import" activity event instead of one per file
-        for (const [path, text] of Object.entries(parsed.files)) await store.writeText(project.id, path, text, actor);
-        if (!("main.typ" in parsed.files)) await store.remove(project.id, "main.typ", actor);
-        for (const d of parsed.dirs) await store.createDir(project.id, d).catch(() => {});
-        const assets = Object.entries(parsed.assets);
-        for (let i = 0; i < assets.length; i += 4) {
-          await Promise.all(assets.slice(i, i + 4).map(([path, data]) => store.putAsset(project.id, path, data, undefined, actor)));
+      let zip: ByteSource = spool, name: string | undefined = multipart ? undefined : c.req.query("name");
+      if (multipart) {
+        const parts = scanMultipart(spool, type);
+        const part = parts?.find((x) => x.name === "file" && x.filename !== undefined);
+        if (part) {
+          zip = sliceSource(spool, part.start, part.end);
+          const given = formFields(spool, parts!).name;
+          name = given?.trim() ? given : part.filename!.replace(/\.zip$/i, "");
+        } else { // unusual encoding: the runtime's parser (buffers the whole thing; only reached for odd clients)
+          const form = await new Response(Bun.file(spool.path), { headers: { "content-type": type } }).formData().catch(() => { throw new ValidationError("Malformed multipart body"); });
+          const file = form.get("file");
+          if (!(file instanceof File)) throw new ValidationError('Multipart field "file" (the ZIP) is required');
+          zip = memorySource(new Uint8Array(await file.arrayBuffer()));
+          const n = form.get("name");
+          name = typeof n === "string" && n.trim() ? n : file.name.replace(/\.zip$/i, "");
         }
-      });
-      const main = "main.typ" in parsed.files ? "main.typ" : mainCandidates.sort((a, b) => a.split("/").length - b.split("/").length || (a < b ? -1 : 1))[0];
-      if (main) await store.setMainFile(project.id, main);
-      await store.createVersion(project.id, { kind: "import", label: "Imported from ZIP", author: actor });
-    } catch (e) {
-      await store.deleteProject(project.id).catch(() => {});
-      throw e;
+        if (zip.size > maxZip) throw new TooLargeError(`ZIP exceeds the ${config.runtime.maxZipMb} MiB limit`);
+      }
+      const limits = auth.limits.zipLimits(principal);
+      const parsed = planZip(zip, limits);
+      assertCanCreateProject(auth, principal, { kind: "import", bytes: parsed.totalBytes, fileCount: parsed.fileCount });
+      const actor = who(c);
+      const project = await store.createProject({ name: name?.trim() || "Imported project", creator: actor, ownerId: ownerOf(c) });
+      try {
+        const mainCandidates = Object.keys(parsed.files).filter((p) => p.endsWith(".typ"));
+        await core.withoutActivity(project.id, async () => { // one "import" activity event instead of one per file
+          for (const [path, text] of Object.entries(parsed.files)) await store.writeText(project.id, path, text, actor);
+          if (!("main.typ" in parsed.files)) await store.remove(project.id, "main.typ", actor);
+          for (const d of parsed.dirs) await store.createDir(project.id, d).catch(() => {});
+          await readZipAssets(zip, parsed, (path, data, sha256) => store.putAsset(project.id, path, data, undefined, actor, { sha256 }).then(() => {}), limits);
+        });
+        const main = "main.typ" in parsed.files ? "main.typ" : mainCandidates.sort((a, b) => a.split("/").length - b.split("/").length || (a < b ? -1 : 1))[0];
+        if (main) await store.setMainFile(project.id, main);
+        await store.createVersion(project.id, { kind: "import", label: "Imported from ZIP", author: actor });
+      } catch (e) {
+        await store.deleteProject(project.id).catch(() => {});
+        throw e;
+      }
+      return c.json({ ...view(c, (await store.getProject(project.id))!), skipped: parsed.skipped }, 201);
+    } finally {
+      spool.remove();
     }
-    return c.json({ ...view(c, (await store.getProject(project.id))!), skipped: parsed.skipped }, 201);
   });
 
   app.get(P, async (c) => {
@@ -257,20 +277,26 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
     const type = c.req.header("content-type") ?? "";
     // the budget: upload limit, what is left of the owner's storage, the project's size limit (and the file limit for a new path)
     const budget = auth.limits.uploadBudget(c.get("principal"), id, { newFile: !(await core.getAssetMeta(id, path)) });
-    let data: Uint8Array, mime: string | undefined;
+    let data: Uint8Array, mime: string | undefined, sha256: string | undefined;
     if (type.startsWith("multipart/form-data")) {
       const raw = await readBody(c.req.raw, budget.maxBytes + 1024 * 1024, "Upload", budget.error); // + multipart framing; the file itself is checked below
-      const form = await new Response(raw, { headers: { "content-type": type } }).formData().catch(() => { throw new ValidationError("Malformed multipart body"); });
-      const file = form.get("file");
-      if (!(file instanceof File)) throw new ValidationError('Multipart field "file" is required');
-      data = new Uint8Array(await file.arrayBuffer());
+      const part = scanMultipart(memorySource(raw), type)?.find((x) => x.name === "file" && x.filename !== undefined);
+      if (part) { data = raw.subarray(part.start, part.end); mime = part.contentType || undefined; } // a view: no second copy of the upload
+      else {
+        const form = await new Response(raw, { headers: { "content-type": type } }).formData().catch(() => { throw new ValidationError("Malformed multipart body"); });
+        const file = form.get("file");
+        if (!(file instanceof File)) throw new ValidationError('Multipart field "file" is required');
+        data = new Uint8Array(await file.arrayBuffer());
+        mime = file.type || undefined;
+      }
       if (data.byteLength > budget.maxBytes) throw budget.error();
-      mime = file.type || undefined;
     } else {
-      data = await readBody(c.req.raw, budget.maxBytes, "Asset", budget.error);
+      const hasher = new Bun.CryptoHasher("sha256"); // hashed while the body streams in: no 100 MiB synchronous pass afterwards
+      data = await readBody(c.req.raw, budget.maxBytes, "Asset", budget.error, hasher);
+      sha256 = hasher.digest("hex");
       mime = type.split(";")[0]?.trim() || undefined;
     }
-    return c.json(await store.putAsset(id, path, data, mime, who(c)));
+    return c.json(await store.putAsset(id, path, data, mime, who(c), sha256 ? { sha256 } : undefined));
   });
 
   app.get(`${P}/assets/*`, async (c) => {
@@ -331,6 +357,21 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
     const v = await store.getVersion(c.req.param("id"), c.req.param("vid"));
     if (!v) throw new NotFoundError("Version not found");
     return c.json(v);
+  });
+  /** Free space: delete one version (owner/admin; rules in `ProjectStoreImpl.deleteVersion`), blobs only it kept alive are deleted at once. */
+  app.delete(`${P}/versions/:vid`, async (c) => {
+    const id = c.req.param("id"), vid = c.req.param("vid");
+    const r = await core.deleteVersion(id, vid);
+    if (accounts) auth.audit.log({ kind: "version_delete", actorUserId: c.get("principal").userId, ip: auth.clientIp(c.req.raw, serverOf(c)), target: id, detail: { versionId: vid, ...r } });
+    return c.json({ ok: true, ...r });
+  });
+  /** `{ keepLast, olderThanDays, dryRun? }`: delete every unprotected version older than that except the newest `keepLast`. */
+  app.post(`${P}/versions/prune`, async (c) => {
+    const id = c.req.param("id");
+    const body = await json(c, z.object({ keepLast: z.number().int().min(0).max(1000), olderThanDays: z.number().min(0).max(3650), dryRun: z.boolean().optional() }));
+    const r = await core.pruneVersions(id, body);
+    if (accounts && !r.dryRun) auth.audit.log({ kind: "version_prune", actorUserId: c.get("principal").userId, ip: auth.clientIp(c.req.raw, serverOf(c)), target: id, detail: { keepLast: body.keepLast, olderThanDays: body.olderThanDays, ...r } });
+    return c.json(r);
   });
   app.post(`${P}/versions/:vid/restore`, async (c) => {
     await store.restoreVersion(c.req.param("id"), c.req.param("vid"), who(c));

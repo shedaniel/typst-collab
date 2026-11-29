@@ -83,6 +83,11 @@ export const mount: Mount = (app, ctx) => {
     const restricted = principal.kind === "token" && principal.tokenProjectId ? await ctx.store.getProject(principal.tokenProjectId) : null;
     const deps: McpDeps = {
       ctx: accounts ? scopedContext(ctx, auth, principal) : ctx, actor, publicBase: publicBase(ctx, req),
+      signExportLink: accounts ? (projectId, purpose, file, params) => {
+        const link = auth.exportLinks.sign(projectId, purpose, file, params);
+        auth.audit.log({ kind: "export_link", actorUserId: principal.userId, ip: principal.ip, target: projectId, detail: { purpose, expiresAt: link.expiresAt, via: principal.kind, ...(principal.tokenId ? { tokenId: principal.tokenId } : {}) } });
+        return link;
+      } : undefined,
       scope: principal.kind === "token" ? principal.tokenScope : "write", restrictedProject: principal.kind === "token" && principal.tokenProjectId ? (restricted?.name ?? principal.tokenProjectId) : undefined,
     };
 

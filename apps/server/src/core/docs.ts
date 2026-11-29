@@ -106,7 +106,7 @@ export class DocManager {
    * client id (outermost transaction only) so blame shows which agent wrote the text; `opts.serverClient` keeps the server's id
    * (e.g. template text of a project an agent creates).
    */
-  transact<T>(l: LoadedDoc, origin: "server" | "restore", actor: Actor, fn: () => T, opts: { serverClient?: boolean } = {}): T {
+  transact<T>(l: LoadedDoc, origin: "server" | "restore", actor: Actor, fn: (tr: Y.Transaction) => T, opts: { serverClient?: boolean } = {}): T {
     l.actor = actor ?? null;
     const doc = l.doc as Y.Doc & { _transaction: unknown };
     const agent = actor?.kind === "agent" && !opts.serverClient && doc._transaction === null ? actor : null;
@@ -116,9 +116,9 @@ export class DocManager {
         virtual = agentClientId(l.doc, l.agentClients, l.id, agent, l.serverClientId, l.awareness.getStates().keys());
         l.doc.clientID = virtual;
       }
-      return l.doc.transact(() => {
+      return l.doc.transact((tr) => {
         if (agent) registerAgentClient(l.doc, l.agentClients, virtual, agent);
-        return fn();
+        return fn(tr);
       }, origin);
     } finally {
       if (agent) l.doc.clientID = l.serverClientId;

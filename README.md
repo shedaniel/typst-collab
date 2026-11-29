@@ -142,6 +142,11 @@ Everything is configured through environment variables; with Docker Compose put 
 | `RATE_LIMIT_HEAVY_PER_MIN` | `30` | Compile / export / render requests per minute |
 | `RATE_LIMIT_MCP_PER_MIN` | `300` | `/mcp` requests per minute per API token |
 | `MAX_TOKENS_PER_USER` | `20` | Active API tokens per account |
+| `MAX_ZIP_MB` | `256` | Largest ZIP archive accepted for import (compressed size; the content limits of [Limits](docs/AUTH.md#10-limits-and-quotas) still apply). The upload is spooled to `<DATA_DIR>/tmp`, not held in memory |
+| `LSP_MAX_SESSIONS` | `40` | Language servers (one `tinymist` process, ~65-95 MB each) running at once across all users; over it the websocket closes with `1013` and the editor retries. `0` = unlimited. Both auth modes. Next to the per-user `MAX_LSP_PER_USER` (close `4429`) |
+| `COMPILE_QUEUE_MAX` | `64` | Compiles/exports/renders allowed to wait for a free compiler slot; the next one gets `503 busy` + `Retry-After`. `0` = unbounded. A request whose client disconnects leaves the queue |
+| `COMPILE_QUEUE_TIMEOUT_S` | `45` | Longest a compile may wait for a slot before `503 busy`. `0` = no timeout |
+| `WS_MAX_BUFFERED_MB` | `8` | Unsent bytes tolerated per websocket peer (plus the biggest message it was sent); a peer that stops reading is closed with `4408 slow_consumer` (it reconnects and resyncs). `0` = no cap |
 | `APP_MEM_LIMIT` | `2g` | Memory limit of the app container |
 | `MINIO_ROOT_USER` | `typstcollab` | MinIO root user (also used as the app's S3 access key by default). **Change it.** |
 | `MINIO_ROOT_PASSWORD` | `change-me-minio-secret` | MinIO root password (min. 8 chars). **Change it before first start.** |
@@ -305,6 +310,21 @@ bun run dev                                     # server (watch) + web (vite)
 | `scripts/dev.sh down [-v]` | Stop dev MinIO (`-v` deletes its data: the `typst-collab-dev_minio-data` volume only) |
 
 The dev stack runs as its **own compose project, `typst-collab-dev`** (`-p` in `scripts/dev.sh` and `name:` in `docker-compose.dev.yml`) with its own containers and volumes (`typst-collab-dev_minio-data`). It is independent of the production stack `typst-collab`, so running or tearing down (`down -v`) one can never touch the other's data. Note that the dev server keeps project metadata in `./data` (SQLite) and blobs in MinIO: if you delete the MinIO volume but keep `./data`, assets are reported as missing (re-upload them) until you also reset `./data`. Both stacks publish MinIO console port 9001 by default; set `MINIO_CONSOLE_PORT` in `.env` if you run them side by side.
+
+### Load tests
+
+[`scripts/loadtest/`](scripts/loadtest) holds standalone load / performance scripts (static assets, Yjs editing under load, compile queue, tinymist sessions, ZIP import, stalled peers, browser timings). They are not a workspace package and not part of the Docker image. Each script starts its **own** server on port 3500 (never 3000/5173/9000) against a throw-away S3 bucket:
+
+```bash
+(cd scripts/loadtest && bun install)                # once (yjs, y-protocols, playwright-core, fflate)
+eval "$(scripts/dev.sh env)"                        # PATH, TYPST_BIN, TINYMIST_BIN, S3_* (use a throw-away bucket: S3_BUCKET=loadtest-$RANDOM)
+export WEB_DIST_DIR=$PWD/apps/web/dist              # a built SPA (bun run build)
+bun scripts/loadtest/static-bench.ts cold           # one script per topic; see the header comment of lib.ts for the list and the env switches
+bun scripts/loadtest/compile-lsp-bench.ts --only compile,lsp
+bun scripts/loadtest/ws-slow-bench.ts               # peers that stop reading
+```
+
+`LT_SRC=<other checkout>` runs the same script against another revision (before/after); `LT_DOCKER=1` runs the server in a Linux container. Results go to `LT_RESULTS_DIR` (default `../results` next to the repo).
 
 Layout: `packages/shared` (types, path rules, Yjs layout), `apps/server` (Hono server; `core`, `compile`, `mcp`, `lsp`), `apps/web` (React + Vite). Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 

@@ -119,7 +119,7 @@ export async function createApp(opts: CoreOptions) {
       c.json({ error: { code, message, ...(details !== undefined ? { details } : {}) } }, status as 400);
     if (err instanceof AppError) {
       const wait = (err.details as { retryAfterSec?: number } | undefined)?.retryAfterSec;
-      if (err.status === 429 && wait) c.header("retry-after", String(wait));
+      if ((err.status === 429 || err.status === 503) && wait) c.header("retry-after", String(wait));
       return body(err.status, err.code, err.message, err.details);
     }
     if (err instanceof InvalidPathError) return body(400, "invalid_path", err.message);
@@ -141,7 +141,7 @@ export async function createApp(opts: CoreOptions) {
   await mountCite(app, ctx);
   mountPackages(app, config);
   mountFonts(app, config);
-  const [guard, upgrade] = yjsWsHandlers(store.docs, store.repo, auth);
+  const [guard, upgrade] = yjsWsHandlers(store.docs, store.repo, auth, () => config.runtime.wsMaxBufferedMb);
   app.get("/ws/yjs/:projectId", guard, upgrade);
 
   if (opts.modules !== false) {

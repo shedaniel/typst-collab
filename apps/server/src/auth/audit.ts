@@ -26,12 +26,13 @@ export class AuditLog {
     return rows.map((r) => ({ id: r.id, at: r.at, actorUserId: r.actor_user_id, actorIp: r.actor_ip, kind: r.kind, target: r.target, detail: r.detail ? JSON.parse(r.detail) as Record<string, unknown> : null }));
   }
 
-  /** Newest first. `before` is an exclusive id cursor. */
-  query(o: { limit?: number; before?: number; kind?: string; actorUserId?: string } = {}) {
-    const rows = this.db.query<{ id: number; at: number; actor_user_id: string | null; actor_ip: string | null; kind: string; target: string | null; detail: string | null }, [number, string, string, string, string, number]>(
-      "SELECT * FROM audit_log WHERE id < ? AND (? = '' OR kind = ?) AND (? = '' OR actor_user_id = ?) ORDER BY id DESC LIMIT ?",
-    ).all(o.before ?? Number.MAX_SAFE_INTEGER, o.kind ?? "", o.kind ?? "", o.actorUserId ?? "", o.actorUserId ?? "", Math.min(Math.max(o.limit ?? 100, 1), 500)) as never[];
-    return (rows as { id: number; at: number; actor_user_id: string | null; actor_ip: string | null; kind: string; target: string | null; detail: string | null }[]).map((r) => ({
+  /** Newest first. `before` is an exclusive id cursor; `since` (inclusive) / `until` (exclusive) are timestamps in ms. */
+  query(o: { limit?: number; before?: number; kind?: string; actorUserId?: string; since?: number; until?: number } = {}) {
+    type Row = { id: number; at: number; actor_user_id: string | null; actor_ip: string | null; kind: string; target: string | null; detail: string | null };
+    const rows = this.db.query<Row, [number, string, string, string, string, number, number, number]>(
+      "SELECT * FROM audit_log WHERE id < ? AND (? = '' OR kind = ?) AND (? = '' OR actor_user_id = ?) AND at >= ? AND at < ? ORDER BY id DESC LIMIT ?",
+    ).all(o.before ?? Number.MAX_SAFE_INTEGER, o.kind ?? "", o.kind ?? "", o.actorUserId ?? "", o.actorUserId ?? "", o.since ?? 0, o.until ?? Number.MAX_SAFE_INTEGER, Math.min(Math.max(o.limit ?? 100, 1), 500));
+    return rows.map((r) => ({
       id: r.id, at: r.at, actorUserId: r.actor_user_id, actorIp: r.actor_ip, kind: r.kind, target: r.target, detail: r.detail ? (JSON.parse(r.detail) as Record<string, unknown>) : null,
     }));
   }

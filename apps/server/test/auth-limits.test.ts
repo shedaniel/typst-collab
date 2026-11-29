@@ -7,7 +7,7 @@ import { WebsocketProvider } from "y-websocket";
 import * as authProtocol from "y-protocols/auth";
 import * as decoding from "lib0/decoding";
 import { strToU8, zipSync } from "fflate";
-import { getFiles } from "@typst-collab/shared";
+import { getAuthors, getFiles } from "@typst-collab/shared";
 import { serve } from "../src/core/app";
 import { parseZip } from "../src/core/zip";
 import { wsTuning } from "../src/auth/ws";
@@ -457,12 +457,38 @@ describe("quota on the Yjs socket", () => {
     await until(() => eve.denied.includes("quota-exceeded"));
     await sleep(200);
     expect(await core.store.readText(pid, "t.typ")).toBe(before);
+    // applied and reverted in one transaction: the sender's own copy loses the refused text too, other peers never see it
+    await until(() => !getFiles(eve.doc).get("t.typ")!.toString().includes("HARD"));
+    expect(getFiles(eve.doc).get("t.typ")!.toString()).toBe(before);
+    expect(getFiles(admin.doc).get("t.typ")!.toString()).toBe(before);
+    // attribution records are metadata: they are kept even in the refused window (otherwise text typed afterwards would be untinted)
+    const serverDoc = core.store.docs.peek(pid)!.doc;
+    eve.doc.transact(() => { getAuthors(eve.doc).set(String(eve.doc.clientID), { name: "Eve", icon: "fox", color: "#112233", id: "h:eve" }); getFiles(eve.doc).get("t.typ")!.insert(0, "REFUSED "); });
+    await until(() => getAuthors(serverDoc).has(String(eve.doc.clientID)));
+    await until(() => !getFiles(eve.doc).get("t.typ")!.toString().includes("REFUSED"));
+    expect(await core.store.readText(pid, "t.typ")).toBe(before);
+    expect(getAuthors(eve.doc).get(String(eve.doc.clientID))!.name).toBe("Eve");
+    const pud = new Y.PermanentUserData(eve.doc);
+    pud.setUserMapping(eve.doc, eve.doc.clientID, "Eve");
+    await until(() => (serverDoc.getMap("users").size ?? 0) > 0);
+    // a refused rename (a copy under a new name + removal of the old entry) must not lose the file
+    eve.doc.transact(() => { const f = getFiles(eve.doc); const text = f.get("t.typ")!.toString(); f.delete("t.typ"); f.set("renamed.typ", new Y.Text(text)); });
+    await until(() => getFiles(eve.doc).has("t.typ") && !getFiles(eve.doc).has("renamed.typ"));
+    expect(await core.store.readText(pid, "t.typ")).toBe(before);
+    expect(await core.store.readText(pid, "renamed.typ")).toBeNull();
     // deleting text is still allowed and takes effect
     getFiles(eve.doc).get("t.typ")!.delete(0, 8);
     await until(async () => !((await core.store.readText(pid, "t.typ")) ?? "").startsWith("soft ok"));
     // admins are never blocked
     getFiles(admin.doc).get("t.typ")!.insert(0, "ADMIN ");
     await until(async () => ((await core.store.readText(pid, "t.typ")) ?? "").startsWith("ADMIN"));
+    // the clock gap is gone: once space is available again the SAME client's later edits sync (they used to queue as pending forever)
+    expect((await core.as("alice", `/api/projects/${pid}/files/more.typ`, { method: "DELETE" })).status).toBe(200);
+    expect((await core.as("alice", `/api/projects/${pid}/files/a.dat`, { method: "DELETE" })).status).toBe(200);
+    await sleep(2100);
+    getFiles(eve.doc).get("t.typ")!.insert(0, "LATER ");
+    await until(async () => ((await core.store.readText(pid, "t.typ")) ?? "").startsWith("LATER "));
+    expect(getFiles(admin.doc).get("t.typ")!.toString().startsWith("LATER ")).toBe(true);
   });
 });
 

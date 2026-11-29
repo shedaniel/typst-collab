@@ -81,7 +81,7 @@ export function mountAdminRoutes(app: Hono, auth: AuthService) {
     return c.json({ ok: true, revoked });
   });
 
-  app.get("/api/admin/settings", (c) => { accountsOnly(); return c.json(auth.adminSettings()); });
+  app.get("/api/admin/settings", (c) => { accountsOnly(); return c.json(auth.adminSettingsInfo()); });
 
   app.patch("/api/admin/settings", async (c) => {
     accountsOnly();
@@ -101,7 +101,7 @@ export function mountAdminRoutes(app: Hono, auth: AuthService) {
     }
     if (Object.keys(limitPatch).length) auth.limits.setOverrides(limitPatch);
     if (Object.keys(changes).length) { auth.audit.log({ kind: "settings_update", actorUserId: actorId(c), ip: ip(c), detail: changes }); auth.notifyAccessChanged(); }
-    return c.json(auth.adminSettings());
+    return c.json(auth.adminSettingsInfo());
   });
 
   app.get("/api/admin/users", (c) => { accountsOnly(); return c.json(auth.users.list().map(view)); });

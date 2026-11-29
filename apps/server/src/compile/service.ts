@@ -3,7 +3,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { normalizePath, type CompileResult, type Diagnostic } from "@typst-collab/shared";
 import type { AppContext, CompileOptions, CompileOutput, CompileService, WorkspaceLease } from "../context";
-import { NotFoundError, ValidationError } from "../core/errors";
+import { AppError, ClientClosedError, NotFoundError, ValidationError } from "../core/errors";
 import { exportCapabilities, pdfArgs } from "./capabilities";
 import { parseDiagnostics } from "./diagnostics";
 import { assembleIndex, buildProbe, PROBE_LABEL, probeLabels, scanSources } from "./locate";
@@ -70,9 +70,19 @@ export function withMissingAssetHints(diagnostics: Diagnostic[], missing: string
   return out;
 }
 
+/** `Retry-After` of the 503 `busy` answer. */
+export const BUSY_RETRY_AFTER_S = 5;
+
 export function createCompileService(ctx: Pick<AppContext, "config" | "store">): CompileService {
   const { config, store } = ctx;
-  const limiter = new Semaphore(Math.max(2, Math.min(4, availableParallelism())));
+  // Bounded queue (COMPILE_QUEUE_MAX waiting / COMPILE_QUEUE_TIMEOUT_S in the queue): past either the request fails fast with 503 `busy`
+  // instead of piling up minutes of work nobody waits for. Requests whose client left are dropped from the queue (see `signal`).
+  const rt = config.runtime;
+  const limiter = new Semaphore(Math.max(2, Math.min(4, availableParallelism())), {
+    maxQueue: rt.compileQueueMax,
+    maxWaitMs: rt.compileQueueTimeoutS * 1000,
+    overloaded: () => new AppError(503, "busy", "The compiler is busy; try again in a few seconds", { retryAfterSec: BUSY_RETRY_AFTER_S }),
+  });
   const coalescer = new Coalescer<CompileOutput>();
   type IndexResult = Awaited<ReturnType<CompileService["documentIndex"]>>;
   const indexCoalescer = new Coalescer<IndexResult>();
@@ -80,7 +90,7 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
   const indexCache = new Map<string, { key: string; value: IndexResult }>();
   const packageDir = join(config.packageCacheDir, "typst");
 
-  async function runTypst(lease: WorkspaceLease, main: string, opts: CompileOptions | null, extra: string[], missing: string[]): Promise<CompileOutput> {
+  async function runTypst(lease: WorkspaceLease, main: string, opts: CompileOptions | null, extra: string[], missing: string[], signal?: AbortSignal): Promise<CompileOutput> {
     const out = await mkdtemp(join(tmpdir(), "typst-collab-"));
     const started = performance.now();
     try {
@@ -98,6 +108,7 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
       const run = await exec(config.typstBin, args, {
         cwd: lease.dir,
         timeoutMs: COMPILE_TIMEOUT_MS,
+        signal,
         env: {
           ...process.env,
           NO_COLOR: "1",
@@ -105,6 +116,7 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
           TYPST_PACKAGE_PATH: packageDir,
         },
       });
+      if (signal?.aborted) throw new ClientClosedError(); // every caller left while it ran: the process was killed, nothing to report
 
       const diagnostics = withMissingAssetHints(parseDiagnostics(run.stderr).slice(0, MAX_DIAGNOSTICS), missing);
       const scrub = (d: Diagnostic): Diagnostic => ({ ...d, message: d.message.replaceAll(`${lease.dir}/`, "") });
@@ -143,18 +155,18 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
     }
   }
 
-  function job(projectId: string, main: string, opts: CompileOptions | null, extra: string[] = []): Promise<CompileOutput> {
+  function job(projectId: string, main: string, opts: CompileOptions | null, extra: string[] = [], caller?: AbortSignal): Promise<CompileOutput> {
     const key = `${projectId}\0${main}\0${opts ? JSON.stringify([opts.format, opts.pages, opts.ppi, extra]) : "check"}`;
-    return coalescer.run(key, async () => {
+    return coalescer.run(key, async (signal) => {
       const lease = await store.acquireWorkspace(projectId);
       try {
         await lease.flush();
         const missing = (await store.missingAssets?.(projectId).catch(() => [])) ?? [];
-        return await limiter.run(() => runTypst(lease, main, opts, extra, missing));
+        return await limiter.run(() => runTypst(lease, main, opts, extra, missing, signal), signal);
       } finally {
         lease.release();
       }
-    });
+    }, caller);
   }
 
   return {
@@ -163,7 +175,7 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
       const extra = opts.format === "pdf" && opts.pdf
         ? pdfArgs(opts.pdf, await exportCapabilities(config.typstBin), await typstVersion(config.typstBin))
         : [];
-      return job(projectId, main, opts, extra);
+      return job(projectId, main, opts, extra, opts.signal);
     },
     exportCapabilities: () => exportCapabilities(config.typstBin),
     async documentIndex(projectId, main) {
@@ -208,8 +220,8 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
       }
       return value;
     },
-    async check(projectId, main) {
-      return (await job(projectId, await resolveMain(projectId, main), null)).result;
+    async check(projectId, main, signal) {
+      return (await job(projectId, await resolveMain(projectId, main), null, [], signal)).result;
     },
   };
 }

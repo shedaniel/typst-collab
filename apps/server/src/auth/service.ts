@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { AVATAR_ICONS, IDENTITY_COLORS, type AdminSettings, type AuthConfigInfo, type AuthMe, type ClientIdentity, type MemberRole, type ProjectAuthFields, type ProjectSummary, type RegistrationMode } from "@typst-collab/shared";
+import { AVATAR_ICONS, IDENTITY_COLORS, type AdminSettings, type AdminSettingsInfo, type AuthConfigInfo, type AuthMe, type ClientIdentity, type MemberRole, type ProjectAuthFields, type ProjectSummary, type RegistrationMode } from "@typst-collab/shared";
 import { AppError, ValidationError } from "../core/errors";
 import { identityFromRequest as legacyIdentity } from "../core/identity";
 import { log } from "../core/log";
@@ -19,6 +19,7 @@ import { accountAgentIdentity } from "./agents";
 import { TokensRepo, TOKEN_PREFIX } from "./tokens-repo";
 import { hashToken } from "./tokens";
 import { Settings } from "./settings";
+import { ExportLinks } from "./export-links";
 import type { Action, AuthConfig, Decision, Principal, Resource } from "./types";
 import { toAuthUser, UsersRepo, type UserRow } from "./users";
 
@@ -60,6 +61,8 @@ export class AuthService {
   /** Quotas, limits and connection caps (`auth/limits.ts`). */
   readonly limits: Limits;
   readonly tokens: TokensRepo;
+  /** Signed, expiring download links for MCP agents (`export_pdf`). */
+  readonly exportLinks: ExportLinks;
   private accessListeners = new Set<() => void>();
   private principals = new WeakMap<Request, Principal>();
   private cookies = new WeakMap<Request, PendingCookie>();
@@ -83,6 +86,7 @@ export class AuthService {
     this.rates = new RateWindow(this.now);
     this.limits = new Limits(this);
     this.tokens = new TokensRepo(o.db, this.now);
+    this.exportLinks = new ExportLinks(this.settings, this.now);
   }
 
   // ------------------------------------------------------------------ live settings (admin settings override the env defaults)
@@ -96,6 +100,19 @@ export class AuthService {
 
   adminSettings(): AdminSettings {
     return { ...this.limits.values(), registration: this.registration(), usersCanInvite: this.usersCanInvite(), guestEditLinks: this.guestEditLinks(), guestExport: this.guestExport(), maxLinksPerProject: this.maxLinksPerProject() };
+  }
+
+  /** The effective settings plus what the environment (the defaults) says, and which keys an admin changed at runtime ("default" vs "custom" in the UI). */
+  adminSettingsInfo(): AdminSettingsInfo {
+    const c = this.config, l = c.limits;
+    const defaults: AdminSettings = {
+      defaultUserStorageMb: l.defaultUserStorageMb, defaultUserMaxProjects: l.defaultUserMaxProjects, maxProjectMb: l.maxProjectMb, maxUploadMb: l.maxUploadMb, maxFilesPerProject: l.maxFilesPerProject,
+      maxDocMb: l.maxDocMb, maxCompilesPerUser: l.maxCompilesPerUser, maxLspPerUser: l.maxLspPerUser, maxWsPerIp: l.maxWsPerIp,
+      registration: c.registration, usersCanInvite: c.usersCanInvite, guestEditLinks: c.allowGuestEditLinks, guestExport: c.guestExport, maxLinksPerProject: c.maxLinksPerProject,
+    };
+    const current = this.adminSettings();
+    const overridden = (Object.keys(defaults) as (keyof AdminSettings)[]).filter((k) => current[k] !== defaults[k]);
+    return { ...current, defaults, overridden };
   }
 
   /** Subscribe to "someone's access may have changed" (link revoked, member removed, user disabled, session ended): long-lived connections re-check at once. */

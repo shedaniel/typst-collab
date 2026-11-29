@@ -96,6 +96,19 @@ export class UsageTracker {
     }
   }
 
+  /** What `versionBytes` consists of: the stored snapshots, and blobs only versions still reference (they free up when those versions are deleted). */
+  versionBreakdown(projectId: string): { count: number; snapshotBytes: number; onlyInVersions: { blobs: number; bytes: number } } {
+    const l = this.docs.acquire(projectId);
+    try {
+      const live = new Set<string>();
+      for (const m of getAssets(l.doc).values()) live.add(m.hash);
+      let blobs = 0, bytes = 0;
+      for (const [hash, size] of this.versionAssetsOf(projectId)) if (!live.has(hash)) { blobs++; bytes += size; }
+      const count = this.db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM versions WHERE project_id = ?").get(projectId)!.n;
+      return { count, snapshotBytes: this.versions.dataBytes(projectId), onlyInVersions: { blobs, bytes } };
+    } finally { this.docs.release(l); }
+  }
+
   /** Versions were added/removed/thinned. */
   versionsChanged(projectId: string, added?: Map<string, number>) {
     const cached = this.versionAssets.get(projectId);

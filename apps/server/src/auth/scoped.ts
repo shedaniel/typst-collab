@@ -71,7 +71,7 @@ export function scopedCompile(auth: AuthService, principal: Principal, compile: 
   };
   return {
     compile: (projectId, opts) => slot(projectId, () => compile.compile(projectId, opts)),
-    check: (projectId, main) => slot(projectId, () => compile.check(projectId, main)),
+    check: (projectId, main, signal) => slot(projectId, () => compile.check(projectId, main, signal)),
     documentIndex: (projectId, main) => slot(projectId, () => compile.documentIndex(projectId, main)),
     exportCapabilities: () => compile.exportCapabilities(),
   };

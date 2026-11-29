@@ -20,6 +20,11 @@ export interface McpDeps {
   actor: ClientIdentity;
   /** Externally reachable base URL of this server (no trailing slash). */
   publicBase: string;
+  /**
+   * accounts mode: a signed, expiring download link query for one export (`?exp=..&sig=..`), audited. An API token does not work on the REST API,
+   * so without it an agent could only be handed a URL that needs a browser session. Absent in `none` mode (plain links work there).
+   */
+  signExportLink?: (projectId: string, purpose: "pdf" | "png", file: string, params: URLSearchParams) => { query: string; expiresAt: number };
 }
 
 export type ToolOutput = string | CallToolResult;

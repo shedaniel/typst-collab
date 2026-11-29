@@ -1,3 +1,4 @@
+import type { ExportPurpose } from "./export-links";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -18,7 +19,7 @@ declare module "hono" {
 }
 
 const serverOf = (c: Context) => (c.env as { server?: unknown } | undefined)?.server;
-const err = (c: Context, status: 400 | 401 | 403 | 404 | 500, code: string, message: string) => c.json({ error: { code, message } }, status);
+const err = (c: Context, status: 400 | 401 | 403 | 404 | 410 | 500, code: string, message: string) => c.json({ error: { code, message } }, status);
 
 /** Resolve the principal once per request; (re)issue the session cookie when the session slid forward. */
 export function principalMiddleware(auth: AuthService): MiddlewareHandler {
@@ -123,6 +124,9 @@ export function apiRateLimit(auth: AuthService): MiddlewareHandler {
   };
 }
 
+/** The two routes a signed export link (`auth/export-links.ts`) may open, and the purpose it must have been signed for. */
+const SIGNED_EXPORT_ROUTES: Record<string, ExportPurpose | undefined> = { "GET /api/projects/:id/export.pdf": "pdf", "GET /api/projects/:id/pages/:file": "png" };
+
 /** Default-deny route guard driven by `ROUTE_POLICY`. No-op in `none` mode. */
 export function routeGuard(auth: AuthService): MiddlewareHandler {
   return async (c, next) => {
@@ -165,9 +169,17 @@ export function routeGuard(auth: AuthService): MiddlewareHandler {
       }
       case "project": {
         const projectId = pathParam(route.path, c.req.path, policy.param ?? "id");
-        const d = auth.authorize(principal, policy.action, { projectId });
-        if (!d.ok) return deny(c, d);
-        if (policy.export && principal.kind === "guest" && !auth.guestExport()) return err(c, 403, "guest_export_disabled", "Exporting is disabled for guests on this server.");
+        // `export_pdf` (MCP) hands agents a signed, expiring link for exactly these two reads: it replaces the session, nothing else
+        const signedPurpose = SIGNED_EXPORT_ROUTES[key];
+        const link = signedPurpose && c.req.query("sig") !== undefined
+          ? auth.exportLinks.verify(projectId ?? "", signedPurpose, signedPurpose === "png" ? (pathParam(route.path, c.req.path, "file") ?? "") : "", new URL(c.req.url).searchParams)
+          : null;
+        if (link && !link.ok) return err(c, link.reason === "expired" ? 410 : 403, link.reason === "expired" ? "link_expired" : "invalid_link", link.reason === "expired" ? "This download link has expired; ask the agent for a new one." : "This download link is not valid.");
+        if (!link) {
+          const d = auth.authorize(principal, policy.action, { projectId });
+          if (!d.ok) return deny(c, d);
+        }
+        if (policy.export && principal.kind === "guest" && !link && !auth.guestExport()) return err(c, 403, "guest_export_disabled", "Exporting is disabled for guests on this server.");
         if (policy.heavy) {
           // compile / export / render: a stricter per-minute bucket, and (compiles) a cap on how many run at once per user
           const key = auth.limits.rateKey(principal);

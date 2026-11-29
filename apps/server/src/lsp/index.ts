@@ -4,11 +4,20 @@ import { WS_CLOSE } from "@typst-collab/shared";
 import { watchAccess, wsAccess } from "../auth/ws";
 import type { Mount } from "../context";
 import { NotFoundError } from "../core/errors";
-import { upgradeWebSocket } from "../core/ws";
+import { dropSlowPeer, upgradeWebSocket } from "../core/ws";
 import { LspBridge } from "./bridge";
 
 export const mount: Mount = (app, ctx) => {
   const auth = authOf(ctx);
+  // LSP_MAX_SESSIONS (all modes). Checked after the per-user cap (MAX_LSP_PER_USER, close 4429): a user at their own limit is told that first.
+  let activeSessions = 0;
+  const acquireGlobal = (): (() => void) | null => {
+    const max = ctx.config.runtime.lspMaxSessions;
+    if (max > 0 && activeSessions >= max) return null;
+    activeSessions++;
+    let done = false;
+    return () => { if (!done) { done = true; activeSessions--; } };
+  };
   app.get(
     "/ws/lsp/:projectId",
     async (c, next) => {
@@ -34,12 +43,15 @@ export const mount: Mount = (app, ctx) => {
           if (!ws1) { ws.close(WS_CLOSE.tooManyConnections, "too_many_connections"); return; }
           const lsp1 = auth.limits.acquire("lsp", auth.limits.userKey(access.principal));
           if (!lsp1) { ws1(); ws.close(WS_CLOSE.tooManyConnections, "too_many_lsp"); return; }
-          release = [ws1, lsp1];
+          // global cap: one tinymist (~65-95 MB RSS + a CPU burst at start) per socket; 1013 = "try again later" (the editor backs off)
+          const gl = acquireGlobal();
+          if (!gl) { lsp1(); ws1(); ws.close(WS_CLOSE.serverBusy, "too_many_lsp_sessions"); return; }
+          release = [ws1, lsp1, gl];
           stopWatch = watchAccess(auth, access, projectId, (next) => { if (!next.ok) { bridge?.close(); ws.close(next.code, auth.endReason(access.principal)); } });
           const raw = ws.raw as ServerWebSocket<unknown>;
           bridge = new LspBridge(ctx, projectId, {
             send: (text) => void ws.send(text),
-            close: (code, reason) => ws.close(code, reason),
+            close: (code, reason) => { if (code === WS_CLOSE.slowConsumer) dropSlowPeer(raw); else ws.close(code, reason); },
             bufferedAmount: () => raw.getBufferedAmount(),
           });
         },

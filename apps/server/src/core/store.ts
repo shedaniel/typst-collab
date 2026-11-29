@@ -31,6 +31,9 @@ const newProjectId = customAlphabet("abcdefghijklmnopqrstuvwxyz0123456789", 10);
 const AUTO_SNAPSHOT_MS = 5 * 60_000;
 const GC_EVERY_MS = 6 * 3_600_000;
 const GC_MIN_AGE_MS = 3_600_000;
+/** Versions younger than this cannot be deleted; agent-session baselines are protected for a week. */
+const VERSION_MIN_AGE_MS = 60_000;
+const AGENT_BASELINE_PROTECT_MS = 7 * 86_400_000;
 const BLOB_INDEX_TTL_MS = 10_000;
 const blobKey = (projectId: string, hash: string) => `projects/${projectId}/blobs/${hash}`;
 const utf8 = (s: string) => Buffer.byteLength(s);
@@ -526,13 +529,13 @@ export class ProjectStoreImpl implements ProjectStore {
 
   // ----------------------------------------------------------------- assets
 
-  async putAsset(projectId: string, path: string, data: Uint8Array, mime?: string, actor?: ClientIdentity): Promise<AssetMeta> {
+  async putAsset(projectId: string, path: string, data: Uint8Array, mime?: string, actor?: ClientIdentity, opts?: { sha256?: string }): Promise<AssetMeta> {
     const p = normalizePath(path);
     if (isTextPath(p)) throw new ValidationError(`"${p}" has a text extension; write it as a text file instead of an asset`);
     const maxUpload = this.guard?.maxUploadBytes() ?? MAX_ASSET_BYTES;
     if (data.byteLength > maxUpload) throw new TooLargeError(`Assets are limited to ${Math.round(maxUpload / 1024 / 1024)} MiB`);
     if (!this.repo.exists(projectId)) throw new NotFoundError(`Project ${projectId} not found`);
-    const hash = new Bun.CryptoHasher("sha256").update(data).digest("hex");
+    const hash = opts?.sha256 ?? new Bun.CryptoHasher("sha256").update(data).digest("hex");
     const generic = !mime || mime === "application/octet-stream" || mime === "application/x-www-form-urlencoded"; // curl/fetch defaults
     const type = !generic && /^[\w.+-]+\/[\w.+-]+$/.test(mime) ? mime : guessMime(p);
     const meta: AssetMeta = { hash, size: data.byteLength, mime: type, updatedAt: Date.now() };
@@ -616,6 +619,69 @@ export class ProjectStoreImpl implements ProjectStore {
       this.docs.transact(l, "restore", author, () => this.applySnapshot(l, v));
     }));
     this.activity.record({ projectId, kind: "restore", actor: author ?? null, versionId: v.id, detail: `restored ${v.kind === "agent" ? `the state before ${v.author?.name ?? "an agent"} edited` : `version “${when}”`}` });
+  }
+
+  /**
+   * Delete one stored version (owner/admin). Refused: an agent-session baseline younger than 7 days (the "undo what the agent did" feature
+   * needs it) and any version younger than a minute (it is probably the restore point of what the user just did). Blobs that only this
+   * version kept alive are deleted from S3 right away (the hourly GC grace period is for in-flight uploads, which cannot be involved here:
+   * every candidate is checked against the live document and the remaining versions) and the project's usage is recomputed.
+   */
+  async deleteVersion(projectId: string, versionId: string, now = Date.now()): Promise<{ freedBytes: number; blobsRemoved: number }> {
+    this.requireProject(projectId);
+    const v = this.versions.get(projectId, versionId);
+    if (!v) throw new NotFoundError(`Version ${versionId} not found`);
+    const why = this.versionProtection(v, now);
+    if (why) throw new ConflictError(why);
+    return this.dropVersions(projectId, [versionId], now);
+  }
+
+  private versionProtection(v: { kind: VersionSummary["kind"]; createdAt: number }, now: number): string | null {
+    if (now - v.createdAt < VERSION_MIN_AGE_MS) return "This version was just created; it can be deleted after a minute.";
+    if (v.kind === "agent" && now - v.createdAt < AGENT_BASELINE_PROTECT_MS) return "This is the starting point of a recent agent session (kept for 7 days so its changes can be undone).";
+    return null;
+  }
+
+  /**
+   * Delete the versions older than `olderThanDays` except the newest `keepLast` (of all). Protected versions (see `deleteVersion`) are skipped.
+   * `dryRun` only reports. Returns how many were (or would be) removed and the bytes the project's usage dropped by.
+   */
+  async pruneVersions(projectId: string, o: { keepLast: number; olderThanDays: number; dryRun?: boolean }, now = Date.now()): Promise<{ removed: number; kept: number; skipped: number; freedBytes: number; blobsRemoved: number; dryRun: boolean }> {
+    this.requireProject(projectId);
+    const all = this.versions.list(projectId); // newest first
+    const cutoff = now - o.olderThanDays * 86_400_000;
+    const drop: string[] = [];
+    let skipped = 0;
+    all.forEach((v, i) => {
+      if (i < o.keepLast || v.createdAt >= cutoff) return;
+      if (this.versionProtection(v, now)) { skipped++; return; }
+      drop.push(v.id);
+    });
+    if (o.dryRun || !drop.length) return { removed: drop.length, kept: all.length - drop.length, skipped, freedBytes: 0, blobsRemoved: 0, dryRun: !!o.dryRun };
+    const r = await this.dropVersions(projectId, drop, now);
+    return { removed: drop.length, kept: all.length - drop.length, skipped, ...r, dryRun: false };
+  }
+
+  private async dropVersions(projectId: string, ids: string[], now: number) {
+    const usageBefore = this.usage?.ensure(projectId).totalBytes ?? 0;
+    const candidates = new Set<string>();
+    for (const id of ids) for (const a of Object.values(this.versions.get(projectId, id)?.assets ?? {})) candidates.add(a.hash);
+    this.versions.removeMany(projectId, ids); // fires the usage recompute
+    this.agentChanges.prune(projectId);
+    const keep = this.versions.referencedHashes(projectId);
+    for (const h of this.agentChanges.referencedHashes(projectId)) keep.add(h);
+    this.with(projectId, (l) => { for (const m of getAssets(l.doc).values()) keep.add(m.hash); });
+    const orphaned = [...candidates].filter((h) => !keep.has(h)).map((h) => blobKey(projectId, h));
+    let blobsRemoved = 0;
+    for (let i = 0; i < orphaned.length; i += 100) {
+      const batch = orphaned.slice(i, i + 100);
+      try { await this.blobs.delete(batch); blobsRemoved += batch.length; } catch (e) { log.warn("version blob delete failed", { project: projectId, error: e }); }
+    }
+    if (blobsRemoved) this.blobIndex.delete(projectId);
+    this.usage?.recompute(projectId); // (also repairs the cached version asset sizes)
+    const usageAfter = this.usage?.get(projectId)?.totalBytes ?? 0;
+    void now;
+    return { freedBytes: Math.max(0, usageBefore - usageAfter), blobsRemoved };
   }
 
   /** Make the live doc equal to `s` in the current transaction (text via minimal diffs, to keep cursors). */

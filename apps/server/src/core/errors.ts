@@ -49,3 +49,8 @@ export class DocTooLargeError extends AppError {
 export class RateLimitedError extends AppError {
   constructor(message: string, retryAfterSec: number, code = "rate_limited", details: Record<string, unknown> = {}) { super(429, code, message, { ...details, retryAfterSec }); }
 }
+
+/** The caller went away (client disconnected / request aborted) before its job was done. Nobody reads the response; 499 is nginx's code for it. */
+export class ClientClosedError extends AppError {
+  constructor() { super(499, "client_closed", "Client closed the request"); }
+}

@@ -119,6 +119,8 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
   [`POST ${P}/versions`]: edit,
   [`GET ${P}/versions/:vid`]: read,
   [`POST ${P}/versions/:vid/restore`]: edit,
+  [`DELETE ${P}/versions/:vid`]: manage,
+  [`POST ${P}/versions/prune`]: manage,
   [`GET ${P}/export.zip`]: exportRoute,
 
   // ---- comments / suggestions (REST for roles that cannot write the Y.Doc)

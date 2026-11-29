@@ -117,6 +117,7 @@ export function mountAuthRoutes(app: Hono, auth: AuthService, store: ProjectStor
       canManage: canDo(info.role, "project:manage"),
       canClone: info.role === "owner" || (p.kind === "guest" ? !!p.allowClone : !!p.userId && auth.access.memberAllowClone(id, p.userId)),
       ...(info.viaAdmin ? { viaAdmin: true } : {}),
+      ...(() => { const q = auth.limits.quotaLevelFor(id, p); return q ? { quotaLevel: q } : {}; })(),
     } satisfies ProjectAccess);
   });
 

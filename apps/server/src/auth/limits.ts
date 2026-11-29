@@ -1,4 +1,4 @@
-import type { AdminLimitSettings, ClientIdentity } from "@typst-collab/shared";
+import type { AdminLimitSettings, ClientIdentity, ProjectQuotaLevel, ProjectQuotaLevelName } from "@typst-collab/shared";
 import { MAX_ASSET_BYTES } from "@typst-collab/shared";
 import { AppError, DocTooLargeError, TooLargeError, FileLimitError, ProjectSizeError, QuotaError, RateLimitedError, UploadTooLargeError } from "../core/errors";
 import { log } from "../core/log";
@@ -10,6 +10,8 @@ import type { LimitsConfig, Principal } from "./types";
 const MIB = 1024 * 1024;
 /** At 100 % of the owner's storage uploads / imports / clones / new projects are refused; text edits continue until 110 %. */
 export const HARD_FACTOR = 1.1;
+/** `quotaLevel: "warn"` starts here. */
+export const WARN_RATIO = 0.8;
 
 export type WriteOp =
   | { kind: "text"; projectId: string; growBytes: number; newFile?: boolean }
@@ -241,6 +243,20 @@ export class Limits {
     if (!ownerId || this.forUser(ownerId).admin) return 0;
     const limit = this.values().maxFilesPerProject;
     return limit;
+  }
+
+  /** The project owner's storage level for `GET /api/projects/:id/access`; numbers only for the owner and admins. null: nothing is limited. */
+  quotaLevelFor(projectId: string, p: Principal): ProjectQuotaLevel | null {
+    if (!this.enforced()) return null;
+    const ownerId = this.auth.access.ownerOf(projectId);
+    if (!ownerId) return null;
+    const s = this.ownerState(ownerId);
+    if (s.unlimited) return null;
+    const ratio = s.usedBytes / s.limitBytes;
+    const level: ProjectQuotaLevelName = s.level === "hard" ? "over" : s.level === "soft" ? "full" : ratio >= WARN_RATIO ? "warn" : "ok";
+    const owner = this.auth.users.byId(ownerId);
+    const numbers = p.isAdmin || p.userId === ownerId;
+    return { level, ownerName: owner?.display_name ?? "the owner", ...(numbers ? { usedBytes: s.usedBytes, limitBytes: s.limitBytes } : {}) };
   }
 
   /** Websocket updates that ADD content (not pure deletions) are dropped while this returns a reason. */

@@ -84,6 +84,8 @@ export interface ProjectUsageInfo {
   fileCount: number;
   updatedAt: number;
   limits: EffectiveLimits;
+  /** `versionBytes` = `snapshotBytes` + `onlyInVersions.bytes`: stored snapshots plus blobs (e.g. deleted big assets) that only versions still reference. Delete versions (`DELETE .../versions/:vid`, `POST .../versions/prune`) to free them. */
+  versions: { count: number; snapshotBytes: number; onlyInVersions: { blobs: number; bytes: number } };
   /** The owner's storage (everything this project's edits are charged to). */
   owner: { id: string; displayName: string; usedBytes: number; limitBytes: number | null; level: QuotaLevel } | null;
 }
@@ -114,7 +116,16 @@ export interface AuditEntryInfo {
   kind: string;
   actor: { id: string; username: string; displayName: string } | null;
   actorIp: string | null;
+  /** The raw target: a username (user events), a project id (project events), a token id, ... */
   target: string | null;
+  /** What `target` is: resolved at read time (always present from the server; optional in the type so older fixtures still compile). */
+  targetKind?: "user" | "project" | "token" | "other" | null;
+  /** `targetKind` user: the account (null once it was deleted). */
+  targetUser?: { id: string; username: string; displayName: string } | null;
+  /** `targetKind` project: its current name, null if the project was deleted. */
+  projectName?: string | null;
+  /** Names of the other project ids in `detail` (`to`, `projectId`), null for deleted ones. */
+  detailProjects?: Record<string, string | null>;
   detail: Record<string, unknown> | null;
 }
 
@@ -226,6 +237,12 @@ export interface AdminSettings extends AdminLimitSettings {
   maxLinksPerProject: number;
 }
 
+/** `GET` / `PATCH /api/admin/settings`: the effective values, the environment-derived defaults, and the keys whose effective value differs from its default ("custom"). */
+export interface AdminSettingsInfo extends AdminSettings {
+  defaults: AdminSettings;
+  overridden: (keyof AdminSettings)[];
+}
+
 /** `GET /api/users/lookup?q=` */
 export type UserLookupResult = UserRef[];
 
@@ -241,6 +258,16 @@ export interface AuthSessionInfo {
 }
 
 /** `GET /api/projects/:id/access`. */
+/** The project OWNER's storage level (their quota is what collaborators' uploads and edits are charged to). `warn` from 80 %, `full` at 100 % (uploads, imports, copies refused), `over` at 110 % (text edits refused too). */
+export type ProjectQuotaLevelName = "ok" | "warn" | "full" | "over";
+export interface ProjectQuotaLevel {
+  level: ProjectQuotaLevelName;
+  ownerName: string;
+  /** Only for the owner and instance admins; collaborators get just the level. */
+  usedBytes?: number;
+  limitBytes?: number;
+}
+
 export interface ProjectAccess {
   role: ProjectRole;
   canEdit: boolean;
@@ -251,6 +278,8 @@ export interface ProjectAccess {
   canClone: boolean;
   /** The caller is an instance admin looking at a project they neither own nor are a member of. */
   viaAdmin?: boolean;
+  /** `accounts` mode, owner with a storage limit only (absent: `none` mode, admin-owned or unlimited). */
+  quotaLevel?: ProjectQuotaLevel;
 }
 
 export interface UserRef {
@@ -295,7 +324,11 @@ export interface ProjectAuthFields {
 export const YJS_MSG_AUTH = 2;
 export const YJS_READ_ONLY_PREFIX = "read-only:";
 /** Websocket close codes the server uses for auth failures (Yjs and LSP sockets). */
-export const WS_CLOSE = { unauthenticated: 4401, forbidden: 4403, notFound: 4404, tooManyConnections: 4429 } as const;
+/**
+ * Websocket close codes. 4429 = a per-user / per-address cap (MAX_LSP_PER_USER, MAX_WS_PER_IP) is full: that caller should stop opening more.
+ * 1013 = the server as a whole is full (LSP_MAX_SESSIONS): retry later with backoff. 4408 = the peer does not read (WS_MAX_BUFFERED_MB).
+ */
+export const WS_CLOSE = { unauthenticated: 4401, forbidden: 4403, notFound: 4404, tooManyConnections: 4429, slowConsumer: 4408, serverBusy: 1013 } as const;
 
 export type TokenScope = "read" | "write";
 

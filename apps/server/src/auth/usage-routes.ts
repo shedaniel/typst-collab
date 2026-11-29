@@ -7,6 +7,10 @@ import type { ProjectStoreImpl } from "../core/store";
 import type { AuthService } from "./service";
 
 const MIB = 1024 * 1024;
+/** Audit kinds by what their `target` is (the audit rows themselves store only the raw string). */
+const USER_TARGET_KINDS = new Set(["login_ok", "login_fail", "login_blocked", "lockout", "user_create", "user_update", "user_delete", "session_revoke_admin", "adopt_projects", "bootstrap_admin"]);
+const PROJECT_TARGET_KINDS = new Set(["export_link", "member_set", "member_remove", "project_clone", "project_transfer", "share_create", "share_delete", "share_join", "usage_recompute", "version_delete", "version_prune", "invite_create"]);
+const TOKEN_TARGET_KINDS = new Set(["token_create", "token_first_use", "token_revoke", "token_update"]);
 const orNull = (n: number) => (n > 0 ? n : null);
 
 /** Usage and limits: `/api/account/usage`, `/api/projects/:id/usage`, `/api/admin/projects`, `/api/admin/audit`, `/api/admin/usage/recompute`. */
@@ -37,7 +41,7 @@ export function mountUsageRoutes(app: Hono, auth: AuthService, core: ProjectStor
     const owner = ownerId ? auth.users.byId(ownerId) : null;
     const s = ownerId ? auth.limits.ownerState(ownerId) : null;
     return c.json({
-      projectId: id, assetBytes: u.assetBytes, textBytes: u.textBytes, versionBytes: u.versionBytes, totalBytes: u.totalBytes, fileCount: u.fileCount, updatedAt: u.updatedAt, limits: limitsOf(),
+      projectId: id, assetBytes: u.assetBytes, textBytes: u.textBytes, versionBytes: u.versionBytes, totalBytes: u.totalBytes, fileCount: u.fileCount, updatedAt: u.updatedAt, limits: limitsOf(), versions: core.usage.versionBreakdown(id),
       owner: owner && s ? { id: owner.id, displayName: owner.display_name, usedBytes: s.usedBytes, limitBytes: orNull(s.limitBytes), level: s.level } : null,
     } satisfies ProjectUsageInfo);
   });
@@ -99,7 +103,8 @@ export function mountUsageRoutes(app: Hono, auth: AuthService, core: ProjectStor
     const kind = c.req.query("kind")?.trim() || undefined;
     const actorRaw = c.req.query("actor")?.trim();
     const actorUserId = actorRaw ? (auth.users.byId(actorRaw) ?? auth.users.byUsername(actorRaw))?.id ?? "no-such-user" : undefined;
-    const rows = auth.audit.query({ limit, before, kind, actorUserId });
+    const since = num(c.req.query("since"), "since"), until = num(c.req.query("until"), "until");
+    const rows = auth.audit.query({ limit, before, kind, actorUserId, since, until });
     const hideIps = auth.config.showIps === "none";
     const names = new Map<string, AuditEntryInfo["actor"]>();
     const who = (id: string | null) => {
@@ -107,7 +112,20 @@ export function mountUsageRoutes(app: Hono, auth: AuthService, core: ProjectStor
       if (!names.has(id)) { const u = auth.users.byId(id); names.set(id, u ? { id: u.id, username: u.username, displayName: u.display_name } : { id, username: "(deleted)", displayName: "(deleted account)" }); }
       return names.get(id)!;
     };
-    const entries = rows.map((r): AuditEntryInfo => ({ id: r.id, at: r.at, kind: r.kind, actor: who(r.actorUserId), actorIp: hideIps ? null : r.actorIp, target: r.target, detail: r.detail }));
+    // what `target` refers to, resolved now (names change, projects and accounts get deleted)
+    const projectName = (id: string) => auth.db.query<{ name: string }, [string]>("SELECT name FROM projects WHERE id = ?").get(id)?.name ?? null;
+    const entries = rows.map((r): AuditEntryInfo => {
+      const targetKind = r.target === null ? null : USER_TARGET_KINDS.has(r.kind) ? "user" : PROJECT_TARGET_KINDS.has(r.kind) ? "project" : TOKEN_TARGET_KINDS.has(r.kind) ? "token" : "other";
+      const tu = targetKind === "user" ? auth.users.byUsername(r.target!) : null;
+      const detailProjects: Record<string, string | null> = {};
+      for (const k of ["to", "projectId"]) { const v = r.detail?.[k]; if (typeof v === "string" && v) detailProjects[v] = projectName(v); }
+      return {
+        id: r.id, at: r.at, kind: r.kind, actor: who(r.actorUserId), actorIp: hideIps ? null : r.actorIp, target: r.target, detail: r.detail,
+        targetKind, targetUser: tu ? { id: tu.id, username: tu.username, displayName: tu.display_name } : null,
+        projectName: targetKind === "project" && r.target ? projectName(r.target) : null,
+        ...(Object.keys(detailProjects).length ? { detailProjects } : {}),
+      };
+    });
     return c.json({ entries, nextBefore: rows.length === limit ? rows[rows.length - 1]!.id : null });
   });
 }
