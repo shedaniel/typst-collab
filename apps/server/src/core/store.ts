@@ -5,10 +5,12 @@ import {
   DEFAULT_MAIN_FILE, MAX_ASSET_BYTES, MAX_TEXT_BYTES, TEXT_EXTENSIONS, getAssets, getDirs, getFiles, getMainFile, getMeta, getThreads,
   guessMime, isTextPath, isTypstPath, normalizePath, readThread, resolveAnchor,
   createThread as createThreadIn, addThreadMessage, setThreadResolved, acceptSuggestion as acceptSuggestionIn, captureThreadRanges, retargetThreads,
+  isAnchorLost, setThreadAnchor,
   type ActivityEvent, type AssetMeta, type ClientIdentity, type CommentThread, type ProjectSummary, type SuggestionPayload, type TemplateSummary,
   type ThreadKind, type TreeEntry, type Version, type VersionSummary,
 } from "@typst-collab/shared";
-import type { AppConfig, ChangeEvent, ProjectStore, TextEdit, ThreadInfo, WorkspaceLease } from "../context";
+import type { AppConfig, ChangeEvent, LineEditResult, LinePosition, MoveLinesResult, ProjectStore, TextEdit, ThreadInfo, WorkspaceLease } from "../context";
+import { checkRange, contentSpan, lineInsertion, lineStarts, removalSpan, resolveInsertOffset, resolveLine } from "./lines";
 import { ActivityLog } from "./activity";
 import { observeActivity } from "./activity-observer";
 import type { BlobStore } from "./blobstore";
@@ -607,7 +609,7 @@ export class ProjectStoreImpl implements ProjectStore {
         range = { ...r, startLine: lineAt(s, r.from), endLine: lineAt(s, Math.max(r.from, r.to - 1)), text: s.slice(r.from, Math.min(r.to, r.from + 500)) };
       }
     } catch { /* malformed anchor */ }
-    return { ...t, range };
+    return { ...t, range, orphaned: isAnchorLost(l.doc, t) };
   }
 
   private thread(l: LoadedDoc, threadId: string): Y.Map<unknown> {
@@ -704,6 +706,153 @@ export class ProjectStoreImpl implements ProjectStore {
         m.set("resolvedBy", actor);
       });
       return this.threadInfo(l, readThread(threadId, m));
+    });
+  }
+
+  async reanchorThread(projectId: string, threadId: string, input: { file: string; from: number; to: number }, actor: ClientIdentity): Promise<ThreadInfo> {
+    const file = normalizePath(input.file);
+    return this.with(projectId, (l) => {
+      const m = this.thread(l, threadId);
+      const t = getFiles(l.doc).get(file);
+      if (!(t instanceof Y.Text)) throw new NotFoundError(`Text file "${file}" not found`);
+      const kind = m.get("kind");
+      const from = Math.trunc(input.from), to = kind === "pin" ? from : Math.trunc(input.to);
+      if (!(from >= 0 && from <= to && to <= t.length)) throw new ValidationError(`Range ${input.from}-${input.to} is outside "${file}" (length ${t.length})`);
+      this.docs.transact(l, "server", actor, () => setThreadAnchor(l.doc, threadId, file, from, to));
+      return this.threadInfo(l, readThread(threadId, m));
+    });
+  }
+
+  // ---------------------------------------------------------- line editing
+
+  private textAt(l: LoadedDoc, p: string): Y.Text {
+    const t = getFiles(l.doc).get(p);
+    if (!(t instanceof Y.Text)) throw new NotFoundError(`Text file "${p}" not found`);
+    return t;
+  }
+
+  private sizeCheck(text: string) {
+    if (utf8(text) > MAX_TEXT_BYTES) throw new TooLargeError("Resulting file would exceed the text size limit");
+  }
+
+  async replaceLines(projectId: string, path: string, input: { startLine: number; endLine: number; newText: string; expectedFirstLine?: string; expectedLastLine?: string }, actor?: ClientIdentity): Promise<LineEditResult> {
+    const p = normalizePath(path);
+    return this.write(projectId, actor, (l) => {
+      const t = this.textAt(l, p);
+      const cur = t.toString();
+      const lines = cur.split("\n");
+      checkRange(lines.length, input.startLine, input.endLine, p);
+      const guard = (expected: string | undefined, n: number, which: string) => {
+        if (expected === undefined) return;
+        const actual = lines[n - 1]!.replace(/\r$/, "");
+        if (actual.trim() !== expected.replace(/\r?\n$/, "").trim()) {
+          throw new ConflictError(`${which} guard failed: line ${n} of ${p} is now ${JSON.stringify(actual.slice(0, 300))}, expected ${JSON.stringify(expected.slice(0, 300))}. The file changed since you read it; nothing was changed. Re-read the lines and retry.`);
+        }
+      };
+      guard(input.expectedFirstLine, input.startLine, "expectedFirstLine");
+      guard(input.expectedLastLine, input.endLine, "expectedLastLine");
+      let next: string, startLine = input.startLine, endLine: number;
+      if (input.newText === "") {
+        const r = removalSpan(cur, input.startLine, input.endLine, false);
+        next = cur.slice(0, r.from) + cur.slice(r.to);
+        endLine = startLine - 1;
+      } else {
+        const body = input.newText.replace(/\r?\n$/, "");
+        const r = contentSpan(cur, input.startLine, input.endLine);
+        next = cur.slice(0, r.from) + body + cur.slice(r.to);
+        endLine = startLine + body.split("\n").length - 1;
+      }
+      this.sizeCheck(next);
+      applyDiff(t, next);
+      return { path: p, startLine, endLine, lineCount: next.split("\n").length };
+    });
+  }
+
+  async insertText(projectId: string, path: string, input: LinePosition & { text: string }, actor?: ClientIdentity): Promise<LineEditResult> {
+    const p = normalizePath(path);
+    if (!input.text) throw new ValidationError("Nothing to insert (text is empty)");
+    return this.write(projectId, actor, (l) => {
+      const t = this.textAt(l, p);
+      const cur = t.toString();
+      const { offset, lineLevel } = resolveInsertOffset(cur, input, p);
+      let insert = input.text, at = offset, body = input.text;
+      if (lineLevel) {
+        const ins = lineInsertion(cur, offset, input.text.replace(/\r?\n$/, ""), false);
+        insert = ins.insert;
+        at = offset + ins.blockOffset;
+        body = ins.body;
+      }
+      this.sizeCheck(cur + insert);
+      t.insert(offset, insert);
+      const next = t.toString();
+      const startLine = lineAt(next, at);
+      return { path: p, startLine, endLine: lineAt(next, at + Math.max(0, body.length - 1)), lineCount: next.split("\n").length };
+    });
+  }
+
+  async moveLines(projectId: string, input: { from: string; startLine: number; endLine: number; to: string; position: LinePosition; separate?: boolean }, actor?: ClientIdentity): Promise<MoveLinesResult> {
+    const fromPath = normalizePath(input.from);
+    const toPath = this.textPath(input.to);
+    return this.write(projectId, actor, (l) => {
+      const files = getFiles(l.doc);
+      const src = this.textAt(l, fromPath);
+      const srcText = src.toString();
+      const srcLines = srcText.split("\n");
+      checkRange(srcLines.length, input.startLine, input.endLine, fromPath);
+      const same = fromPath === toPath;
+      let tgt = same ? src : files.get(toPath);
+      const created = !(tgt instanceof Y.Text);
+      if (created) this.assertFree(l, toPath);
+      const tgtText = created ? "" : (tgt as Y.Text).toString();
+
+      const block = contentSpan(srcText, input.startLine, input.endLine);
+      const blockText = srcText.slice(block.from, block.to);
+      const rem = removalSpan(srcText, input.startLine, input.endLine, true);
+      const k = resolveLine(tgtText, input.position, toPath);
+      if (same && k >= input.startLine && k < input.endLine) throw new ValidationError(`The target position (after line ${k}) is inside the moved lines ${input.startLine}-${input.endLine}`);
+
+      // Threads fully inside the block move with it; partial overlaps are reported.
+      const inside: { id: string; rel: number; len: number; line: number }[] = [];
+      const partial: string[] = [];
+      for (const [id, m] of getThreads(l.doc)) {
+        if (!(m instanceof Y.Map)) continue;
+        let t: CommentThread;
+        try { t = readThread(id, m); } catch { continue; }
+        if (!t.anchor || t.anchor.file !== fromPath || isAnchorLost(l.doc, t)) continue;
+        const r = resolveAnchor(l.doc, t.anchor)!;
+        if (r.from >= block.from && r.to <= block.to && !(r.from === block.to && block.to > block.from && t.kind !== "pin")) {
+          inside.push({ id, rel: r.from - block.from, len: r.to - r.from, line: lineAt(srcText, r.from) });
+        } else if (r.from < block.to && r.to > block.from) partial.push(id);
+      }
+
+      // Insertion offset in the target text after the source block is removed.
+      const st = lineStarts(tgtText);
+      let ins = k < st.length ? st[k]! : tgtText.length;
+      if (same) { if (ins >= rem.to) ins -= rem.to - rem.from; else if (ins > rem.from) ins = rem.from; }
+      const afterRemoval = same ? srcText.slice(0, rem.from) + srcText.slice(rem.to) : tgtText;
+      const plan = lineInsertion(afterRemoval, ins, blockText, input.separate ?? false);
+      this.sizeCheck(afterRemoval.slice(0, ins) + plan.insert + afterRemoval.slice(ins));
+
+      src.delete(rem.from, rem.to - rem.from);
+      if (created) { tgt = new Y.Text(); files.set(toPath, tgt); }
+      (tgt as Y.Text).insert(ins, plan.insert);
+      const base = ins + plan.blockOffset;
+      for (const c of inside) {
+        const from = Math.max(0, Math.min(plan.body.length, c.rel - plan.dropped));
+        const to = Math.min(plan.body.length, from + c.len);
+        setThreadAnchor(l.doc, c.id, toPath, base + from, base + to);
+      }
+      const out = (tgt as Y.Text).toString();
+      const startLine = lineAt(out, base);
+      const lines = plan.body.split("\n").length;
+      return {
+        from: { path: fromPath, startLine: input.startLine, endLine: input.endLine },
+        to: { path: toPath, startLine, endLine: startLine + lines - 1, lineCount: out.split("\n").length },
+        lines,
+        createdTarget: created,
+        reanchored: inside.map((c) => ({ threadId: c.id, from: { file: fromPath, line: c.line }, to: { file: toPath, line: lineAt(out, base + Math.max(0, c.rel - plan.dropped)) } })),
+        partial,
+      };
     });
   }
 

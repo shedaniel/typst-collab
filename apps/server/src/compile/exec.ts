@@ -12,6 +12,8 @@ export interface ExecResult {
 export interface ExecOptions {
   cwd: string;
   env?: Record<string, string | undefined>;
+  /** Written to the child's stdin (then closed); stdin is ignored when absent. */
+  input?: string;
   timeoutMs: number;
   /** Max bytes captured per stream (default 8 MiB). */
   maxBytes?: number;
@@ -38,9 +40,13 @@ export function exec(bin: string, args: string[], opts: ExecOptions): Promise<Ex
     const child = spawn(bin, args, {
       cwd: opts.cwd,
       env: opts.env,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [opts.input !== undefined ? "pipe" : "ignore", "pipe", "pipe"],
       detached: true,
     });
+    if (opts.input !== undefined && child.stdin) {
+      child.stdin.on("error", () => { /* child exited before reading everything */ });
+      child.stdin.end(opts.input);
+    }
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let outBytes = 0;
@@ -58,8 +64,8 @@ export function exec(bin: string, args: string[], opts: ExecOptions): Promise<Ex
       if (chunk.length > room) truncated = true;
       return size + Math.min(chunk.length, room);
     };
-    child.stdout.on("data", (c: Buffer) => (outBytes = collect(out, outBytes, c)));
-    child.stderr.on("data", (c: Buffer) => (errBytes = collect(err, errBytes, c)));
+    child.stdout!.on("data", (c: Buffer) => (outBytes = collect(out, outBytes, c)));
+    child.stderr!.on("data", (c: Buffer) => (errBytes = collect(err, errBytes, c)));
 
     const timer = setTimeout(() => {
       timedOut = true;

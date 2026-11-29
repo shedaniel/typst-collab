@@ -42,7 +42,7 @@ async function loadCompileService(ctx: Pick<AppContext, "config" | "store">): Pr
   } catch (e) {
     log.warn("compile service unavailable", { error: (e as Error).message });
     const unavailable = () => { throw new AppError(501, "not_implemented", "Compile service is not installed"); };
-    return { compile: unavailable, check: unavailable, exportCapabilities: unavailable };
+    return { compile: unavailable, check: unavailable, exportCapabilities: unavailable, documentIndex: unavailable };
   }
 }
 

@@ -329,7 +329,8 @@ WebSockets (`/ws/yjs/*`, `/ws/lsp/*`) and the MCP endpoint (`/mcp`) work through
 
 ## Review, activity and export APIs
 
-- **Comments / suggestions / pins** live in the project's Y.Doc; agents use the MCP tools `list_comments`, `add_comment`, `reply_to_comment`, `resolve_comment`, `accept_suggestion`, and `get_activity`.
+- **Comments / suggestions / pins** live in the project's Y.Doc; agents use the MCP tools `list_comments`, `add_comment`, `reply_to_comment`, `resolve_comment`, `accept_suggestion`, `reanchor_comment` and `get_activity`. `list_comments needsResponse:true` lists only the threads that are waiting for the agent. Write tools report any comment whose anchored text was changed or deleted.
+- **Agent editing helpers**: `replace_lines` (takes guards against stale line numbers), `insert_text`, `move_lines` (moves a block, even into a new file, and the comments on it move too), `locate` (finds the page, number and caption of a label, and the pages of its references), and `document_outline`.
 - **Activity feed**: `GET /api/projects/:id/activity?limit=50&before=<ts>` and the live SSE stream `GET /api/projects/:id/activity/stream` (sends heartbeats every 20 s and `X-Accel-Buffering: no`; behind nginx also set `proxy_buffering off` and `proxy_read_timeout` above 20 s).
 - **Agent sessions**: before an MCP agent's first edit, the server saves a `Before <agent>` version (kind `agent`), so humans can review or undo everything the agent changed.
 - **Exports**: `export.pdf?standard=a-2b&tagged=1&pages=1-3` (supported standards: `GET /api/projects/:id/export-options`), `export.png.zip?ppi=144`, `export.svg.zip`.

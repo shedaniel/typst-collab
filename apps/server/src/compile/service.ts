@@ -6,6 +6,7 @@ import type { AppContext, CompileOptions, CompileOutput, CompileService, Workspa
 import { NotFoundError, ValidationError } from "../core/errors";
 import { exportCapabilities, pdfArgs } from "./capabilities";
 import { parseDiagnostics } from "./diagnostics";
+import { assembleIndex, buildProbe, PROBE_LABEL, probeLabels, scanSources } from "./locate";
 import { exec } from "./exec";
 import { Coalescer, Semaphore } from "./sync";
 
@@ -73,6 +74,10 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
   const { config, store } = ctx;
   const limiter = new Semaphore(Math.max(2, Math.min(4, availableParallelism())));
   const coalescer = new Coalescer<CompileOutput>();
+  type IndexResult = Awaited<ReturnType<CompileService["documentIndex"]>>;
+  const indexCoalescer = new Coalescer<IndexResult>();
+  /** projectId -> last document index, keyed by a hash of the sources + asset hashes + entry file. */
+  const indexCache = new Map<string, { key: string; value: IndexResult }>();
   const packageDir = join(config.packageCacheDir, "typst");
 
   async function runTypst(lease: WorkspaceLease, main: string, opts: CompileOptions | null, extra: string[], missing: string[]): Promise<CompileOutput> {
@@ -161,6 +166,48 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
       return job(projectId, main, opts, extra);
     },
     exportCapabilities: () => exportCapabilities(config.typstBin),
+    async documentIndex(projectId, main) {
+      const entry = await resolveMain(projectId, main);
+      const all = await store.readAll(projectId);
+      const key = new Bun.CryptoHasher("sha1").update(JSON.stringify([entry, all.files, Object.entries(all.assets).map(([p, a]) => [p, a.hash])])).digest("hex");
+      const hit = indexCache.get(projectId);
+      if (hit?.key === key) return hit.value;
+      const value = await indexCoalescer.run(`${projectId}\0${key}`, async () => {
+        const scan = scanSources(all.files);
+        const lease = await store.acquireWorkspace(projectId);
+        try {
+          await lease.flush();
+          return await limiter.run(async () => {
+            const started = performance.now();
+            const args = ["query", "--root", ".", "--font-path", "fonts"];
+            if (config.fontDir) args.push("--font-path", config.fontDir);
+            args.push("--diagnostic-format", "human", "-", `<${PROBE_LABEL}>`, "--field", "value", "--one");
+            await mkdir(packageDir, { recursive: true });
+            const run = await exec(config.typstBin, args, {
+              cwd: lease.dir, timeoutMs: COMPILE_TIMEOUT_MS, input: buildProbe(entry, probeLabels(scan)),
+              env: { ...process.env, NO_COLOR: "1", TYPST_PACKAGE_CACHE_PATH: packageDir, TYPST_PACKAGE_PATH: packageDir },
+            });
+            const diagnostics = parseDiagnostics(run.stderr).slice(0, MAX_DIAGNOSTICS).map((d) => ({ ...d, message: d.message.replaceAll(`${lease.dir}/`, "") }));
+            const durationMs = Math.round(performance.now() - started);
+            if (run.code !== 0 || run.timedOut) {
+              if (!diagnostics.some((d) => d.severity === "error")) {
+                diagnostics.unshift({ file: null, line: 1, column: 1, severity: "error", message: run.timedOut ? "Compilation timed out" : run.stderr.trim().slice(0, 2000) || `typst exited with code ${run.code}` });
+              }
+              return { ok: false as const, result: { ok: false, diagnostics, durationMs } };
+            }
+            return { ok: true as const, index: assembleIndex(JSON.parse(run.stdout.toString("utf8")), scan) };
+          });
+        } finally {
+          lease.release();
+        }
+      });
+      if (value.ok) {
+        indexCache.delete(projectId);
+        indexCache.set(projectId, { key, value });
+        if (indexCache.size > 100) indexCache.delete(indexCache.keys().next().value!);
+      }
+      return value;
+    },
     async check(projectId, main) {
       return (await job(projectId, await resolveMain(projectId, main), null)).result;
     },

@@ -1,7 +1,10 @@
 export const SERVER_INSTRUCTIONS = `Typst Collab: collaborative Typst documents. Humans edit the same projects live in a browser, so every write you make appears for them immediately and you appear in their presence list.
 Workflow: list_projects / get_project -> read_file -> edit_file (small exact edits) or write_file (new files) -> compile (read the diagnostics) -> render_page (look at the result) -> repeat.
 Prefer edit_file over rewriting whole files: it preserves collaborators' cursors and other people's concurrent changes. Re-read a file before editing it if some time has passed, since people may have changed it.
-Review: humans leave comments, suggestions and pins on the text. Call list_comments when you start on a project and when asked to address feedback; answer with reply_to_comment, make the change, then resolve_comment (or accept_suggestion). Use add_comment (kind "suggestion") to propose a change for a human to approve instead of editing directly. get_activity shows what collaborators did recently.
+Line tools: replace_lines (with expectedFirstLine/expectedLastLine guards against stale line numbers), insert_text (afterLine/beforeLine/afterQuote, no need to quote the surroundings) and move_lines (cut lines and insert them elsewhere or into another/new file in one step, e.g. to move a figure into its own file). read_file with lineNumbers returns complete lines; anything cut is listed in a [cut] note.
+Finding things in the PDF: locate (a label's kind, number, caption, page, definition file:line and the pages of its @refs) and document_outline (headings with numbering, page and file:line); then render_page that page.
+Review: humans leave comments, suggestions and pins on the text. Call list_comments when you start on a project, and list_comments needsResponse:true to see exactly what still needs your answer (threads whose last message is not yours; each shows message count, last author/time and how many messages are new since yours). Answer with reply_to_comment, make the change, then resolve_comment (or accept_suggestion).
+Comment anchors: writes report threads whose anchored text you changed or deleted ("Comment threads affected"); threads inside lines moved with move_lines, and on files moved with move_path, follow automatically. Re-attach a thread whose anchor was lost (list_comments shows "anchor lost; last known quote") with reanchor_comment. Use add_comment (kind "suggestion") to propose a change for a human to approve instead of editing directly. get_activity shows what collaborators did recently.
 Your edits are tracked as an agent session: before your first write the server snapshots the project ("Before <your name>" version), and humans can review the diff since then, revert single hunks, or undo all your changes. So work freely, but keep edits focused.
 Typst syntax pitfalls: read the prompt "typst-authoring-tips".`;
 
@@ -44,8 +47,10 @@ Do not guess versions. If the import fails, the compile error says "package foun
 
 ## Working with collaborators
 - Read open review threads first: list_comments. Each shows \`file:line\`, the quoted text and the discussion. Reply (reply_to_comment), change the text (edit_file), then resolve_comment. Accept a human's suggestion with accept_suggestion.
+- On re-review, \`list_comments needsResponse: true\` lists only threads waiting for you (\`N new since your last message\`); \`since\` limits to recent activity.
+- Moving text: prefer move_lines over delete + re-insert, so comment threads move with the text. If a result reports \`its anchored text was deleted\`, re-attach the thread with reanchor_comment (or resolve it with a reply).
 - To propose instead of edit, add_comment with kind "suggestion", the exact \`quote\` to replace and the \`replacement\`.
 - Everything you change is recorded as an agent session with a baseline version ("Before <agent>"); humans can review and undo it, and see it in the activity feed (get_activity).
 
 ## Debugging loop
-Fix the FIRST error first (later ones are often consequences), recompile, then render_page to check the layout visually.`;
+Fix the FIRST error first (later ones are often consequences), recompile, then render_page to check the layout visually. To check a particular figure or section, locate it (\`locate label: "fig:x"\` gives its page) and render that page.`;

@@ -5,7 +5,9 @@ import { resolveProject, type McpDeps } from "./helpers";
 import { registerAssetTools } from "./tools-assets";
 import { registerCommentTools } from "./tools-comments";
 import { registerCompileTools } from "./tools-compile";
+import { registerDocumentTools } from "./tools-document";
 import { registerFileTools } from "./tools-files";
+import { registerLineTools } from "./tools-lines";
 import { registerProjectTools } from "./tools-projects";
 import { AUTHORING_TIPS, SERVER_INSTRUCTIONS } from "./tips";
 
@@ -23,6 +25,8 @@ export function createMcpServer(deps: McpDeps): McpServer {
   registerAssetTools(server, deps);
   registerCompileTools(server, deps);
   registerCommentTools(server, deps);
+  registerLineTools(server, deps);
+  registerDocumentTools(server, deps);
 
   server.registerPrompt(
     "typst-authoring-tips",

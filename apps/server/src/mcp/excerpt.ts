@@ -2,7 +2,8 @@
 
 const MAX_LINE_CHARS = 200;
 
-const clip = (s: string) => (s.length > MAX_LINE_CHARS ? `${s.slice(0, MAX_LINE_CHARS)}…` : s);
+/** Excerpts in hints/results are shortened, visibly: the marker says how much was cut (read_file returns full lines). */
+const clip = (s: string) => (s.length > MAX_LINE_CHARS ? `${s.slice(0, MAX_LINE_CHARS)}… [+${s.length - MAX_LINE_CHARS} chars cut; read_file shows the full line]` : s);
 
 export const splitLines = (text: string): string[] => text.split(/\r\n|\n|\r/);
 

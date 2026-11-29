@@ -101,6 +101,24 @@ export interface ProjectStore {
   /** Apply an open suggestion (one transaction) and mark it accepted + resolved. ConflictError if it is no longer open / its anchor is gone. */
   acceptSuggestion(projectId: string, threadId: string, actor: ClientIdentity): Promise<ThreadInfo>;
   rejectSuggestion(projectId: string, threadId: string, actor: ClientIdentity): Promise<ThreadInfo>;
+  /** Move a thread to [from,to) of `file` (messages, status, author kept; quote becomes the new text). Pins: to = from. */
+  reanchorThread(projectId: string, threadId: string, input: { file: string; from: number; to: number }, actor: ClientIdentity): Promise<ThreadInfo>;
+
+  // ---- line-based editing (atomic, one Y transaction each; ValidationError for bad ranges/positions)
+  /**
+   * Replace lines startLine..endLine (1-based, inclusive) with `newText` ("" deletes the lines entirely; one trailing "\n" of
+   * newText is ignored). Optional guards compare the CURRENT first/last line (whitespace-trimmed) and throw ConflictError (409)
+   * when they differ, so stale line numbers never clobber concurrent edits.
+   */
+  replaceLines(projectId: string, path: string, input: { startLine: number; endLine: number; newText: string; expectedFirstLine?: string; expectedLastLine?: string }, actor?: ClientIdentity): Promise<LineEditResult>;
+  /** Insert text: line positions insert whole lines, afterQuote/beforeQuote insert at that exact character position. */
+  insertText(projectId: string, path: string, input: LinePosition & { text: string }, actor?: ClientIdentity): Promise<LineEditResult>;
+  /**
+   * Cut lines startLine..endLine of `from` and insert them at `position` of `to` (same or other file; `to` is created when missing),
+   * in one transaction, keeping blank-line tidiness (`separate`: ensure a blank line around the block). Threads anchored inside the
+   * block are re-anchored to the moved text.
+   */
+  moveLines(projectId: string, input: { from: string; startLine: number; endLine: number; to: string; position: LinePosition; separate?: boolean }, actor?: ClientIdentity): Promise<MoveLinesResult>;
 
   // ---- activity feed (SQLite; edits aggregated per actor+file)
   /** Newest first; `before` = exclusive upper bound on `at` (pagination). limit 1..500, default 50. */
@@ -112,6 +130,43 @@ export interface ProjectStore {
 /** A thread plus where its anchor currently is (null when the anchored text or file is gone). Lines are 1-based. */
 export interface ThreadInfo extends CommentThread {
   range: { from: number; to: number; startLine: number; endLine: number; text: string } | null;
+  /** The anchored text is gone (file deleted, or the text was deleted so the range collapsed). `anchor.quote` = last known quote. */
+  orphaned: boolean;
+}
+
+/** Where to insert (exactly one field; `occurrence` picks among repeated quotes). Lines are 1-based; afterLine 0 = file start. */
+export interface LinePosition {
+  afterLine?: number;
+  beforeLine?: number;
+  atStart?: boolean;
+  atEnd?: boolean;
+  afterQuote?: string;
+  beforeQuote?: string;
+  occurrence?: number;
+}
+/** Resulting location of inserted/replaced text (lines in the file after the operation; endLine < startLine when lines were deleted). */
+export interface LineEditResult { path: string; startLine: number; endLine: number; lineCount: number }
+export interface MoveLinesResult {
+  from: { path: string; startLine: number; endLine: number };
+  to: LineEditResult;
+  lines: number;
+  createdTarget: boolean;
+  /** Threads that were inside the moved block and now point at the moved text. */
+  reanchored: { threadId: string; from: { file: string; line: number }; to: { file: string; line: number } }[];
+  /** Threads that only partly overlapped the block (their anchor may now cover less text). */
+  partial: string[];
+}
+
+/** Compiled-document index (labels, headings, references with page numbers), from a `typst query` probe. */
+export interface DocumentIndex {
+  pageCount: number;
+  headings: { level: number; text: string; numbering: string | null; page: number; label: string | null; file?: string; line?: number }[];
+  labels: {
+    label: string; kind: string; numbering: string | null; page: number; text: string | null; count: number; file?: string; line?: number;
+    refs: { page: number }[];
+  }[];
+  /** Source positions of `@label` references, per label. */
+  refSources: Record<string, { file: string; line: number }[]>;
 }
 
 export interface CompileOptions {
@@ -141,6 +196,9 @@ export interface CompileService {
   check(projectId: string, main?: string): Promise<import("@typst-collab/shared").CompileResult>;
   /** Parsed from `typst compile --help` once per binary (cached). */
   exportCapabilities(): Promise<ExportCapabilities>;
+  /** Labels, headings and references of the compiled document with page numbers (cached per content hash). ValidationError-like
+   * failure when the document does not compile: `{ ok: false, result }`. */
+  documentIndex(projectId: string, main?: string): Promise<{ ok: true; index: DocumentIndex } | { ok: false; result: import("@typst-collab/shared").CompileResult }>;
 }
 
 /** Everything modules get from the composition root (apps/server/src/index.ts). */

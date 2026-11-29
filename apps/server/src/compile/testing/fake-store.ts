@@ -266,7 +266,7 @@ export function createFakeStore(): FakeStore {
       const tid = `t${p.threads.size + 1}`;
       const now = Date.now();
       p.threads.set(tid, {
-        id: tid, kind: input.kind, createdAt: now, author: actor, resolved: false, range: null,
+        id: tid, kind: input.kind, createdAt: now, author: actor, resolved: false, range: null, orphaned: false,
         anchor: { file: input.file, start: { index: input.from }, end: { index: to }, quote: text.slice(input.from, to) },
         ...(input.kind === "suggestion" ? { suggestion: { replacement: input.replacement ?? "", status: "open" as const } } : {}),
         messages: input.text ? [{ id: `${tid}m1`, author: actor, text: input.text, createdAt: now }] : [],
@@ -307,6 +307,32 @@ export function createFakeStore(): FakeStore {
       t.resolved = true;
       t.resolvedBy = actor;
       return withRange(p, t);
+    },
+    async reanchorThread(id, tid, input) {
+      const p = need(id);
+      const t = thread(p, tid);
+      const text = p.files.get(input.file);
+      if (text === undefined) throw new Error(`Text file "${input.file}" not found`);
+      t.anchor = { file: input.file, start: { index: input.from }, end: { index: input.to }, quote: text.slice(input.from, input.to) };
+      return withRange(p, t);
+    },
+    async replaceLines(id, path, input, actor) {
+      const lines = (need(id).files.get(path) ?? "").split("\n");
+      const body = input.newText === "" ? [] : input.newText.replace(/\n$/, "").split("\n");
+      lines.splice(input.startLine - 1, input.endLine - input.startLine + 1, ...body);
+      await store.writeText(id, path, lines.join("\n"), actor);
+      return { path, startLine: input.startLine, endLine: input.startLine + body.length - 1, lineCount: lines.length };
+    },
+    async insertText(id, path, input, actor) {
+      const lines = (need(id).files.get(path) ?? "").split("\n");
+      const k = input.atStart ? 0 : input.atEnd ? lines.length : input.afterLine ?? (input.beforeLine ?? 1) - 1;
+      const body = input.text.replace(/\n$/, "").split("\n");
+      lines.splice(k, 0, ...body);
+      await store.writeText(id, path, lines.join("\n"), actor);
+      return { path, startLine: k + 1, endLine: k + body.length, lineCount: lines.length };
+    },
+    async moveLines() {
+      throw new Error("moveLines is not supported by the fake store");
     },
     async listActivity(id, opts) {
       const p = need(id);

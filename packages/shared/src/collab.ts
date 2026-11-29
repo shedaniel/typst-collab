@@ -187,6 +187,39 @@ export function retargetThreads(doc: Y.Doc, moves: Map<string, string>, ranges: 
   });
 }
 
+/** Anchor JSON for [from,to) of `text` (same association rules as `createThread`). */
+export function makeAnchor(text: Y.Text, file: string, from: number, to: number): ThreadAnchor {
+  return {
+    file,
+    start: Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(text, from, 0)),
+    end: Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(text, to, -1)),
+    quote: text.toString().slice(from, to).slice(0, 500),
+  };
+}
+
+/**
+ * Move a thread to [from,to) of `file` (messages, status and author are kept; `quote` becomes the new text). Used to re-anchor
+ * orphaned threads and threads inside text that was cut and pasted elsewhere (move_lines). Call inside a transaction when
+ * combined with the text change.
+ */
+export function setThreadAnchor(doc: Y.Doc, threadId: string, file: string, from: number, to: number): void {
+  const m = getThreads(doc).get(threadId);
+  const text = getFiles(doc).get(file);
+  if (!m) throw new Error("No such thread");
+  if (!text) throw new Error(`No such text file: ${file}`);
+  m.set("anchor", makeAnchor(text, file, from, to));
+}
+
+/**
+ * True when the thread's anchored text is gone: the file/position no longer resolves, or a non-empty anchor collapsed to an
+ * empty range because its text was deleted (Yjs relative positions survive deletions but then point at the same index).
+ */
+export function isAnchorLost(doc: Y.Doc, t: Pick<CommentThread, "kind" | "anchor">): boolean {
+  let r: { from: number; to: number } | null = null;
+  try { r = resolveAnchor(doc, t.anchor); } catch { return true; }
+  return !r || (t.kind !== "pin" && r.from === r.to && (t.anchor.quote ?? "") !== "");
+}
+
 export function setThreadResolved(doc: Y.Doc, threadId: string, resolved: boolean, by?: ClientIdentity): void {
   const m = getThreads(doc).get(threadId);
   if (!m) throw new Error("No such thread");
