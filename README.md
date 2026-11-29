@@ -129,6 +129,17 @@ Everything is configured through environment variables; with Docker Compose put 
 | `GUEST_EXPORT` | `true` | Guests of a share link may export (PDF/PNG/SVG/ZIP) |
 | `USERS_CAN_INVITE` | `false` | Non-admin users may create invite links (with `REGISTRATION=invite` or `open`) |
 | `MAX_LINKS_PER_PROJECT` | `20` | Active share links per project |
+| `DEFAULT_USER_STORAGE_MB` | `1024` | Storage per user (unique blobs + text + versions of what they own). At 100 % uploads/imports/copies/new projects are refused, text edits continue until 110 %. `0` = unlimited. Per-user override in the admin API |
+| `DEFAULT_USER_MAX_PROJECTS` | `0` | Projects one user may own (`0` = unlimited) |
+| `MAX_PROJECT_MB` | `0` | Size of one project (`0` = unlimited) |
+| `MAX_UPLOAD_MB` | `100` | One uploaded file |
+| `MAX_FILES_PER_PROJECT` | `500` | Text files + assets per project (folders and `@preview` packages do not count; bigger projects are grandfathered) |
+| `MAX_DOC_MB` | `64` | Text bytes of one live document |
+| `MAX_COMPILES_PER_USER` | `2` | Concurrent compiles/exports per user (REST and MCP) |
+| `MAX_LSP_PER_USER` | `4` | Language-server connections per user |
+| `MAX_WS_PER_IP` | `40` | Websocket connections per client address (set `TRUST_PROXY` correctly behind a proxy) |
+| `RATE_LIMIT_API_PER_MIN` | `600` | API requests per minute per account / guest / address |
+| `RATE_LIMIT_HEAVY_PER_MIN` | `30` | Compile / export / render requests per minute |
 | `APP_MEM_LIMIT` | `2g` | Memory limit of the app container |
 | `MINIO_ROOT_USER` | `typstcollab` | MinIO root user (also used as the app's S3 access key by default). **Change it.** |
 | `MINIO_ROOT_PASSWORD` | `change-me-minio-secret` | MinIO root password (min. 8 chars). **Change it before first start.** |
@@ -294,6 +305,7 @@ By default (`AUTH_MODE=accounts`) users sign in; every project has an owner and 
 * **Lost password:** `docker compose exec app bun run admin reset-password <username>` prints a one-time temporary password. `list-users` lists accounts.
 * **Behind a proxy:** keep `TRUST_PROXY=1` (default in the compose files) and set `PUBLIC_URL`; the proxy must pass websockets and `X-Forwarded-For`/`-Proto`/`-Host`. Mutating requests and websocket upgrades from other origins are refused (`ALLOWED_ORIGINS` for exceptions).
 * **Sharing:** owners create share links (`/s/<token>`: viewer, commenter or editor, optional expiry, max uses, "require account", "allow copy") and add members by username; guests get exactly the link's role and never more. Invite links (`/invite/<token>`) create accounts without e-mail; admins control registration, who may invite, guest edit links and guest export in the admin settings. "Copy to my account" clones a project (files and assets only) for owners/admins and for members the owner allowed. See the API appendix in [`docs/AUTH.md`](docs/AUTH.md).
+* **Limits:** every account gets 1 GiB (everything it owns); the admin settings and per-user overrides change that at runtime, admins are exempt, nothing is enforced with `AUTH_MODE=none`. Uploads, ZIP imports (limits apply to the real decompressed size) and copies are refused at 100 % with a clear `quota_exceeded` error naming the owner; editing text continues until 110 %. Rate limits, per-user compile/language-server caps and a per-address websocket cap protect the server. Admins see usage per user and project (`GET /api/admin/users`, `/api/admin/projects`) and the audit log (`GET /api/admin/audit`).
 * **MCP** needs an account session for now (API tokens for agents follow); in `none` mode it stays open.
 * The web UI does not have the sign-in screens yet: until it does, use `AUTH_MODE=none` for the browser (the dev script sets it by default).
 

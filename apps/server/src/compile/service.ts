@@ -22,9 +22,9 @@ const versions = new Map<string, Promise<string | null>>();
 export function typstVersion(bin = "typst"): Promise<string | null> {
   let v = versions.get(bin);
   if (!v) {
-    v = exec(bin, ["--version"], { cwd: tmpdir(), timeoutMs: 5000, maxBytes: 4096 }).then(
-      (r) => (r.code === 0 ? (/(\d+\.\d+\.\d+\S*)/.exec(r.stdout.toString("utf8"))?.[1] ?? null) : null),
-      () => null,
+    v = exec(bin, ["--version"], { cwd: tmpdir(), timeoutMs: 20_000, maxBytes: 4096 }).then(
+      (r) => { if (r.code === 0) return /(\d+\.\d+\.\d+\S*)/.exec(r.stdout.toString("utf8"))?.[1] ?? null; versions.delete(bin); return null; }, // failures are not cached
+      () => { versions.delete(bin); return null; },
     );
     versions.set(bin, v);
   }

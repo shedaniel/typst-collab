@@ -106,14 +106,16 @@ export function mountAuthRoutes(app: Hono, auth: AuthService, store: ProjectStor
   app.get("/api/projects/:id/access", async (c) => {
     const id = c.req.param("id");
     if (!(await store.getProject(id))) throw new NotFoundError("Project not found");
-    if (auth.mode === "none") return c.json({ role: "owner", canEdit: true, canComment: true, canManage: true } satisfies ProjectAccess);
-    const info = auth.roleOf(c.get("principal"), id);
+    if (auth.mode === "none") return c.json({ role: "owner", canEdit: true, canComment: true, canManage: true, canClone: true } satisfies ProjectAccess);
+    const p = c.get("principal");
+    const info = auth.roleOf(p, id);
     if (!info) throw new NotFoundError("Project not found");
     return c.json({
       role: info.role,
       canEdit: canDo(info.role, "project:edit"),
       canComment: canDo(info.role, "project:comment"),
       canManage: canDo(info.role, "project:manage"),
+      canClone: info.role === "owner" || (p.kind === "guest" ? !!p.allowClone : !!p.userId && auth.access.memberAllowClone(id, p.userId)),
       ...(info.viaAdmin ? { viaAdmin: true } : {}),
     } satisfies ProjectAccess);
   });

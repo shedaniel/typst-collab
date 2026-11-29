@@ -24,6 +24,8 @@ export interface AuthConfig {
   usersCanInvite: boolean;
   /** Active share links per project (env MAX_LINKS_PER_PROJECT, default 20). */
   maxLinksPerProject: number;
+  /** Quotas and limits (docs/AUTH.md section 10). `0` = unlimited. Admin settings override the defaults at runtime. */
+  limits: LimitsConfig;
   /** argon2id cost (OWASP: 19 MiB, t=2). Lowered by tests only. */
   hashCost: { memoryCost: number; timeCost: number };
 }
@@ -67,3 +69,21 @@ export interface Resource { projectId?: string }
 export type Decision =
   | { ok: true; role?: ProjectRole; viaAdmin?: boolean }
   | { ok: false; status: 401 | 403 | 404; code: string; message: string };
+
+export interface LimitsConfig {
+  /** Storage per user in MiB (unique blobs + text + versions of everything they own). */
+  defaultUserStorageMb: number;
+  defaultUserMaxProjects: number;
+  maxProjectMb: number;
+  maxUploadMb: number;
+  /** Text files + assets per project (folders and @preview packages do not count). */
+  maxFilesPerProject: number;
+  /** Live-document size per project (text bytes). */
+  maxDocMb: number;
+  maxCompilesPerUser: number;
+  maxLspPerUser: number;
+  maxWsPerIp: number;
+  /** General API requests per minute per principal / expensive routes (compile, export, render) per minute. */
+  rateLimitApiPerMin: number;
+  rateLimitHeavyPerMin: number;
+}

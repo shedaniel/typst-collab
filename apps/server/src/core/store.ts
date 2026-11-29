@@ -10,6 +10,8 @@ import {
   type ActivityEvent, type AssetMeta, type ClientIdentity, type CommentThread, type ProjectSummary, type SuggestionPayload, type TemplateSummary,
   type ThreadKind, type TreeEntry, type Version, type VersionSummary,
 } from "@typst-collab/shared";
+import type { WriteGuard } from "../auth/limits";
+import { UsageTracker } from "./usage";
 import { AgentChangesRepo, diffSnapshots, publicChange } from "./agent-changes";
 import type { AgentUndoResult, AppConfig, ChangeEvent, LineEditResult, LinePosition, MoveLinesResult, ProjectStore, TextEdit, ThreadInfo, WorkspaceLease } from "../context";
 import { checkRange, contentSpan, lineInsertion, lineStarts, removalSpan, resolveInsertOffset, resolveLine } from "./lines";
@@ -46,6 +48,10 @@ export interface StoreOptions {
   workspace?: { debounceMs?: number; lingerMs?: number };
   /** Disable the background auto-snapshot timer (tests). */
   tickMs?: number;
+  /** Quota / limit checks before text, asset and version changes (`accounts` mode). */
+  guard?: WriteGuard;
+  /** Maintain `project_usage` (`accounts` mode). */
+  trackUsage?: boolean;
 }
 
 function cleanName(name: unknown): string {
@@ -74,6 +80,8 @@ export class ProjectStoreImpl implements ProjectStore {
   /** projectId \0 agent name -> current session id (its baseline version id). */
   private agentSession = new Map<string, string>();
   readonly agentChanges: AgentChangesRepo;
+  readonly usage: UsageTracker;
+  private guard?: WriteGuard;
   private templates: Map<string, Template>;
   private blobs: BlobStore;
   private lastGc = new Map<string, number>();
@@ -90,11 +98,15 @@ export class ProjectStoreImpl implements ProjectStore {
     this.activity.prune();
     this.agentChanges = new AgentChangesRepo(o.db);
     this.agentChanges.prune();
+    this.guard = o.guard;
     this.docs = new DocManager(o.db, this.repo, {
       ...o.docs,
+      onMeta: (l) => { if (o.trackUsage) this.usage.refresh(l); },
       beforeEvict: (l) => this.beforeEvict(l),
       onLoad: (l) => observeActivity(l, this.docs, this.activity, (id) => this.muted.has(id)),
     });
+    this.usage = new UsageTracker(o.db, this.docs, this.versions);
+    if (!o.trackUsage) this.versions.onChange = undefined; // `none` mode: no accounting
     this.workspaces = new WorkspaceManager(`${o.config.dataDir}/workspaces`, this.docs, this.blobs, o.workspace);
     if (o.tickMs !== 0) {
       let ticks = 0;
@@ -378,12 +390,18 @@ export class ProjectStoreImpl implements ProjectStore {
     const created = this.write(projectId, actor, (l) => {
       const files = getFiles(l.doc);
       const existing = files.get(p);
-      if (existing instanceof Y.Text) { applyDiff(existing, content); return false; }
+      if (existing instanceof Y.Text) { this.guardText(projectId, utf8(content) - utf8(existing.toString()), false, actor); applyDiff(existing, content); return false; }
       this.assertFree(l, p);
+      this.guardText(projectId, utf8(content), true, actor);
       files.set(p, new Y.Text(content));
       return true;
     });
     if (created) this.recordActivity(projectId, { kind: "create", actor, path: p });
+  }
+
+  /** Quota / limit check before text grows or a text file is added (no-op without a guard: bare store, `none` mode). */
+  private guardText(projectId: string, growBytes: number, newFile: boolean, actor?: ClientIdentity | null) {
+    this.guard?.check({ kind: "text", projectId, growBytes, newFile }, actor);
   }
 
   private textPath(path: string): string {
@@ -410,6 +428,7 @@ export class ProjectStoreImpl implements ProjectStore {
         text = text.split(e.oldText).join(e.newText);
       });
       if (utf8(text) > MAX_TEXT_BYTES) throw new TooLargeError("Resulting file would exceed the text size limit");
+      this.guardText(projectId, utf8(text) - utf8(t.toString()), false, actor);
       applyDiff(t, text);
       return text;
     });
@@ -510,7 +529,8 @@ export class ProjectStoreImpl implements ProjectStore {
   async putAsset(projectId: string, path: string, data: Uint8Array, mime?: string, actor?: ClientIdentity): Promise<AssetMeta> {
     const p = normalizePath(path);
     if (isTextPath(p)) throw new ValidationError(`"${p}" has a text extension; write it as a text file instead of an asset`);
-    if (data.byteLength > MAX_ASSET_BYTES) throw new TooLargeError(`Assets are limited to ${MAX_ASSET_BYTES / 1024 / 1024} MiB`);
+    const maxUpload = this.guard?.maxUploadBytes() ?? MAX_ASSET_BYTES;
+    if (data.byteLength > maxUpload) throw new TooLargeError(`Assets are limited to ${Math.round(maxUpload / 1024 / 1024)} MiB`);
     if (!this.repo.exists(projectId)) throw new NotFoundError(`Project ${projectId} not found`);
     const hash = new Bun.CryptoHasher("sha256").update(data).digest("hex");
     const generic = !mime || mime === "application/octet-stream" || mime === "application/x-www-form-urlencoded"; // curl/fetch defaults
@@ -520,6 +540,7 @@ export class ProjectStoreImpl implements ProjectStore {
       // pre-check so we do not upload for a doomed request
       const existing = getAssets(l.doc).get(p);
       if (!existing) this.assertFree(l, p);
+      this.guard?.check({ kind: "asset", projectId, bytes: existing?.hash === hash ? 0 : data.byteLength, newFile: !existing }, actor);
       await this.blobs.put(blobKey(projectId, hash), data, type); // S3 first, then publish via the Y.Map
       this.blobIndex.get(projectId)?.keys?.add(hash);
       this.workspaces.noteUploaded(projectId, hash);
@@ -578,6 +599,7 @@ export class ProjectStoreImpl implements ProjectStore {
   }
 
   async createVersion(projectId: string, input: { label?: string; kind?: VersionSummary["kind"]; author?: ClientIdentity }) {
+    if (!input.kind || input.kind === "manual") this.guard?.check({ kind: "version", projectId }, input.author); // import / system snapshots are never refused
     const v = this.with(projectId, (l) => this.versions.insert(projectId, { kind: input.kind ?? "manual", label: input.label?.slice(0, 200), author: input.author, snapshot: this.snapshot(l) }));
     if (v.kind === "import") this.activity.record({ projectId, kind: "import", actor: input.author ?? null, versionId: v.id, detail: v.label ?? "imported files" });
     else if (v.kind === "manual" || v.kind === "agent") this.activity.record({ projectId, kind: "version", actor: input.author ?? null, versionId: v.id, detail: v.label ? `saved version “${v.label}”` : "saved a version" });
@@ -853,6 +875,7 @@ export class ProjectStoreImpl implements ProjectStore {
         endLine = startLine + body.split("\n").length - 1;
       }
       this.sizeCheck(next);
+      this.guardText(l.id, utf8(next) - utf8(cur), false, actor);
       applyDiff(t, next);
       return { path: p, startLine, endLine, lineCount: next.split("\n").length };
     });
@@ -873,6 +896,7 @@ export class ProjectStoreImpl implements ProjectStore {
         body = ins.body;
       }
       this.sizeCheck(cur + insert);
+      this.guardText(l.id, utf8(insert), false, actor);
       t.insert(offset, insert);
       const next = t.toString();
       const startLine = lineAt(next, at);
@@ -922,6 +946,7 @@ export class ProjectStoreImpl implements ProjectStore {
       const afterRemoval = same ? srcText.slice(0, rem.from) + srcText.slice(rem.to) : tgtText;
       const plan = lineInsertion(afterRemoval, ins, blockText, input.separate ?? false);
       this.sizeCheck(afterRemoval.slice(0, ins) + plan.insert + afterRemoval.slice(ins));
+      this.guardText(l.id, 0, created, actor); // a move keeps the size; a new target file counts against the file limit
 
       src.delete(rem.from, rem.to - rem.from);
       if (created) { tgt = new Y.Text(); files.set(toPath, tgt); }

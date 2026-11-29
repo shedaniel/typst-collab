@@ -9,7 +9,8 @@ import { mountAdminRoutes } from "../auth/admin";
 import { mountAuthRoutes } from "../auth/routes";
 import { AuthService } from "../auth/service";
 import { mountSharingRoutes } from "../auth/sharing";
-import { buildCsp, inlineScriptHashes, originMiddleware, principalMiddleware, routeGuard, securityHeaders } from "../auth/middleware";
+import { mountUsageRoutes } from "../auth/usage-routes";
+import { apiRateLimit, buildCsp, inlineScriptHashes, originMiddleware, principalMiddleware, routeGuard, securityHeaders } from "../auth/middleware";
 import { ipRedaction, redactTokens } from "../auth/redact";
 import { mount as mountCite } from "../cite";
 import { mount as mountCompile } from "../compile";
@@ -61,11 +62,20 @@ export async function createApp(opts: CoreOptions) {
   const blobs = opts.blobs ?? new S3BlobStore(config.s3);
   await blobs.ready();
   const db = opts.db ?? openDb(`${config.dataDir}/typst-collab.db`);
-  const store = new ProjectStoreImpl({ config, db, blobs, ...opts.store });
+  const accounts = config.auth.mode === "accounts";
+  let authRef: AuthService | undefined; // the guard needs the auth service, which needs the store's tables: wired right below
+  const store = new ProjectStoreImpl({
+    config, db, blobs,
+    ...(accounts ? { guard: { check: (op, actor) => authRef?.limits.check(op, actor), maxUploadBytes: () => authRef?.limits.maxUploadBytes() ?? Infinity }, trackUsage: true } : {}),
+    ...opts.store,
+  });
 
   const auth = new AuthService({ db, config: config.auth, publicUrl: config.publicUrl, version: VERSION, now: opts.auth?.now });
+  authRef = auth;
+  auth.limits.attach(store.usage);
   await auth.bootstrap();
   const stopAuthMaintenance = auth.startMaintenance();
+  const stopUsage = accounts && opts.store?.tickMs !== 0 ? store.usage.startBackground() : () => {}; // startup + hourly recompute, in small slices
 
   const ctx: AppContext = {
     config,
@@ -76,7 +86,6 @@ export async function createApp(opts: CoreOptions) {
   };
   ctx.compile = await loadCompileService(ctx);
 
-  const accounts = auth.mode === "accounts";
   const app = new Hono();
   // Order matters: security headers wrap everything (also error responses); the Origin check runs before any state is touched;
   // the principal is resolved once; the guard enforces ROUTE_POLICY before a handler runs.
@@ -100,13 +109,18 @@ export async function createApp(opts: CoreOptions) {
   });
   if (accounts) app.use("*", originMiddleware(auth));
   app.use("*", principalMiddleware(auth));
+  if (accounts) app.use("*", apiRateLimit(auth));
   app.use("*", ipRedaction(auth));
   app.use("*", routeGuard(auth));
 
   app.onError((err, c) => {
     const body = (status: number, code: string, message: string, details?: unknown) =>
       c.json({ error: { code, message, ...(details !== undefined ? { details } : {}) } }, status as 400);
-    if (err instanceof AppError) return body(err.status, err.code, err.message, err.details);
+    if (err instanceof AppError) {
+      const wait = (err.details as { retryAfterSec?: number } | undefined)?.retryAfterSec;
+      if (err.status === 429 && wait) c.header("retry-after", String(wait));
+      return body(err.status, err.code, err.message, err.details);
+    }
     if (err instanceof InvalidPathError) return body(400, "invalid_path", err.message);
     if (err instanceof HTTPException) return body(err.status, "http_error", err.message);
     log.error("unhandled error", { method: c.req.method, path: redactTokens(c.req.path), error: err });
@@ -118,6 +132,7 @@ export async function createApp(opts: CoreOptions) {
   mountAuthRoutes(app, auth, store);
   mountAdminRoutes(app, auth);
   mountSharingRoutes(app, auth, store);
+  mountUsageRoutes(app, auth, store);
   mountRest(app, ctx, store);
   mountThreads(app, ctx, store);
   mountActivity(app, store, { auth });
@@ -137,7 +152,7 @@ export async function createApp(opts: CoreOptions) {
     }
   }
 
-  const close = () => { stopAuthMaintenance(); store.close(); db.close(); };
+  const close = () => { stopUsage(); store.usage.stop(); stopAuthMaintenance(); store.close(); db.close(); };
   return { app, ctx, store, db, auth, close };
 }
 

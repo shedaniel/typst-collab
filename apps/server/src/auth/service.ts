@@ -14,6 +14,7 @@ import { RateWindow } from "./ratelimit";
 import { SessionsRepo, SESSION_TTL_MS, shortId, type ResolvedSession } from "./sessions";
 import { InvitesRepo } from "./invites";
 import { SharesRepo } from "./shares";
+import { Limits } from "./limits";
 import { hashToken } from "./tokens";
 import { Settings } from "./settings";
 import type { Action, AuthConfig, Decision, Principal, Resource } from "./types";
@@ -42,6 +43,7 @@ export class AuthService {
   readonly publicUrl: string | null;
   readonly version: string;
   readonly now: () => number;
+  readonly db: Database;
   readonly users: UsersRepo;
   readonly sessions: SessionsRepo;
   readonly audit: AuditLog;
@@ -53,11 +55,14 @@ export class AuthService {
   readonly invites: InvitesRepo;
   /** In-memory windows for cheap public endpoints (link resolve, register, lookup). */
   readonly rates: RateWindow;
+  /** Quotas, limits and connection caps (`auth/limits.ts`). */
+  readonly limits: Limits;
   private accessListeners = new Set<() => void>();
   private principals = new WeakMap<Request, Principal>();
   private cookies = new WeakMap<Request, PendingCookie>();
 
   constructor(o: AuthServiceOptions) {
+    this.db = o.db;
     this.config = o.config;
     this.mode = o.config.mode;
     this.publicUrl = o.publicUrl;
@@ -73,6 +78,7 @@ export class AuthService {
     this.shares = new SharesRepo(o.db, this.now);
     this.invites = new InvitesRepo(o.db, this.now);
     this.rates = new RateWindow(this.now);
+    this.limits = new Limits(this);
   }
 
   // ------------------------------------------------------------------ live settings (admin settings override the env defaults)
@@ -85,7 +91,7 @@ export class AuthService {
   maxLinksPerProject = () => this.config.maxLinksPerProject;
 
   adminSettings(): AdminSettings {
-    return { registration: this.registration(), usersCanInvite: this.usersCanInvite(), guestEditLinks: this.guestEditLinks(), guestExport: this.guestExport(), maxLinksPerProject: this.maxLinksPerProject() };
+    return { ...this.limits.values(), registration: this.registration(), usersCanInvite: this.usersCanInvite(), guestEditLinks: this.guestEditLinks(), guestExport: this.guestExport(), maxLinksPerProject: this.maxLinksPerProject() };
   }
 
   /** Subscribe to "someone's access may have changed" (link revoked, member removed, user disabled, session ended): long-lived connections re-check at once. */
@@ -100,7 +106,8 @@ export class AuthService {
     run();
     const t = setInterval(run, 3600_000);
     t.unref?.();
-    return () => clearInterval(t);
+    const stopLimits = this.limits.start();
+    return () => { clearInterval(t); stopLimits(); };
   }
 
   /**

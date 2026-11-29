@@ -51,14 +51,87 @@ export interface AuthMe {
   setupRequired: boolean;
 }
 
+export type QuotaLevel = "ok" | "soft" | "hard";
+
+/** Limits that apply to one project right now (bytes; null = unlimited). */
+export interface EffectiveLimits {
+  maxUploadBytes: number | null;
+  maxFilesPerProject: number | null;
+  maxProjectBytes: number | null;
+  /** Text bytes of one live document. */
+  maxDocBytes: number | null;
+}
+
+/** `GET /api/account/usage` */
+export interface AccountUsage {
+  usedBytes: number;
+  /** null = unlimited (admins, or an instance without a default). */
+  limitBytes: number | null;
+  /** `soft`: >= 100 % (uploads, imports, copies, new projects refused). `hard`: >= 110 % (edits that add content are refused too). */
+  level: QuotaLevel;
+  projects: { count: number; max: number | null };
+  byProject: { id: string; name: string; bytes: number }[];
+  limits: EffectiveLimits;
+}
+
+/** `GET /api/projects/:id/usage` (owner or admin) */
+export interface ProjectUsageInfo {
+  projectId: string;
+  assetBytes: number;
+  textBytes: number;
+  versionBytes: number;
+  totalBytes: number;
+  fileCount: number;
+  updatedAt: number;
+  limits: EffectiveLimits;
+  /** The owner's storage (everything this project's edits are charged to). */
+  owner: { id: string; displayName: string; usedBytes: number; limitBytes: number | null; level: QuotaLevel } | null;
+}
+
+/** `GET /api/admin/projects` rows. */
+export interface AdminProjectRow {
+  id: string;
+  name: string;
+  ownerId: string | null;
+  ownerName: string | null;
+  createdAt: number;
+  /** Last activity (last edit). */
+  updatedAt: number;
+  fileCount: number;
+  assetBytes: number;
+  textBytes: number;
+  versionBytes: number;
+  totalBytes: number;
+  memberCount: number;
+  /** Active share links. */
+  linkCount: number;
+}
+
+/** `GET /api/admin/audit` entries. */
+export interface AuditEntryInfo {
+  id: number;
+  at: number;
+  kind: string;
+  actor: { id: string; username: string; displayName: string } | null;
+  actorIp: string | null;
+  target: string | null;
+  detail: Record<string, unknown> | null;
+}
+
 /** An account as the admin API shows it (`/api/admin/users`). */
 export interface AdminUser extends AuthUser {
   disabled: boolean;
   /** Number of projects the account owns. */
   projectCount: number;
-  /** Per-user overrides (placeholders until quotas land in P3); null = instance default. */
+  /** Per-user overrides; null = instance default, 0 = unlimited. */
   storageQuotaBytes: number | null;
+  /** The same override in MiB (what `PATCH` takes as `storageQuotaMb`). */
+  storageQuotaMb: number | null;
   maxProjects: number | null;
+  /** What is charged to the account now (everything it owns) and the limits in force (null = unlimited). */
+  usedBytes: number;
+  effectiveStorageBytes: number | null;
+  effectiveMaxProjects: number | null;
 }
 
 /** `GET /api/auth/me` for a share-link guest. */
@@ -132,7 +205,20 @@ export type InviteLookup =
   | { valid: true; kind: "user" | "admin"; inviterName: string | null; project: { id: string; name: string } | null; projectRole: MemberRole | null; note: string | null; expiresAt: number }
   | { valid: false; reason: "unknown" | "expired" | "used" | "closed" | "unavailable" };
 
-export interface AdminSettings {
+/** Instance-wide limits (MiB / counts; `0` = unlimited). Env defaults, overridable by admins at runtime. */
+export interface AdminLimitSettings {
+  defaultUserStorageMb: number;
+  defaultUserMaxProjects: number;
+  maxProjectMb: number;
+  maxUploadMb: number;
+  maxFilesPerProject: number;
+  maxDocMb: number;
+  maxCompilesPerUser: number;
+  maxLspPerUser: number;
+  maxWsPerIp: number;
+}
+
+export interface AdminSettings extends AdminLimitSettings {
   registration: RegistrationMode;
   usersCanInvite: boolean;
   guestEditLinks: boolean;
@@ -161,6 +247,8 @@ export interface ProjectAccess {
   canComment: boolean;
   /** rename, main file, members, delete, transfer */
   canManage: boolean;
+  /** "Copy to my account" is allowed: always for owners/admins, for members by their `allowClone` flag, for guests by the link's `allow_clone` (they still need an account to do it). */
+  canClone: boolean;
   /** The caller is an instance admin looking at a project they neither own nor are a member of. */
   viaAdmin?: boolean;
 }
@@ -207,4 +295,4 @@ export interface ProjectAuthFields {
 export const YJS_MSG_AUTH = 2;
 export const YJS_READ_ONLY_PREFIX = "read-only:";
 /** Websocket close codes the server uses for auth failures (Yjs and LSP sockets). */
-export const WS_CLOSE = { unauthenticated: 4401, forbidden: 4403, notFound: 4404 } as const;
+export const WS_CLOSE = { unauthenticated: 4401, forbidden: 4403, notFound: 4404, tooManyConnections: 4429 } as const;

@@ -28,3 +28,24 @@ export class EditError extends AppError {
 export class UpstreamError extends AppError {
   constructor(message: string) { super(502, "upstream_unavailable", message); }
 }
+
+/** The project owner's storage is used up (413 `quota_exceeded`; `details`: { level: "soft"|"hard", used, limit, owner: {id, displayName}, isOwner }). */
+export class QuotaError extends AppError {
+  constructor(message: string, details: Record<string, unknown>) { super(413, "quota_exceeded", message, details); }
+}
+export class UploadTooLargeError extends AppError {
+  constructor(message: string, details?: Record<string, unknown>) { super(413, "upload_too_large", message, details); }
+}
+export class FileLimitError extends AppError {
+  constructor(message: string, details?: Record<string, unknown>) { super(413, "file_limit", message, details); }
+}
+export class ProjectSizeError extends AppError {
+  constructor(message: string, details?: Record<string, unknown>) { super(413, "project_size_limit", message, details); }
+}
+export class DocTooLargeError extends AppError {
+  constructor(message: string, details?: Record<string, unknown>) { super(413, "doc_too_large", message, details); }
+}
+/** 429 with `Retry-After` (set by the error handler from `details.retryAfterSec`). */
+export class RateLimitedError extends AppError {
+  constructor(message: string, retryAfterSec: number, code = "rate_limited", details: Record<string, unknown> = {}) { super(429, code, message, { ...details, retryAfterSec }); }
+}

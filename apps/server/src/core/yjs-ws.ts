@@ -3,6 +3,7 @@ import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
 import * as authProtocol from "y-protocols/auth";
 import * as syncProtocol from "y-protocols/sync";
+import * as Y from "yjs";
 import { applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness";
 import { YJS_MSG_AUTH, YJS_READ_ONLY_PREFIX, WS_CLOSE } from "@typst-collab/shared";
 import type { AuthService } from "../auth/service";
@@ -140,6 +141,24 @@ export const readOnlyNotice = (role: string) => {
 };
 
 
+/** y-protocols "permission denied" with a bare reason (`quota-exceeded`, `doc-too-large`, `project-size-limit`): an unmodified client just logs it. */
+export const denyNotice = (reason: string) => {
+  const e = encoding.createEncoder();
+  encoding.writeVarUint(e, YJS_MSG_AUTH);
+  authProtocol.writePermissionDenied(e, reason);
+  return encoding.toUint8Array(e);
+};
+
+/** Does this sync step 2 / update message ADD content (any new struct)? Pure deletions only carry a delete set and stay allowed (freeing space). */
+function addsContent(message: Uint8Array): boolean {
+  try {
+    const d = decoding.createDecoder(message);
+    decoding.readVarUint(d); // outer type
+    decoding.readVarUint(d); // sync sub-type
+    return Y.decodeUpdate(decoding.readVarUint8Array(d)).structs.length > 0;
+  } catch { return true; }
+}
+
 /**
  * y-websocket compatible endpoint: `new WebsocketProvider("<origin>/ws/yjs", projectId, doc)`.
  *
@@ -171,12 +190,18 @@ export function yjsWsHandlers(docs: DocManager, repo: ProjectsRepo, auth?: AuthS
     let conn: DocConn | undefined;
     let stopWatch = () => {};
     let stopIdentity = () => {};
+    let releaseSlot = () => {};
     let lastCheck = Date.now();
     let lastNotice = 0;
 
     const notice = (role: string) => {
       const now = Date.now();
       if (conn && now - lastNotice >= wsTuning.noticeEveryMs) { lastNotice = now; conn.send(readOnlyNotice(role)); }
+    };
+    let lastQuotaNotice = 0;
+    const quotaNotice = (reason: string) => {
+      const now = Date.now();
+      if (conn && now - lastQuotaNotice >= wsTuning.noticeEveryMs) { lastQuotaNotice = now; conn.send(denyNotice(reason)); }
     };
     /** Re-validate the session/role (cheap SQLite lookups); close when access was lost. */
     const revalidate = (ws: { close(code?: number, reason?: string): void }) => {
@@ -223,6 +248,10 @@ export function yjsWsHandlers(docs: DocManager, repo: ProjectsRepo, auth?: AuthS
           ws.close(WS_CLOSE.notFound, "project not found");
           return;
         }
+        // websocket connections per client address (MAX_WS_PER_IP)
+        const slot = auth ? auth.limits.acquire("ws", rawIp) : (() => {});
+        if (!slot) { docs.release(l); l = undefined; ws.close(WS_CLOSE.tooManyConnections, "too_many_connections"); return; }
+        releaseSlot = slot;
         const doc = l;
         bind(doc);
         if (accounts && principal) refreshAuthorsOnConnect(docs, doc, principal.identity); // entries written under an older name / colour
@@ -249,6 +278,11 @@ export function yjsWsHandlers(docs: DocManager, repo: ProjectsRepo, auth?: AuthS
             case MSG_SYNC: {
               // viewers/commenters may read (sync step 1) but never write (step 2 / update): drop those and tell the client
               if (!access.canWrite && decoding.peekVarUint(dec) !== syncProtocol.messageYjsSyncStep1) { notice(access.role); break; }
+              // the owner is out of space (110 %) / the document is full: edits that add content are dropped, deletions still work
+              if (accounts && auth && decoding.peekVarUint(dec) !== syncProtocol.messageYjsSyncStep1) {
+                const block = auth.limits.writeBlock(projectId, access.principal);
+                if (block && addsContent(new Uint8Array(evt.data as ArrayBuffer))) { quotaNotice(block); break; }
+              }
               const enc = encoding.createEncoder();
               encoding.writeVarUint(enc, MSG_SYNC);
               syncProtocol.readSyncMessage(dec, enc, l.doc, conn);
@@ -279,6 +313,7 @@ export function yjsWsHandlers(docs: DocManager, repo: ProjectsRepo, auth?: AuthS
       onClose() {
         stopWatch();
         stopIdentity();
+        releaseSlot();
         if (!l || !conn) return;
         l.conns.delete(conn);
         removeAwarenessStates(l.awareness, [...conn.controlled], null);

@@ -785,6 +785,28 @@ describe("clone", () => {
     expect((await core.as(null, `/api/projects/${f.pid}/clone`, { json: {} })).status).toBe(401);
   });
 
+  test("GET /access reports canClone: owner/admin always, members by their flag, guests by the link", async () => {
+    const { core, f } = await setup();
+    const can = async (who: string) => (await (await core.as(who, `/api/projects/${f.pid}/access`)).json()).canClone;
+    expect(await can("alice")).toBe(true);
+    expect(await can("admin")).toBe(true);
+    for (const who of ["eve", "carl", "vic"]) expect([who, await can(who)]).toEqual([who, false]);
+    await core.as("alice", `/api/projects/${f.pid}/members`, { method: "PUT", json: { username: "vic", role: "viewer", allowClone: true } });
+    expect(await can("vic")).toBe(true);
+    expect((await core.as("vic", `/api/projects/${f.pid}/clone`, { json: {} })).status).toBe(201); // what the flag says is what the endpoint does
+    const link = (await createLink(core, f.pid, { role: "viewer", allowClone: true })).body;
+    await core.as("oscar", `/api/shares/${link.token}/join`, { json: {}, headers: freshIp() });
+    expect(await can("oscar")).toBe(true);
+    const yes = makeGuest(core, f.pid, "viewer", { link: { allowClone: true } }), no = makeGuest(core, f.pid, "viewer");
+    const asGuest = async (g: { cookie: string }) => (await (await core.as(null, `/api/projects/${f.pid}/access`, { headers: { cookie: g.cookie } })).json()).canClone;
+    expect(await asGuest(yes)).toBe(true); // (the copy itself needs an account: 403 account_required)
+    expect(await asGuest(no)).toBe(false);
+    // none mode: everything is allowed
+    const open = track(await makeCore());
+    const p = await open.store.createProject({ name: "p" });
+    expect(await (await open.app.request(`/api/projects/${p.id}/access`)).json()).toEqual({ role: "owner", canEdit: true, canComment: true, canManage: true, canClone: true });
+  });
+
   test("none mode: clone works (it is not an account feature), everything else of P2 answers 404 auth_disabled", async () => {
     const core = track(await makeCore());
     const p = await core.store.createProject({ name: "open", templateId: "blank" });

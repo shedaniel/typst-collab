@@ -306,7 +306,7 @@ Conventions: JSON bodies, errors `{ "error": { "code", "message", "details"? } }
 ### Projects and access
 
 * Project JSON (`GET /api/projects`, `GET/PATCH /api/projects/:id`, `POST /api/projects`, `POST /api/projects/import`) gains, in accounts mode, `ownerId`, `ownerName`, `role: "owner"|"editor"|"commenter"|"viewer"` and `viaAdmin?: true` (admin sees it only because they are admin). `GET /api/projects` lists only accessible projects (owned + member; admin: all).
-* `GET /api/projects/:id/access` -> `{ role, canEdit, canComment, canManage, viaAdmin? }`. `canManage` = rename / main file / members / delete / transfer.
+* `GET /api/projects/:id/access` -> `{ role, canEdit, canComment, canManage, canClone, viaAdmin? }` (`canClone`: owners/admins always, members by their `allowClone` flag, guests by the link's `allow_clone` (the copy itself still needs an account), none mode true). `canManage` = rename / main file / members / delete / transfer.
 * `GET /api/projects/:id/members` (manage) -> `{ owner: UserRef|null, members: [{ id, username, displayName, icon, color, role: "editor"|"commenter"|"viewer", addedBy, createdAt }] }`
 * `PUT /api/projects/:id/members` `{ userId | username, role }` -> same body as GET (adds or changes; the owner cannot be added: 400; unknown user 404 `user_not_found`)
 * `DELETE /api/projects/:id/members/:userId` -> members body

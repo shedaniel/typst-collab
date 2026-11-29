@@ -57,6 +57,11 @@ const R: Record<string, Req> = {
   "GET /api/admin/users/:id/sessions": { path: (f) => `/api/admin/users/${f.uid}/sessions`, ok: [200] },
   "DELETE /api/admin/users/:id/sessions/:sid": { path: (f) => `/api/admin/users/${f.uid}/sessions/0000000000000000`, ok: [404] },
   "DELETE /api/admin/users/:id/sessions": { path: (f) => `/api/admin/users/${f.uid}/sessions`, ok: [200] },
+  "GET /api/account/usage": { path: () => "/api/account/usage", ok: [200] },
+  "GET /api/projects/:id/usage": { path: (f) => `${P(f)}/usage`, ok: [200] },
+  "GET /api/admin/projects": { path: () => "/api/admin/projects?sort=size", ok: [200] },
+  "GET /api/admin/audit": { path: () => "/api/admin/audit?limit=5", ok: [200] },
+  "POST /api/admin/usage/recompute": { path: () => "/api/admin/usage/recompute", json: () => ({}), ok: [200] },
   "GET /api/admin/settings": { path: () => "/api/admin/settings", ok: [200] },
   "PATCH /api/admin/settings": { path: () => "/api/admin/settings", json: () => ({ guestExport: true }), ok: [200] },
   "GET /api/projects/:id/shares": { path: (f) => `${P(f)}/shares`, ok: [200] },
@@ -322,11 +327,11 @@ describe("IDOR", () => {
     const asAlice = (await (await core.as("alice", "/api/projects")).json()) as typeof asVic;
     expect(asAlice.find((p) => p.id === shared.pid)?.viaAdmin).toBeUndefined();
     const access = async (who: string) => (await (await core.as(who, `/api/projects/${shared.pid}/access`)).json());
-    expect(await access("vic")).toEqual({ role: "viewer", canEdit: false, canComment: false, canManage: false });
-    expect(await access("carl")).toEqual({ role: "commenter", canEdit: false, canComment: true, canManage: false });
-    expect(await access("eve")).toEqual({ role: "editor", canEdit: true, canComment: true, canManage: false });
-    expect(await access("alice")).toEqual({ role: "owner", canEdit: true, canComment: true, canManage: true });
-    expect(await access("admin")).toEqual({ role: "owner", canEdit: true, canComment: true, canManage: true, viaAdmin: true });
+    expect(await access("vic")).toEqual({ role: "viewer", canEdit: false, canComment: false, canManage: false, canClone: false });
+    expect(await access("carl")).toEqual({ role: "commenter", canEdit: false, canComment: true, canManage: false, canClone: false });
+    expect(await access("eve")).toEqual({ role: "editor", canEdit: true, canComment: true, canManage: false, canClone: false });
+    expect(await access("alice")).toEqual({ role: "owner", canEdit: true, canComment: true, canManage: true, canClone: true });
+    expect(await access("admin")).toEqual({ role: "owner", canEdit: true, canComment: true, canManage: true, canClone: true, viaAdmin: true });
   });
 
   test("created projects belong to the creator; transfer moves ownership; members CRUD", async () => {

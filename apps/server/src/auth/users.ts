@@ -12,8 +12,9 @@ export const toAuthUser = (r: UserRow): AuthUser => ({
   id: r.id, username: r.username, displayName: r.display_name, role: r.role, icon: r.icon, color: r.color,
   mustChangePassword: r.must_change_password === 1, createdAt: r.created_at, lastLoginAt: r.last_login_at,
 });
-export const toAdminUser = (r: UserRow, projectCount: number): AdminUser => ({
-  ...toAuthUser(r), disabled: r.disabled === 1, projectCount, storageQuotaBytes: r.storage_quota_bytes, maxProjects: r.max_projects,
+export const toAdminUser = (r: UserRow, projectCount: number, eff: { usedBytes: number; storageBytes: number; maxProjects: number }): AdminUser => ({
+  ...toAuthUser(r), disabled: r.disabled === 1, projectCount, storageQuotaBytes: r.storage_quota_bytes, storageQuotaMb: r.storage_quota_bytes === null ? null : Math.round(r.storage_quota_bytes / (1024 * 1024)),
+  maxProjects: r.max_projects, usedBytes: eff.usedBytes, effectiveStorageBytes: eff.storageBytes > 0 ? eff.storageBytes : null, effectiveMaxProjects: eff.maxProjects > 0 ? eff.maxProjects : null,
 });
 export const toUserRef = (r: Pick<UserRow, "id" | "username" | "display_name" | "icon" | "color">): UserRef =>
   ({ id: r.id, username: r.username, displayName: r.display_name, icon: r.icon, color: r.color });

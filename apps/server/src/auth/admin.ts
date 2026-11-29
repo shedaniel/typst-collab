@@ -18,6 +18,8 @@ export interface CreateUserInput {
 }
 
 /** Create an account (admin API and CLI). Returns the generated temporary password when none was given. */
+const LIMIT_KEYS = ["defaultUserStorageMb", "defaultUserMaxProjects", "maxProjectMb", "maxUploadMb", "maxFilesPerProject", "maxDocMb", "maxCompilesPerUser", "maxLspPerUser", "maxWsPerIp"] as const;
+
 export const REGISTERED_USERNAME_RE = /^[a-z0-9._-]{3,32}$/;
 
 export async function createUser(
@@ -50,7 +52,10 @@ export function mountAdminRoutes(app: Hono, auth: AuthService) {
   const accountsOnly = () => { if (auth.mode !== "accounts") throw new AppError(404, "auth_disabled", "Accounts are disabled on this server (AUTH_MODE=none)."); };
   const ip = (c: Context) => auth.clientIp(c.req.raw, serverOf(c));
   const actorId = (c: Context) => c.get("principal").userId ?? null;
-  const view = (u: UserRow) => toAdminUser(u, auth.users.projectCount(u.id));
+  const view = (u: UserRow) => {
+    const lim = auth.limits.forUser(u.id);
+    return toAdminUser(u, auth.users.projectCount(u.id), { usedBytes: auth.limits.usage?.ownerUsage(u.id).usedBytes ?? 0, storageBytes: lim.storageBytes, maxProjects: lim.maxProjects });
+  };
   const target = (c: Context) => auth.users.byId(c.req.param("id") ?? "") ?? (() => { throw new NotFoundError("User not found"); })();
   const lastAdminGuard = (u: UserRow) => {
     if (u.role === "admin" && !u.disabled && auth.users.enabledAdmins() <= 1) throw new AppError(409, "last_admin", "That would leave the instance without an enabled administrator.");
@@ -83,10 +88,18 @@ export function mountAdminRoutes(app: Hono, auth: AuthService) {
     const body = await json(c, z.object({
       registration: z.enum(["closed", "invite", "open"]).optional(), usersCanInvite: z.boolean().optional(),
       guestEditLinks: z.boolean().optional(), guestExport: z.boolean().optional(),
+      // limits (MiB / counts, 0 = unlimited)
+      ...Object.fromEntries(LIMIT_KEYS.map((k) => [k, z.number().int().min(0).max(100_000_000).optional()])),
     }).strict());
     const keys = { registration: "registration", usersCanInvite: "users_can_invite", guestEditLinks: "guest_edit_links", guestExport: "guest_export" } as const;
     const changes: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(body)) if (v !== undefined) { auth.settings.set(keys[k as keyof typeof keys], v); changes[k] = v; }
+    const limitPatch: Record<string, number> = {};
+    for (const [k, v] of Object.entries(body)) {
+      if (v === undefined) continue;
+      if ((LIMIT_KEYS as readonly string[]).includes(k)) { limitPatch[k] = v as unknown as number; changes[k] = { from: (auth.limits.values() as unknown as Record<string, number>)[k], to: v }; }
+      else { auth.settings.set(keys[k as keyof typeof keys], v); changes[k] = v; }
+    }
+    if (Object.keys(limitPatch).length) auth.limits.setOverrides(limitPatch);
     if (Object.keys(changes).length) { auth.audit.log({ kind: "settings_update", actorUserId: actorId(c), ip: ip(c), detail: changes }); auth.notifyAccessChanged(); }
     return c.json(auth.adminSettings());
   });
@@ -105,8 +118,10 @@ export function mountAdminRoutes(app: Hono, auth: AuthService) {
     const u = target(c);
     const body = await json(c, z.object({
       disabled: z.boolean().optional(), role: z.enum(["user", "admin"]).optional(), displayName: z.string().optional(),
-      storageQuotaBytes: z.number().int().min(0).nullable().optional(), maxProjects: z.number().int().min(0).nullable().optional(),
+      storageQuotaMb: z.number().int().min(0).max(100_000_000).nullable().optional(), storageQuotaBytes: z.number().int().min(0).nullable().optional(), maxProjects: z.number().int().min(0).max(1_000_000).nullable().optional(),
     }));
+    // `storageQuotaMb` (MiB) is the documented field; the byte spelling stays accepted. null = instance default, 0 = unlimited.
+    const quotaBytes = body.storageQuotaMb !== undefined ? (body.storageQuotaMb === null ? null : body.storageQuotaMb * 1024 * 1024) : body.storageQuotaBytes;
     if ((body.disabled === true && !u.disabled) || (body.role === "user" && u.role === "admin")) lastAdminGuard(u);
     const changes: Record<string, unknown> = {};
     if (body.disabled !== undefined && body.disabled !== !!u.disabled) {
@@ -119,10 +134,11 @@ export function mountAdminRoutes(app: Hono, auth: AuthService) {
       const name = validDisplayName(body.displayName);
       if (name !== u.display_name) { auth.users.setDisplayName(u.id, name); changes.displayName = name; }
     }
-    if (body.storageQuotaBytes !== undefined || body.maxProjects !== undefined) {
-      auth.users.setLimits(u.id, body);
-      if (body.storageQuotaBytes !== undefined) changes.storageQuotaBytes = body.storageQuotaBytes;
+    if (quotaBytes !== undefined || body.maxProjects !== undefined) {
+      auth.users.setLimits(u.id, { storageQuotaBytes: quotaBytes, maxProjects: body.maxProjects });
+      if (quotaBytes !== undefined) changes.storageQuotaMb = quotaBytes === null ? null : Math.round(quotaBytes / (1024 * 1024));
       if (body.maxProjects !== undefined) changes.maxProjects = body.maxProjects;
+      changes.quotaOverride = { from: { storageQuotaMb: u.storage_quota_bytes === null ? null : Math.round(u.storage_quota_bytes / (1024 * 1024)), maxProjects: u.max_projects } };
     }
     if (Object.keys(changes).length) auth.audit.log({ kind: "user_update", actorUserId: actorId(c), ip: ip(c), target: u.username, detail: changes });
     return c.json(view(auth.users.byId(u.id)!));

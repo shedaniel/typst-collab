@@ -17,7 +17,7 @@ import type { ProjectAction } from "./types";
 export type RoutePolicy =
   | { kind: "public"; why: string }
   | { kind: "authenticated"; allowRestricted?: boolean; allowGuest?: boolean; note?: string }
-  | { kind: "project"; action: ProjectAction; param?: string; note?: string; export?: boolean }
+  | { kind: "project"; action: ProjectAction; param?: string; note?: string; export?: boolean; heavy?: "compile" | "export" }
   | { kind: "ws"; action: "project:read"; param: string }
   | { kind: "admin" }
   | { kind: "mcp" };
@@ -26,7 +26,10 @@ const pub = (why: string): RoutePolicy => ({ kind: "public", why });
 const authed = (note?: string, allowRestricted = false, allowGuest = false): RoutePolicy => ({ kind: "authenticated", note, allowRestricted, allowGuest });
 const guestOk = (note?: string) => authed(note, false, true);
 const proj = (action: ProjectAction, note?: string): RoutePolicy => ({ kind: "project", action, note });
-const exp: RoutePolicy = { kind: "project", action: "project:read", export: true };
+/** Expensive routes: their own (stricter) rate bucket; `compile` ones also count against MAX_COMPILES_PER_USER. */
+const compileRoute: RoutePolicy = { kind: "project", action: "project:read", export: true, heavy: "compile" };
+const exportRoute: RoutePolicy = { kind: "project", action: "project:read", export: true, heavy: "export" };
+const heavyRead: RoutePolicy = { kind: "project", action: "project:read", heavy: "compile" };
 const read = proj("project:read"), comment = proj("project:comment"), edit = proj("project:edit"), manage = proj("project:manage");
 
 const P = "/api/projects/:id";
@@ -62,6 +65,10 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
   "DELETE /api/admin/users/:id/sessions": { kind: "admin" },
   "DELETE /api/admin/users/:id/sessions/:sid": { kind: "admin" },
   "PATCH /api/auth/me": guestOk("own display name / icon / colour (accounts and guests)"),
+  "GET /api/admin/projects": { kind: "admin" },
+  "GET /api/admin/audit": { kind: "admin" },
+  "POST /api/admin/usage/recompute": { kind: "admin" },
+  "GET /api/account/usage": authed("the caller's storage, projects and limits (accounts only)"),
   "GET /api/admin/settings": { kind: "admin" },
   "PATCH /api/admin/settings": { kind: "admin" },
 
@@ -87,6 +94,7 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
   [`POST ${P}/shares`]: manage,
   [`PATCH ${P}/shares/:linkId`]: manage,
   [`DELETE ${P}/shares/:linkId`]: manage,
+  [`GET ${P}/usage`]: manage,
   [`GET ${P}/members`]: manage,
   [`PUT ${P}/members`]: manage,
   [`DELETE ${P}/members/:userId`]: manage,
@@ -105,7 +113,7 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
   [`POST ${P}/versions`]: edit,
   [`GET ${P}/versions/:vid`]: read,
   [`POST ${P}/versions/:vid/restore`]: edit,
-  [`GET ${P}/export.zip`]: exp,
+  [`GET ${P}/export.zip`]: exportRoute,
 
   // ---- comments / suggestions (REST for roles that cannot write the Y.Doc)
   [`GET ${P}/threads`]: read,
@@ -125,13 +133,13 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
   [`GET ${P}/agent-sessions/:sessionId/changes`]: read,
 
   // ---- compile module
-  [`POST ${P}/compile`]: exp,
-  [`GET ${P}/export.pdf`]: exp,
+  [`POST ${P}/compile`]: compileRoute,
+  [`GET ${P}/export.pdf`]: compileRoute,
   [`GET ${P}/export-options`]: read,
-  [`GET ${P}/export.png.zip`]: exp,
-  [`GET ${P}/export.svg.zip`]: exp,
-  [`GET ${P}/check`]: read,
-  [`GET ${P}/pages/:file`]: read,
+  [`GET ${P}/export.png.zip`]: compileRoute,
+  [`GET ${P}/export.svg.zip`]: compileRoute,
+  [`GET ${P}/check`]: heavyRead,
+  [`GET ${P}/pages/:file`]: heavyRead,
 
   // ---- shared resources
   "GET /api/cite/lookup": guestOk("`?project=` additionally needs project:read (checked in the handler)"),

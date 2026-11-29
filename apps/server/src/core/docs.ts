@@ -30,6 +30,8 @@ export interface DocManagerOptions {
   beforeEvict?: (doc: LoadedDoc) => void;
   /** Called once a doc has been loaded from SQL (install observers here). */
   onLoad?: (doc: LoadedDoc) => void;
+  /** Called whenever the SQL mirror of a doc's metadata is refreshed (usage accounting hangs here). */
+  onMeta?: (doc: LoadedDoc) => void;
 }
 
 export class LoadedDoc {
@@ -64,10 +66,10 @@ type Timer = ReturnType<typeof setTimeout>;
 export class DocManager {
   private docs = new Map<string, LoadedDoc>();
   private stmts;
-  private opts: Required<Omit<DocManagerOptions, "beforeEvict" | "onLoad">> & Pick<DocManagerOptions, "beforeEvict" | "onLoad">;
+  private opts: Required<Omit<DocManagerOptions, "beforeEvict" | "onLoad" | "onMeta">> & Pick<DocManagerOptions, "beforeEvict" | "onLoad" | "onMeta">;
 
   constructor(private db: Database, private repo: ProjectsRepo, opts: DocManagerOptions = {}) {
-    this.opts = { evictAfterMs: opts.evictAfterMs ?? 30_000, compactAfterMs: opts.compactAfterMs ?? 10_000, beforeEvict: opts.beforeEvict, onLoad: opts.onLoad };
+    this.opts = { evictAfterMs: opts.evictAfterMs ?? 30_000, compactAfterMs: opts.compactAfterMs ?? 10_000, beforeEvict: opts.beforeEvict, onLoad: opts.onLoad, onMeta: opts.onMeta };
     this.stmts = {
       load: db.query<{ data: Uint8Array }, [string]>("SELECT data FROM yjs_updates WHERE project_id = ? ORDER BY id"),
       insert: db.query("INSERT INTO yjs_updates (project_id, data) VALUES (?, ?)"),
@@ -203,6 +205,7 @@ export class DocManager {
         mainFile: getMainFile(l.doc) || DEFAULT_MAIN_FILE,
         lastEditor: l.lastEditor,
       });
+      this.opts.onMeta?.(l);
     } catch (e) {
       log.error("project meta sync failed", { project: l.id, error: e });
     }

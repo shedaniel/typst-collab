@@ -14,6 +14,13 @@ const posInt = (name: string, v: string | undefined, d: number) => {
   if (!Number.isInteger(n) || n < 1 || n > 10_000) throw new Error(`Invalid ${name}: ${v}`);
   return n;
 };
+/** Non-negative integer; 0 = unlimited. */
+const limit = (name: string, v: string | undefined, d: number, max = 10_000_000) => {
+  if (v === undefined || v === "") return d;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0 || n > max) throw new Error(`Invalid ${name}: ${v} (a whole number >= 0; 0 = unlimited)`);
+  return n;
+};
 
 export const USERNAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$/;
 
@@ -40,6 +47,19 @@ export function loadAuthConfig(env: Record<string, string | undefined>): AuthCon
     guestExport: bool(env.GUEST_EXPORT, true),
     usersCanInvite: bool(env.USERS_CAN_INVITE, false),
     maxLinksPerProject: posInt("MAX_LINKS_PER_PROJECT", env.MAX_LINKS_PER_PROJECT, 20),
+    limits: {
+      defaultUserStorageMb: limit("DEFAULT_USER_STORAGE_MB", env.DEFAULT_USER_STORAGE_MB, 1024),
+      defaultUserMaxProjects: limit("DEFAULT_USER_MAX_PROJECTS", env.DEFAULT_USER_MAX_PROJECTS, 0),
+      maxProjectMb: limit("MAX_PROJECT_MB", env.MAX_PROJECT_MB, 0),
+      maxUploadMb: limit("MAX_UPLOAD_MB", env.MAX_UPLOAD_MB, 100),
+      maxFilesPerProject: limit("MAX_FILES_PER_PROJECT", env.MAX_FILES_PER_PROJECT, 500),
+      maxDocMb: limit("MAX_DOC_MB", env.MAX_DOC_MB, 64),
+      maxCompilesPerUser: limit("MAX_COMPILES_PER_USER", env.MAX_COMPILES_PER_USER, 2),
+      maxLspPerUser: limit("MAX_LSP_PER_USER", env.MAX_LSP_PER_USER, 4),
+      maxWsPerIp: limit("MAX_WS_PER_IP", env.MAX_WS_PER_IP, 40),
+      rateLimitApiPerMin: limit("RATE_LIMIT_API_PER_MIN", env.RATE_LIMIT_API_PER_MIN, 600),
+      rateLimitHeavyPerMin: limit("RATE_LIMIT_HEAVY_PER_MIN", env.RATE_LIMIT_HEAVY_PER_MIN, 30),
+    },
     hashCost: { memoryCost: 19456, timeCost: 2 },
   };
 }

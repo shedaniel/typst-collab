@@ -1,6 +1,6 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import { MAX_ASSET_BYTES, MAX_TEXT_BYTES, randomIdentity, type ProjectSummary, type SessionInfo } from "@typst-collab/shared";
+import { MAX_TEXT_BYTES, randomIdentity, type ProjectSummary, type SessionInfo } from "@typst-collab/shared";
 import { authOf } from "../auth";
 import { assertCanCreateProject } from "../auth/limits";
 import type { AppContext } from "../context";
@@ -15,15 +15,16 @@ import { join } from "node:path";
 export const VERSION: string = pkg.version;
 const MAX_ZIP_BYTES = 512 * 1024 * 1024;
 
-async function readBody(req: Request, max: number, what: string): Promise<Uint8Array> {
+/** Read a request body of at most `max` bytes: `Content-Length` is checked first, and the real byte count again while streaming (a lying header buys nothing). */
+async function readBody(req: Request, max: number, what: string, tooLarge: () => Error = () => new TooLargeError(`${what} exceeds the ${Math.round(max / 1024 / 1024)} MiB limit`)): Promise<Uint8Array> {
   const declared = Number(req.headers.get("content-length"));
-  if (declared > max) throw new TooLargeError(`${what} exceeds the ${Math.round(max / 1024 / 1024)} MiB limit`);
+  if (declared > max) throw tooLarge();
   const chunks: Uint8Array[] = [];
   let n = 0;
   if (req.body) {
     for await (const chunk of req.body as unknown as AsyncIterable<Uint8Array>) {
       n += chunk.byteLength;
-      if (n > max) throw new TooLargeError(`${what} exceeds the ${Math.round(max / 1024 / 1024)} MiB limit`);
+      if (n > max) throw tooLarge();
       chunks.push(chunk);
     }
   }
@@ -127,22 +128,26 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
   });
 
   app.post("/api/projects/import", async (c) => {
-    assertCanCreateProject(auth, c.get("principal"), { kind: "import" });
+    const principal = c.get("principal");
+    assertCanCreateProject(auth, principal, { kind: "import" }); // project count and "storage is full" before anything is read
     const type = c.req.header("content-type") ?? "";
     let zip: Uint8Array, name: string | undefined;
     if (type.startsWith("multipart/form-data")) {
-      if (Number(c.req.header("content-length")) > MAX_ZIP_BYTES) throw new TooLargeError("ZIP too large");
-      const form = await c.req.formData().catch(() => { throw new ValidationError("Malformed multipart body"); });
+      // the body is read with a byte cap first (never trust Content-Length), then parsed
+      const raw = await readBody(c.req.raw, MAX_ZIP_BYTES + 1024 * 1024, "ZIP");
+      const form = await new Response(raw, { headers: { "content-type": type } }).formData().catch(() => { throw new ValidationError("Malformed multipart body"); });
       const file = form.get("file");
       if (!(file instanceof File)) throw new ValidationError('Multipart field "file" (the ZIP) is required');
       zip = new Uint8Array(await file.arrayBuffer());
+      if (zip.byteLength > MAX_ZIP_BYTES) throw new TooLargeError("ZIP too large");
       const n = form.get("name");
       name = typeof n === "string" && n.trim() ? n : file.name.replace(/\.zip$/i, "");
     } else {
       zip = await readBody(c.req.raw, MAX_ZIP_BYTES, "ZIP");
       name = c.req.query("name");
     }
-    const parsed = parseZip(zip);
+    const parsed = parseZip(zip, auth.limits.zipLimits(principal));
+    assertCanCreateProject(auth, principal, { kind: "import", bytes: parsed.totalBytes, fileCount: parsed.fileCount });
     const actor = who(c);
     const project = await store.createProject({ name: name?.trim() || "Imported project", creator: actor, ownerId: ownerOf(c) });
     try {
@@ -184,7 +189,8 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
     }
     const raw = await c.req.json().catch(() => ({}));
     const { name } = z.object({ name: z.string().max(120).optional() }).catch({}).parse(raw);
-    assertCanCreateProject(auth, p, { kind: "clone", fileCount: source.fileCount });
+    const su = auth.limits.enforced() ? core.usage.ensure(id) : null;
+    assertCanCreateProject(auth, p, { kind: "clone", fileCount: source.fileCount, bytes: su ? su.assetBytes + su.textBytes : undefined });
     const { project, skipped } = await core.cloneProject(id, { name: name?.trim() || `${source.name} (copy)`, ownerId: ownerOf(c), creator: who(c) });
     auth.audit.log({ kind: "project_clone", actorUserId: p.userId, ip: auth.clientIp(c.req.raw, serverOf(c)), target: id, detail: { to: project.id, skipped: skipped.length } });
     return c.json({ ...view(c, project), skipped }, 201);
@@ -249,16 +255,19 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
     const id = c.req.param("id");
     const path = tail(c, `/api/projects/${id}/assets/`);
     const type = c.req.header("content-type") ?? "";
+    // the budget: upload limit, what is left of the owner's storage, the project's size limit (and the file limit for a new path)
+    const budget = auth.limits.uploadBudget(c.get("principal"), id, { newFile: !(await core.getAssetMeta(id, path)) });
     let data: Uint8Array, mime: string | undefined;
     if (type.startsWith("multipart/form-data")) {
-      if (Number(c.req.header("content-length")) > MAX_ASSET_BYTES + 1024 * 1024) throw new TooLargeError("Upload too large");
-      const form = await c.req.formData().catch(() => { throw new ValidationError("Malformed multipart body"); });
+      const raw = await readBody(c.req.raw, budget.maxBytes + 1024 * 1024, "Upload", budget.error); // + multipart framing; the file itself is checked below
+      const form = await new Response(raw, { headers: { "content-type": type } }).formData().catch(() => { throw new ValidationError("Malformed multipart body"); });
       const file = form.get("file");
       if (!(file instanceof File)) throw new ValidationError('Multipart field "file" is required');
       data = new Uint8Array(await file.arrayBuffer());
+      if (data.byteLength > budget.maxBytes) throw budget.error();
       mime = file.type || undefined;
     } else {
-      data = await readBody(c.req.raw, MAX_ASSET_BYTES, "Asset");
+      data = await readBody(c.req.raw, budget.maxBytes, "Asset", budget.error);
       mime = type.split(";")[0]?.trim() || undefined;
     }
     return c.json(await store.putAsset(id, path, data, mime, who(c)));

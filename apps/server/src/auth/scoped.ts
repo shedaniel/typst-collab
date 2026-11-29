@@ -40,6 +40,7 @@ export function scopedStore(auth: AuthService, principal: Principal, store: Proj
       }
       if (rule === "project:create") {
         auth.require(principal, "project:create");
+        auth.limits.assertCanCreateProject(principal, { kind: "create" });
         const input = args[0] as Record<string, unknown>;
         return fn.apply(store, [{ ...input, ownerId: principal.userId ?? null }, ...args.slice(1)]);
       }
@@ -62,10 +63,17 @@ async function commenterResolve(principal: Principal, store: ProjectStore, fn: (
 }
 
 export function scopedCompile(auth: AuthService, principal: Principal, compile: CompileService): CompileService {
+  /** MCP compiles count against MAX_COMPILES_PER_USER like the REST ones. */
+  const slot = async <T>(projectId: string, run: () => Promise<T>): Promise<T> => {
+    auth.require(principal, "project:read", projectId);
+    const release = auth.limits.acquire("compile", auth.limits.userKey(principal));
+    if (!release) throw auth.limits.capError("compile");
+    try { return await run(); } finally { release(); }
+  };
   return {
-    compile: (projectId, opts) => { auth.require(principal, "project:read", projectId); return compile.compile(projectId, opts); },
-    check: (projectId, main) => { auth.require(principal, "project:read", projectId); return compile.check(projectId, main); },
-    documentIndex: (projectId, main) => { auth.require(principal, "project:read", projectId); return compile.documentIndex(projectId, main); },
+    compile: (projectId, opts) => slot(projectId, () => compile.compile(projectId, opts)),
+    check: (projectId, main) => slot(projectId, () => compile.check(projectId, main)),
+    documentIndex: (projectId, main) => slot(projectId, () => compile.documentIndex(projectId, main)),
     exportCapabilities: () => compile.exportCapabilities(),
   };
 }

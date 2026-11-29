@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Context, MiddlewareHandler } from "hono";
 import { matchedRoutes } from "hono/route";
+import { RateLimitedError } from "../core/errors";
 import { log } from "../core/log";
 import { hasSessionCookie, sessionCookie } from "./cookies";
 import { isHttps, isMutating, originAllowed } from "./request";
@@ -97,6 +98,30 @@ export function securityHeaders(auth: AuthService, csp: string): MiddlewareHandl
   };
 }
 
+/**
+ * General API burst limiter (`accounts` mode): RATE_LIMIT_API_PER_MIN requests per minute per principal (account, guest session, or
+ * address for anonymous callers), `X-RateLimit-*` headers on every API response, 429 + `Retry-After` beyond it. Health checks are exempt.
+ */
+export function apiRateLimit(auth: AuthService): MiddlewareHandler {
+  return async (c, next) => {
+    const max = auth.config.limits.rateLimitApiPerMin;
+    if (max <= 0 || !(c.req.path.startsWith("/api/") || c.req.path === "/mcp") || c.req.path === "/api/health") return next();
+    const p = c.get("principal");
+    const key = auth.limits.rateKey(p);
+    const r = auth.rates.hit(`api:${key}`, max, 60_000);
+    c.header("x-ratelimit-limit", String(max));
+    if (!r.ok) {
+      c.header("x-ratelimit-remaining", "0");
+      c.header("x-ratelimit-reset", String(r.retryAfterSec));
+      auth.limits.noteHit("rate_limit_api", p.userId ?? null);
+      throw new RateLimitedError(`Too many requests. Try again in ${r.retryAfterSec} seconds.`, r.retryAfterSec);
+    }
+    c.header("x-ratelimit-remaining", String(r.remaining));
+    c.header("x-ratelimit-reset", String(r.resetSec));
+    return next();
+  };
+}
+
 /** Default-deny route guard driven by `ROUTE_POLICY`. No-op in `none` mode. */
 export function routeGuard(auth: AuthService): MiddlewareHandler {
   return async (c, next) => {
@@ -137,6 +162,18 @@ export function routeGuard(auth: AuthService): MiddlewareHandler {
         const d = auth.authorize(principal, policy.action, { projectId });
         if (!d.ok) return deny(c, d);
         if (policy.export && principal.kind === "guest" && !auth.guestExport()) return err(c, 403, "guest_export_disabled", "Exporting is disabled for guests on this server.");
+        if (policy.heavy) {
+          // compile / export / render: a stricter per-minute bucket, and (compiles) a cap on how many run at once per user
+          const key = auth.limits.rateKey(principal);
+          const max = auth.config.limits.rateLimitHeavyPerMin;
+          if (max > 0 && auth.limits.enforced()) {
+            const r = auth.rates.hit(`heavy:${key}`, max, 60_000);
+            if (!r.ok) { auth.limits.noteHit("rate_limit_heavy", principal.userId ?? null); throw new RateLimitedError(`Too many compile/export requests. Try again in ${r.retryAfterSec} seconds.`, r.retryAfterSec, "rate_limited_heavy"); }
+          }
+          const release = policy.heavy === "compile" ? auth.limits.acquire("compile", auth.limits.userKey(principal)) : () => {};
+          if (!release) throw auth.limits.capError("compile");
+          try { return await next(); } finally { release(); }
+        }
         return next();
       }
     }

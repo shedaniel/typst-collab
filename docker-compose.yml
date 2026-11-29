@@ -71,6 +71,18 @@ services:
       GUEST_EXPORT: "${GUEST_EXPORT:-true}"
       USERS_CAN_INVITE: "${USERS_CAN_INVITE:-false}"
       MAX_LINKS_PER_PROJECT: "${MAX_LINKS_PER_PROJECT:-20}"
+      # Limits (docs/AUTH.md section 10; 0 = unlimited; the admin settings override these at runtime; nothing is enforced with AUTH_MODE=none)
+      DEFAULT_USER_STORAGE_MB: "${DEFAULT_USER_STORAGE_MB:-1024}"
+      DEFAULT_USER_MAX_PROJECTS: "${DEFAULT_USER_MAX_PROJECTS:-0}"
+      MAX_PROJECT_MB: "${MAX_PROJECT_MB:-0}"
+      MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-100}"
+      MAX_FILES_PER_PROJECT: "${MAX_FILES_PER_PROJECT:-500}"
+      MAX_DOC_MB: "${MAX_DOC_MB:-64}"
+      MAX_COMPILES_PER_USER: "${MAX_COMPILES_PER_USER:-2}"
+      MAX_LSP_PER_USER: "${MAX_LSP_PER_USER:-4}"
+      MAX_WS_PER_IP: "${MAX_WS_PER_IP:-40}"
+      RATE_LIMIT_API_PER_MIN: "${RATE_LIMIT_API_PER_MIN:-600}"
+      RATE_LIMIT_HEAVY_PER_MIN: "${RATE_LIMIT_HEAVY_PER_MIN:-30}"
     volumes:
       - app-data:/data
     depends_on:
