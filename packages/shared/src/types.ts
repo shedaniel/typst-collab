@@ -29,7 +29,7 @@ export interface TreeEntry {
   updatedAt?: number;
 }
 
-export type VersionKind = "auto" | "manual" | "pre-restore" | "import";
+export type VersionKind = "auto" | "manual" | "pre-restore" | "import" | "agent";
 export interface VersionSummary {
   id: string;
   projectId: string;
