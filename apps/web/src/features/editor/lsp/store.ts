@@ -21,6 +21,10 @@ interface LspState {
   status: LspStatus;
   /** The server refused another language-server session for this account (close code 4429). */
   capped: boolean;
+  /** Close code 1013: the server as a whole has no language-server slot left (retry shortly). */
+  busy: boolean;
+  /** Try the language server again now. */
+  retry: (() => void) | null;
   client: LSPClient | null;
   serverName: string | null;
   outline: OutlineItem[];
@@ -31,6 +35,6 @@ interface LspState {
 }
 
 export const useLsp = create<LspState>((set) => ({
-  status: "idle", capped: false, client: null, serverName: null, outline: [], outlineSource: null, references: null, quickFixes: null,
+  status: "idle", capped: false, busy: false, retry: null, client: null, serverName: null, outline: [], outlineSource: null, references: null, quickFixes: null,
   set: (p) => set(p),
 }));

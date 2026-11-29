@@ -13,28 +13,21 @@ export function quotaValue(mode: QuotaMode, raw: string, what: string, max = 100
   return { ok: true, value: Number(t) };
 }
 
-/** What an override means for the person reading the table. */
-export function quotaWords(v: number | null | undefined, unit: "MiB" | "projects", effective: number | null | undefined): string {
-  if (v === null || v === undefined) return effective ? "Instance default" : "Instance default (no limit)";
-  if (v === 0) return "Unlimited";
-  return unit === "MiB" ? `${v.toLocaleString("en")} MB` : `${v.toLocaleString("en")} ${v === 1 ? "project" : "projects"}`;
-}
-
 /** The nine instance limits (docs/AUTH.md §10): label, unit, the documented default and a one-line explanation. `0` means unlimited for all of them. */
-export interface LimitField { key: "defaultUserStorageMb" | "defaultUserMaxProjects" | "maxProjectMb" | "maxUploadMb" | "maxFilesPerProject" | "maxDocMb" | "maxCompilesPerUser" | "maxLspPerUser" | "maxWsPerIp"; label: string; unit: string; def: number; hint: string }
+export interface LimitField { why: string; key: "defaultUserStorageMb" | "defaultUserMaxProjects" | "maxProjectMb" | "maxUploadMb" | "maxFilesPerProject" | "maxDocMb" | "maxCompilesPerUser" | "maxLspPerUser" | "maxWsPerIp"; label: string; unit: string; def: number; hint: string }
 export const LIMIT_FIELDS: { group: string; fields: LimitField[] }[] = [
   { group: "Storage", fields: [
-    { key: "defaultUserStorageMb", label: "Storage per user", unit: "MB", def: 1024, hint: "Everything a user owns: text, uploads and saved versions. Overrides per user are set on the Users page." },
-    { key: "defaultUserMaxProjects", label: "Projects per user", unit: "projects", def: 0, hint: "How many projects one account may own." },
-    { key: "maxProjectMb", label: "Size of one project", unit: "MB", def: 0, hint: "A cap per project, on top of the owner’s storage." },
-    { key: "maxUploadMb", label: "One upload", unit: "MB", def: 100, hint: "The largest single file. The owner’s remaining space can make it smaller." },
-    { key: "maxFilesPerProject", label: "Files per project", unit: "files", def: 500, hint: "Text files and uploads together (folders and packages don’t count). Larger projects keep working but can’t add files." },
-    { key: "maxDocMb", label: "Text of one project", unit: "MB", def: 64, hint: "The size of the live document. When it is reached, text can only shrink." },
+    { key: "defaultUserStorageMb", why: "Charged to the owner of a project: their own edits, uploads and saved versions, and everything collaborators add to their projects. At 100 % uploads, imports, copies and new projects are refused; at 110 % edits that add text are refused as well. Administrators are never limited.", label: "Storage per user", unit: "MB", def: 1024, hint: "Everything a user owns: text, uploads and saved versions. Overrides per user are set on the Users page." },
+    { key: "defaultUserMaxProjects", why: "Counts the projects an account owns, not the ones shared with it. Projects over the limit keep working; the owner just cannot create more.", label: "Projects per user", unit: "projects", def: 0, hint: "How many projects one account may own." },
+    { key: "maxProjectMb", why: "A ceiling for one project (text, uploads and versions), independent of the owner's storage. Useful to stop a single project from eating a whole quota.", label: "Size of one project", unit: "MB", def: 0, hint: "A cap per project, on top of the owner’s storage." },
+    { key: "maxUploadMb", why: "Checked against the size announced by the browser and again on the real bytes while they arrive. The owner's remaining space and the project's remaining size can lower it for one upload.", label: "One upload", unit: "MB", def: 100, hint: "The largest single file. The owner’s remaining space can make it smaller." },
+    { key: "maxFilesPerProject", why: "Every file is copied to disk for the compiler and the language server and kept in the live document, so this protects the server more than storage. A project already above it keeps working but cannot add files.", label: "Files per project", unit: "files", def: 500, hint: "Text files and uploads together (folders and packages don’t count). Larger projects keep working but can’t add files." },
+    { key: "maxDocMb", why: "Measured as the project's text bytes, a proxy for the size of the live Yjs document in every collaborator's browser. When it is reached text can only shrink.", label: "Text of one project", unit: "MB", def: 64, hint: "The size of the live document. When it is reached, text can only shrink." },
   ] },
   { group: "Capacity", fields: [
-    { key: "maxCompilesPerUser", label: "Compiles at once, per user", unit: "compiles", def: 2, hint: "Exports, page renders and checks running together. Administrators are exempt." },
-    { key: "maxLspPerUser", label: "Editor sessions, per user", unit: "sessions", def: 4, hint: "Language-server connections, roughly one per open project tab." },
-    { key: "maxWsPerIp", label: "Connections, per address", unit: "connections", def: 40, hint: "Live-editing and language-server sockets from one network address." },
+    { key: "maxCompilesPerUser", why: "PDF and image exports, page renders and checks that run at the same time for one account (also from MCP tools). The next one gets a 429 and is retried by the app. Administrators are exempt.", label: "Compiles at once, per user", unit: "compiles", def: 2, hint: "Exports, page renders and checks running together. Administrators are exempt." },
+    { key: "maxLspPerUser", why: "A language server (tinymist) runs per open project tab. At the cap the next tab opens in basic mode and says so; close a tab to free a slot.", label: "Editor sessions, per user", unit: "sessions", def: 4, hint: "Language-server connections, roughly one per open project tab." },
+    { key: "maxWsPerIp", why: "Live-editing and language-server sockets from one network address (a whole office can share one). Over it new connections are refused until some close.", label: "Connections, per address", unit: "connections", def: 40, hint: "Live-editing and language-server sockets from one network address." },
   ] },
 ];
 

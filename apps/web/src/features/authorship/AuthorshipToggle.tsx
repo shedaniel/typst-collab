@@ -28,7 +28,7 @@ export function AuthorshipToggle() {
     : "Tint text by the person who wrote it";
   return (
     <Tip label={enabled ? "Hide authorship" : "Show authorship"} desc={desc} side="top">
-      <button type="button" className={`sb-btn${enabled ? " is-on" : ""}`} aria-pressed={enabled} aria-label="Show authorship" onClick={toggle}>
+      <button type="button" className={`sb-btn${enabled ? " is-on" : ""}`} aria-pressed={enabled} aria-label="Authors: show authorship" onClick={toggle}>
         <Users size={13} /><span>Authors</span>
         {authors.length > 0 && (
           <span className="sb-authors" aria-hidden="true">

@@ -46,21 +46,7 @@ interface TestFixtures {
   skipIfStackMissing: void;
 }
 
-/**
- * Chromium's HTTP cache fails the second of two concurrent downloads of the same 28 MB compiler wasm on a cold profile
- * (net::ERR_CACHE_WRITE_FAILURE) and the app then sits on a stuck "Engine stopped" preview (see README, known issues).
- * Playwright disables the HTTP cache for contexts that have a route installed, so a pass-through route on the wasm is enough.
- */
-export async function avoidColdCacheRace(context: BrowserContext) {
-  await context.route("**/*.wasm", (route) => route.continue());
-}
-
 export const test = base.extend<TestFixtures, WorkerFixtures>({
-  context: async ({ context }, use) => {
-    await avoidColdCacheRace(context);
-    await use(context);
-  },
-
   server: [async ({}, use, workerInfo) => {
     const stack = readStack();
     const name = PROJECT_SERVER[workerInfo.project.name];
@@ -133,7 +119,6 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     await use(async (who) => {
       const ctx = await browser.newContext({ baseURL: server.url, viewport: { width: 1440, height: 900 }, locale: "en-US", timezoneId: "UTC", serviceWorkers: "block" });
       opened.push(ctx);
-      await avoidColdCacheRace(ctx);
       if (who) await signIn(ctx, who);
       return ctx;
     });

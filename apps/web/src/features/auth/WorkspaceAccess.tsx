@@ -1,16 +1,20 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Eye, MessageSquare, ShieldAlert } from "lucide-react";
 import type { CollabSession } from "~/features/collab/session";
 import { useConnection } from "~/features/collab/hooks";
 import { Tip } from "~/ui/Tooltip";
 import { endGuestSession, isAccounts } from "~/lib/auth";
 import { useStorageNotice } from "./storageNotice";
-import { noteReadOnly, useAccess, useCan } from "./access";
+import { authApi } from "./authApi";
+import { noteReadOnly, refreshAccess, useAccess, useCan } from "./access";
 import { YJS_READ_ONLY_PREFIX } from "@typst-collab/shared";
 
 /** Feeds the socket's verdicts into the access store, and raises a notice when something wrote locally despite being read-only. */
 export function useWorkspaceAccess(session: CollabSession) {
-  const { denied, closed, closedReason } = useConnection(session);
+  const { denied, closed, closedReason, status } = useConnection(session);
+  // the existing refetch trigger: a (re)connect re-reads the rights and the owner's storage level
+  const wasUp = useRef(false);
+  useEffect(() => { if (status === "connected") { if (wasUp.current) void refreshAccess(authApi.access); wasUp.current = true; } }, [status]);
   useEffect(() => {
     if (!isAccounts()) return;
     const role = denied?.startsWith(YJS_READ_ONLY_PREFIX) ? denied.slice(YJS_READ_ONLY_PREFIX.length) : null;

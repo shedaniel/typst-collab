@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import type { AdminSettings, RegistrationMode } from "@typst-collab/shared";
-import { Check } from "lucide-react";
+import type { AdminSettings, AdminSettingsInfo, RegistrationMode } from "@typst-collab/shared";
+import { Check, Info } from "lucide-react";
+import { Tip } from "~/ui/Tooltip";
 import { toast } from "~/lib/toasts";
 import { errorMessage } from "~/lib/api";
 import { refreshConfig } from "~/lib/auth";
@@ -20,15 +21,22 @@ export const TOGGLES: { id: Toggle; label: string; hint: string }[] = [
   { id: "guestExport", label: "Guests can export", hint: "People using a share link may download the PDF, PNG, SVG or ZIP." },
 ];
 
-const limitsOf = (s: AdminSettings) => Object.fromEntries(LIMIT_FIELDS.flatMap((g) => g.fields.map((f) => [f.key, s[f.key]]))) as Record<string, number>;
+const limitsOf = (s: AdminSettingsInfo) => Object.fromEntries(LIMIT_FIELDS.flatMap((g) => g.fields.map((f) => [f.key, s[f.key]]))) as Record<string, number>;
 
 /** The nine instance limits as one form: whole numbers, `0` = unlimited, one Save with its own feedback. */
-function LimitsCard({ settings, onSaved }: { settings: AdminSettings; onSaved(s: AdminSettings): void }) {
+function LimitsCard({ settings, onSaved }: { settings: AdminSettingsInfo; onSaved(s: AdminSettingsInfo): void }) {
   const current = useMemo(() => limitsOf(settings), [settings]);
   const [form, setForm] = useState<Record<string, string>>(() => Object.fromEntries(Object.entries(current).map(([k, v]) => [k, String(v)])));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false); const [saved, setSaved] = useState(false);
   useEffect(() => { setForm(Object.fromEntries(Object.entries(current).map(([k, v]) => [k, String(v)]))); }, [current]);
+  const defOf = (f: { key: string; def: number }) => (settings.defaults as unknown as Record<string, number> | undefined)?.[f.key] ?? f.def; // the server's configured default, else the documented one
+  const reset = async (key: string, value: number) => {
+    setBusy(true);
+    try { onSaved(await adminApi.updateSettings({ [key]: value })); toast.success("Back to the default"); }
+    catch (x) { toast.error("Couldn’t reset it", errorMessage(x)); }
+    finally { setBusy(false); }
+  };
   const { patch } = parseLimits(form, current);
   const dirty = Object.keys(patch).length > 0 || LIMIT_FIELDS.some((g) => g.fields.some((f) => form[f.key] !== String(current[f.key])));
   const submit = async (e: FormEvent) => {
@@ -51,11 +59,17 @@ function LimitsCard({ settings, onSaved }: { settings: AdminSettings; onSaved(s:
           <h3 className="lim__h">{g.group}</h3>
           {g.fields.map((f) => (
             <div key={f.key} className="lim__row">
-              <label className="lim__label" htmlFor={`lim-${f.key}`}><b>{f.label}</b><small>{f.hint}</small></label>
+              <label className="lim__label" htmlFor={`lim-${f.key}`}>
+                <b>{f.label}{settings.overridden?.includes(f.key) && <span className="lim__custom">custom</span>}
+                  <Tip label={f.label} desc={f.why} side="right"><span className="lim__info" tabIndex={0} role="img" aria-label={`About ${f.label}: ${f.why}`}><Info size={13} aria-hidden="true" /></span></Tip>
+                </b>
+                <small>{f.hint}</small>
+              </label>
               <div className="lim__input">
                 <input id={`lim-${f.key}`} className="input tnum" inputMode="numeric" value={form[f.key] ?? ""} aria-invalid={!!errors[f.key]} aria-describedby={errors[f.key] ? `lim-${f.key}-err` : undefined} onChange={(e) => { setForm({ ...form, [f.key]: e.target.value }); setSaved(false); }} />
                 <span className="lim__unit">{f.unit}</span>
-                <span className="lim__def tnum">{(form[f.key] ?? "") === "0" ? "unlimited" : `default ${f.def === 0 ? "unlimited" : f.def.toLocaleString("en")}`}</span>
+                <span className="lim__def tnum">{(form[f.key] ?? "") === "0" ? "unlimited" : `default ${defOf(f) === 0 ? "unlimited" : defOf(f).toLocaleString("en")}`}</span>
+                {settings.overridden?.includes(f.key) && <button type="button" className="btn btn--sm btn--ghost" disabled={busy} onClick={() => void reset(f.key, defOf(f))} aria-label={`Reset ${f.label} to its default`}>Reset</button>}
               </div>
               {errors[f.key] && <p className="field__error" id={`lim-${f.key}-err`} role="alert">{errors[f.key]}</p>}
             </div>
@@ -73,7 +87,7 @@ function LimitsCard({ settings, onSaved }: { settings: AdminSettings; onSaved(s:
 
 /** `/admin/settings`: the instance's sharing and registration policy. Each change is saved at once and the whole app picks it up. */
 export function SettingsPanel() {
-  const [s, setS] = useState<AdminSettings | null>(null);
+  const [s, setS] = useState<AdminSettingsInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
   useEffect(() => { adminApi.settings().then(setS, (e) => setError(errorMessage(e))); }, []);
@@ -93,7 +107,7 @@ export function SettingsPanel() {
       {s && (
         <>
           <section className="acct__card" aria-labelledby="set-reg">
-            <h2 id="set-reg">Registration</h2>
+            <h2 id="set-reg">Registration{s.overridden?.includes("registration") && <><span className="lim__custom">custom</span><button type="button" className="btn btn--sm btn--ghost" disabled={saving !== null} onClick={() => void save({ registration: s.defaults.registration }, "registration")}>Reset to {s.defaults.registration}</button></>}</h2>
             <div className="set__radios" role="radiogroup" aria-labelledby="set-reg">
               {REGISTRATION_CHOICES.map((c) => (
                 <label key={c.id} className="set__opt">
@@ -111,7 +125,7 @@ export function SettingsPanel() {
                 return (
                   <label key={t.id} className="set__opt">
                     <input type="checkbox" role="switch" checked={s[t.id] && !off} disabled={off || saving !== null} onChange={(e) => void save({ [t.id]: e.target.checked }, t.id)} />
-                    <span><b>{t.label}</b><small>{off ? "Switch registration to by invite or open first." : t.hint}</small></span>
+                    <span><b>{t.label}{s.overridden?.includes(t.id) && <span className="lim__custom">custom</span>}</b><small>{off ? "Switch registration to by invite or open first." : t.hint}{s.overridden?.includes(t.id) && <> <button type="button" className="linkish" disabled={saving !== null} onClick={(ev) => { ev.preventDefault(); void save({ [t.id]: s.defaults[t.id] }, t.id); }}>Reset to {s.defaults[t.id] ? "on" : "off"}</button></>}</small></span>
                   </label>
                 );
               })}

@@ -9,10 +9,15 @@ interface ResizerProps {
   label: string;
   /** Keyboard step in px */
   onNudge?(delta: number): void;
+  /** A focusable separator is a window splitter: it reports its position (`value` between `min` and `max`, in the unit `unit`). */
+  value: number;
+  min: number;
+  max: number;
+  unit?: "px" | "%";
 }
 
 /** A thin drag handle between panes. Vertical = splits left/right. */
-export function Resizer({ orientation, onDrag, onStart, onEnd, label, onNudge }: ResizerProps) {
+export function Resizer({ orientation, onDrag, onStart, onEnd, label, onNudge, value, min, max, unit = "px" }: ResizerProps) {
   const start = useRef(0);
   const horizontalBar = orientation === "horizontal";
 
@@ -39,6 +44,10 @@ export function Resizer({ orientation, onDrag, onStart, onEnd, label, onNudge }:
       role="separator"
       aria-orientation={horizontalBar ? "horizontal" : "vertical"}
       aria-label={label}
+      aria-valuenow={Math.round(value)}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuetext={`${Math.round(value)}${unit === "%" ? " percent" : " pixels"}`}
       tabIndex={0}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}

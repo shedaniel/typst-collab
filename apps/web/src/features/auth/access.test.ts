@@ -40,3 +40,19 @@ describe("role gating", () => {
     expect(s.readOnly).toBe(true);
   });
 });
+
+describe("the owner's storage level rides on the access call", () => {
+  it("applyAccess keeps quotaLevel (absent = no limit), and a refresh updates it without resetting what the socket taught us", async () => {
+    const { applyAccess, refreshAccess, useAccess: store } = await import("./access");
+    const { useAuth } = await import("~/lib/auth");
+    useAuth.setState({ mode: "accounts" });
+    applyAccess("p1", { role: "editor", canEdit: true, canComment: true, canManage: false, canClone: false, quotaLevel: { level: "ok", ownerName: "Quinn" } });
+    expect(store.getState().quotaLevel).toEqual({ level: "ok", ownerName: "Quinn" });
+    store.setState({ denied: "viewer" });
+    await refreshAccess(async () => ({ role: "editor", canEdit: true, canComment: true, canManage: false, canClone: true, quotaLevel: { level: "full", ownerName: "Quinn" } }), true);
+    expect(store.getState()).toMatchObject({ quotaLevel: { level: "full", ownerName: "Quinn" }, canClone: true, denied: "viewer" });
+    await refreshAccess(async () => ({ role: "editor", canEdit: true, canComment: true, canManage: false, canClone: true }), true);
+    expect(store.getState().quotaLevel).toBeNull();
+    useAuth.setState({ mode: "none" });
+  });
+});

@@ -25,6 +25,8 @@
   --ink-2: light-dark(oklch(0.4 0.02 265), oklch(0.78 0.01 90));
   --ink-3: light-dark(oklch(0.52 0.015 265), oklch(0.66 0.012 90));
   --ink-faint: light-dark(oklch(0.66 0.012 265), oklch(0.5 0.012 262));
+  /* the dimmest ink that is still readable text (>= 4.5:1 on paper and on the grey surfaces): line numbers, small status text. --ink-faint is for decoration only. */
+  --ink-dim: light-dark(oklch(0.54 0.015 265), oklch(0.65 0.012 90));
 
   /* accent (Typst teal) */
   --accent: light-dark(oklch(0.5 0.1 205), oklch(0.77 0.11 200));

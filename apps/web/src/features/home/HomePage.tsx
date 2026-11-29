@@ -161,9 +161,12 @@ export function HomePage() {
         ) : visible.length === 0 ? (
           <p className="home__none">Nothing called “{query}”. <button type="button" className="link-btn" onClick={() => setQuery("")}>Clear the search</button></p>
         ) : (
-          <ol className="home__list" id="home-list" role="tabpanel" aria-labelledby={accounts ? `tab-${tab}` : undefined}>
-            {visible.map((p) => <ProjectRow key={p.id} project={p} onChange={replace} onDeleted={drop} />)}
-          </ol>
+          // the tab panel is a wrapper: a list that is itself given role=tabpanel loses its list semantics (its <li> would have no list parent)
+          <div id="home-list" role={accounts ? "tabpanel" : undefined} aria-labelledby={accounts ? `tab-${tab}` : undefined}>
+            <ol className="home__list">
+              {visible.map((p) => <ProjectRow key={p.id} project={p} onChange={replace} onDeleted={drop} />)}
+            </ol>
+          </div>
         )}
       </main>
 

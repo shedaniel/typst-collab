@@ -6,7 +6,7 @@ import { ipsVisible } from "~/lib/auth";
 import { formatIp } from "~/lib/ip";
 import { absoluteTime, relativeTime } from "~/lib/time";
 import { adminApi } from "./authApi";
-import { AUDIT_GROUPS, AUDIT_RANGES, applyRange, describeAudit, rangeCutoff, type AuditRange } from "./audit";
+import { AUDIT_GROUPS, AUDIT_RANGES, describeAudit, rangeBounds, targetText, type AuditRange } from "./audit";
 
 const PAGE = 100;
 
@@ -28,7 +28,7 @@ function Row({ e, nameOf }: { e: AuditEntryInfo; nameOf(id: string): string | nu
             <dt>When</dt><dd>{absoluteTime(e.at)}</dd>
             <dt>Kind</dt><dd><code>{e.kind}</code></dd>
             <dt>By</dt><dd>{e.actor ? `${e.actor.displayName} (@${e.actor.username})` : "No account (the server or an anonymous visitor)"}</dd>
-            {e.target && <><dt>Target</dt><dd><code>{e.target}</code></dd></>}
+            {e.target && <><dt>Target</dt><dd>{targetText(e)}{e.targetKind === "project" || e.targetKind === "token" ? <> <code>{e.target}</code></> : null}</dd></>}
             <dt>Address</dt><dd>{showIp ? (e.actorIp ? formatIp(e.actorIp, true).text : "Not recorded") : "Hidden by the server’s SHOW_IPS setting"}</dd>
           </dl>
           {e.detail && <pre className="aud__json" aria-label="Detail">{JSON.stringify(e.detail, null, 2)}</pre>}
@@ -40,6 +40,7 @@ function Row({ e, nameOf }: { e: AuditEntryInfo; nameOf(id: string): string | nu
 
 /** `/admin/audit`: the last 90 days, newest first, with filters and paging as you scroll. */
 export function AuditPanel() {
+  const [custom, setCustom] = useState({ from: "", to: "" });
   const [kind, setKind] = useState(""); const [actor, setActor] = useState(""); const [range, setRange] = useState<AuditRange>("all");
   const [entries, setEntries] = useState<AuditEntryInfo[]>([]);
   const [next, setNext] = useState<number | null>(null);
@@ -58,14 +59,13 @@ export function AuditPanel() {
     const mine = ++seq.current;
     setLoading(true); setError(null);
     try {
-      const r = await adminApi.audit({ limit: PAGE, before, kind: kind || undefined, actor: actorQ || undefined });
+      const r = await adminApi.audit({ limit: PAGE, before, kind: kind || undefined, actor: actorQ || undefined, ...rangeBounds(range, custom) });
       if (mine !== seq.current) return;
-      const { shown, done: past } = applyRange(r.entries, rangeCutoff(range));
-      setEntries((cur) => (replace ? shown : [...cur, ...shown]));
-      setNext(r.nextBefore); setDone(past || r.nextBefore === null);
+      setEntries((cur) => (replace ? r.entries : [...cur, ...r.entries]));
+      setNext(r.nextBefore); setDone(r.nextBefore === null);
     } catch (e) { if (mine === seq.current) setError(errorMessage(e)); }
     finally { if (mine === seq.current) setLoading(false); }
-  }, [kind, actorQ, range]);
+  }, [kind, actorQ, range, custom]);
   useEffect(() => { setEntries([]); setNext(null); setDone(false); void fetchPage(null, true); }, [fetchPage]);
 
   const more = useCallback(() => { if (!loading && !done && next !== null) void fetchPage(next, false); }, [loading, done, next, fetchPage]);
@@ -87,6 +87,12 @@ export function AuditPanel() {
         <select className="input aud__sel" aria-label="Time range" value={range} onChange={(e) => setRange(e.target.value as AuditRange)}>
           {AUDIT_RANGES.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
         </select>
+        {range === "custom" && (
+          <>
+            <label className="aud__when"><span>From</span><input type="datetime-local" className="input" value={custom.from} onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))} /></label>
+            <label className="aud__when"><span>Until</span><input type="datetime-local" className="input" value={custom.to} onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))} /></label>
+          </>
+        )}
         <span className="acct__note tnum" style={{ marginLeft: "auto" }}>{entries.length} shown · kept 90 days</span>
       </div>
       {error && <p className="field__error" role="alert">{error}</p>}

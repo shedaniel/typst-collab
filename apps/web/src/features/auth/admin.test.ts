@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AuditEntryInfo } from "@typst-collab/shared";
-import { applyRange, describeAudit, rangeCutoff } from "./audit";
-import { parseLimits, quotaModeOf, quotaValue, quotaWords, LIMIT_FIELDS } from "./quota";
+import { describeAudit, rangeBounds, targetText } from "./audit";
+import { parseLimits, quotaModeOf, quotaValue, LIMIT_FIELDS } from "./quota";
 import { rangeText } from "./AdminProjects";
 import { buildNewToken, emptyTokenForm, snippet, tokenLine, TOKEN_PLACEHOLDER } from "./tokens";
 
@@ -13,7 +13,7 @@ describe("audit sentences", () => {
     expect(describeAudit(entry({ kind: "user_update", target: "bob", detail: { storageQuotaMb: 5, maxProjects: 0 } })).text).toBe("Ada changed bob: storage limit 5 MB and project limit unlimited");
     expect(describeAudit(entry({ kind: "user_update", target: "bob", detail: { storageQuotaMb: null } })).text).toMatch(/storage limit default/);
     expect(describeAudit(entry({ kind: "settings_update", detail: { maxFilesPerProject: { from: 500, to: 100 }, registration: { from: "closed", to: "invite" } } })).text).toBe("Ada changed settings: files per project 500 → 100; registration closed → invite");
-    expect(describeAudit(entry({ kind: "project_transfer", target: "p1", detail: { from: "u1", to: "u2" } }), (id) => ({ u1: "Ada", u2: "Bob" }[id] ?? null)).text).toBe("Ada transferred p1 to Bob from Ada");
+    expect(describeAudit(entry({ kind: "project_transfer", target: "p1", detail: { from: "u1", to: "u2" } }), (id: string) => ({ u1: "Ada", u2: "Bob" } as Record<string, string>)[id] ?? null).text).toBe("Ada transferred p1 to Bob from Ada");
     const hits = describeAudit(entry({ kind: "limit_hits", actor: null, detail: { hits: [{ kind: "quota", owner: "u1", count: 3 }, { kind: "file_limit", owner: "u1", count: 1 }] } }));
     expect(hits).toEqual({ tone: "warn", text: "4 requests refused by limits: storage ×3 and file limit ×1" });
   });
@@ -24,14 +24,22 @@ describe("audit sentences", () => {
   });
   it("an unknown kind still shows, in words", () => expect(describeAudit(entry({ kind: "some_new_thing", target: "t" })).text).toBe("Ada: some new thing t"));
   it("without an actor it is the server", () => expect(describeAudit(entry({ kind: "logout", actor: null })).text).toBe("The server signed out"));
-  it("a time range cuts the page and says when paging can stop", () => {
-    const now = 10_000_000; const cut = rangeCutoff("1h", now)!;
-    expect(cut).toBe(now - 3_600_000); expect(rangeCutoff("all", now)).toBeNull();
-    const page = [entry({ id: 3, at: now - 1000 }), entry({ id: 2, at: now - 3_000_000 }), entry({ id: 1, at: now - 4_000_000 })];
-    const r = applyRange(page, cut);
-    expect(r.shown.map((e) => e.id)).toEqual([3, 2]); expect(r.done).toBe(true);
-    expect(applyRange(page.slice(0, 2), cut).done).toBe(false);
-    expect(applyRange(page, null)).toEqual({ shown: page, done: false });
+  it("time ranges become the server's `since` (inclusive) and `until` (exclusive); custom bounds come from the date fields", () => {
+    const now = 10_000_000;
+    expect(rangeBounds("all", { from: "", to: "" }, now)).toEqual({});
+    expect(rangeBounds("1h", { from: "", to: "" }, now)).toEqual({ since: now - 3_600_000 });
+    expect(rangeBounds("30d", { from: "", to: "" }, now)).toEqual({ since: now - 30 * 86_400_000 });
+    const c = rangeBounds("custom", { from: "2026-03-01T10:00", to: "2026-03-02T10:00" });
+    expect(c.since).toBe(new Date("2026-03-01T10:00").getTime()); expect(c.until).toBe(new Date("2026-03-02T10:00").getTime());
+    expect(rangeBounds("custom", { from: "", to: "" })).toEqual({}); expect(rangeBounds("custom", { from: "nonsense", to: "" })).toEqual({});
+  });
+  it("entries read by name when the server resolved it, and say so when the project or account is gone", () => {
+    expect(describeAudit(entry({ kind: "version_delete", target: "p1", targetKind: "project", projectName: "Thesis", detail: { freedBytes: 5_242_880 } })).text).toBe("Ada deleted a version of “Thesis”, freeing 5 MB");
+    expect(describeAudit(entry({ kind: "version_prune", target: "p1", targetKind: "project", projectName: null, detail: { removed: 12, freedBytes: 0 } })).text).toBe("Ada pruned old versions of a deleted project (p1): 12 removed");
+    expect(describeAudit(entry({ kind: "export_link", target: "p1", targetKind: "project", projectName: "Thesis", detail: { purpose: "pdf", via: "token" } })).text).toBe("Ada made a signed PDF link for “Thesis” through an agent token");
+    expect(targetText(entry({ kind: "user_update", target: "bob", targetKind: "user", targetUser: { id: "u2", username: "bob", displayName: "Bob B" } }))).toBe("Bob B (@bob)");
+    expect(targetText(entry({ kind: "user_delete", target: "bob", targetKind: "user", targetUser: null }))).toBe("bob (deleted)");
+    expect(describeAudit(entry({ kind: "project_transfer", target: "p1", targetKind: "project", projectName: "Thesis", detail: { from: "u1", to: "u2" } }), (id: string) => ({ u1: "Ada", u2: "Bob" } as Record<string, string>)[id] ?? null).text).toBe("Ada transferred “Thesis” to Bob from Ada");
   });
 });
 
@@ -45,9 +53,6 @@ describe("quota overrides keep null and 0 apart", () => {
   it("a custom value must be a whole number of at least 1 (0 is spelled 'unlimited')", () => {
     for (const bad of ["", "0", "-1", "1.5", "abc"]) expect(quotaValue("custom", bad, "Storage").ok).toBe(false);
     expect(quotaValue("custom", "999999999", "Storage").ok).toBe(false);
-  });
-  it("words for the table", () => {
-    expect(quotaWords(null, "MiB", 1073741824)).toBe("Instance default"); expect(quotaWords(0, "MiB", null)).toBe("Unlimited"); expect(quotaWords(5, "MiB", 1)).toBe("5 MB"); expect(quotaWords(1, "projects", 1)).toBe("1 project");
   });
 });
 

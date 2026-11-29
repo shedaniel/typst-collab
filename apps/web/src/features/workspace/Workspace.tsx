@@ -189,7 +189,7 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
             </div>
             {!narrow && (
               <Resizer
-                orientation="vertical" label="Resize sidebar"
+                orientation="vertical" label="Resize sidebar" value={ui.sidebarWidth} min={200} max={520}
                 onStart={() => { dragStart.current.width = ui.sidebarWidth; }}
                 onDrag={(d) => ui.set("sidebarWidth", Math.max(200, Math.min(520, dragStart.current.width + d)))}
                 onNudge={(d) => ui.set("sidebarWidth", Math.max(200, Math.min(520, ui.sidebarWidth + d)))}
@@ -214,7 +214,7 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
               {ui.panelOpen && (
                 <>
                   <Resizer
-                    orientation="horizontal" label="Resize panel"
+                    orientation="horizontal" label="Resize panel" value={ui.panelHeight} min={90} max={520}
                     onStart={() => { dragStart.current.width = ui.panelHeight; }}
                     onDrag={(d) => ui.set("panelHeight", Math.max(90, Math.min(520, dragStart.current.width - d)))}
                     onNudge={(d) => ui.set("panelHeight", Math.max(90, Math.min(520, ui.panelHeight - d)))}
@@ -226,7 +226,7 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
           )}
           {!narrow && (
             <Resizer
-              orientation="vertical" label="Resize preview"
+              orientation="vertical" label="Resize preview" value={ui.previewShare * 100} min={20} max={75} unit="%"
               onStart={() => { dragStart.current = { share: ui.previewShare, width: centerRef.current?.clientWidth ?? 1 }; }}
               onDrag={onPreviewResize}
               onNudge={(d) => ui.set("previewShare", Math.max(0.2, Math.min(0.75, ui.previewShare - d / (centerRef.current?.clientWidth ?? 1))))}

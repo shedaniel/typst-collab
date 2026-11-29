@@ -1,3 +1,4 @@
+import { createCompileWorker } from "../../preview/warm";
 import { isFontPath, isTextPath, type AssetMeta, type Diagnostic } from "@typst-collab/shared";
 import { getFontPack } from "~/features/fonts/fontPack";
 import { fontSet } from "~/features/preview/sources";
@@ -30,7 +31,7 @@ export async function compileSnapshot(projectId: string, snap: Snapshot, signal:
   for (const [p, m] of Object.entries(snap.assets)) (isFontPath(p) ? projectFonts.push(blobRef(projectId, m)) : (assets[p] = blobRef(projectId, m)));
   const fonts = fontSet(pack, Object.values(text), projectFonts);
 
-  const worker = new Worker(new URL("../../preview/compile.worker.ts", import.meta.url), { type: "module" });
+  const worker = createCompileWorker();
   try {
     return await new Promise<Uint8Array>((resolve, reject) => {
       const post = (m: ToWorker) => worker.postMessage(m);

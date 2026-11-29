@@ -7,6 +7,7 @@ export const ADMIN_SECTIONS: { id: string; label: string; ready: boolean }[] = [
   { id: "users", label: "Users", ready: true },
   { id: "invites", label: "Invites", ready: true },
   { id: "projects", label: "Projects", ready: true },
+  { id: "tokens", label: "Tokens", ready: true },
   { id: "settings", label: "Settings", ready: true },
   { id: "audit", label: "Audit log", ready: true },
 ];

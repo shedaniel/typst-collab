@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { ProjectAccess, ProjectRole } from "@typst-collab/shared";
+import type { ProjectAccess, ProjectQuotaLevel, ProjectRole } from "@typst-collab/shared";
 import { isAccounts } from "~/lib/auth";
 import { toast } from "~/lib/toasts";
 
@@ -17,6 +17,8 @@ export interface AccessState {
   /** "Copy to my account" is allowed (owners/admins always, members by their flag). */
   canClone: boolean;
   viaAdmin: boolean;
+  /** The owner's storage level (accounts mode, owners with a limit). */
+  quotaLevel: ProjectQuotaLevel | null;
   /** The server dropped our writes: `read-only:<role>` seen on the socket. */
   denied: "viewer" | "commenter" | null;
   /** The socket was closed with an auth code and will not reconnect. */
@@ -24,13 +26,13 @@ export interface AccessState {
   set(a: Partial<Omit<AccessState, "set">>): void;
 }
 
-export const FULL_ACCESS = { role: "owner" as ProjectRole, canEdit: true, canComment: true, canManage: true, canClone: false, viaAdmin: false, denied: null, lost: null };
+export const FULL_ACCESS = { role: "owner" as ProjectRole, canEdit: true, canComment: true, canManage: true, canClone: false, viaAdmin: false, quotaLevel: null as ProjectQuotaLevel | null, denied: null, lost: null };
 
 export const useAccess = create<AccessState>((set) => ({ projectId: null, ...FULL_ACCESS, set: (a) => set(a) }));
 
 export function applyAccess(projectId: string, a: ProjectAccess | null) {
   useAccess.setState(a
-    ? { projectId, role: a.role, canEdit: a.canEdit, canComment: a.canComment, canManage: a.canManage, canClone: !!a.canClone, viaAdmin: !!a.viaAdmin, denied: null, lost: null }
+    ? { projectId, role: a.role, canEdit: a.canEdit, canComment: a.canComment, canManage: a.canManage, canClone: !!a.canClone, viaAdmin: !!a.viaAdmin, quotaLevel: a.quotaLevel ?? null, denied: null, lost: null }
     : { projectId, ...FULL_ACCESS });
 }
 
@@ -64,4 +66,20 @@ export async function loadAccess(projectId: string, fetcher: (id: string) => Pro
   const a = await fetcher(projectId);
   applyAccess(projectId, a);
   return a;
+}
+
+let lastRefresh = 0;
+/**
+ * Re-read the rights and the owner's storage level of the open project, without resetting what the socket has taught us (`denied`,
+ * `lost`). Called on the existing triggers (reconnect, window focus) and after a quota refusal: the level is cheap, but there is no polling.
+ */
+export async function refreshAccess(fetcher: (id: string) => Promise<ProjectAccess>, force = false): Promise<void> {
+  const id = useAccess.getState().projectId;
+  if (!id || !isAccounts() || (!force && Date.now() - lastRefresh < 10_000)) return;
+  lastRefresh = Date.now();
+  try {
+    const a = await fetcher(id);
+    if (useAccess.getState().projectId !== id) return;
+    useAccess.setState({ canEdit: a.canEdit, canComment: a.canComment, canManage: a.canManage, canClone: !!a.canClone, quotaLevel: a.quotaLevel ?? null });
+  } catch { /* keep what we know */ }
 }

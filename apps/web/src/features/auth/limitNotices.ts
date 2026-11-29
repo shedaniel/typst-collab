@@ -5,6 +5,8 @@ import { setToastSuppressor, useToasts } from "~/lib/toasts";
 import { isAccounts } from "~/lib/auth";
 import { useStorageNotice } from "./storageNotice";
 import { refreshUsage } from "./usage";
+import { refreshAccess } from "./access";
+import { authApi } from "./authApi";
 
 /**
  * One live toast that counts down. A second call while one is showing keeps the later end; when the time is up the toast goes and
@@ -33,6 +35,7 @@ export function handleLimit(e: ApiError) {
   if (isQuotaCode(e.code)) {
     useStorageNotice.getState().refused(e.code, e.details);
     void refreshUsage(true);
+    void refreshAccess(authApi.access, true); // the owner's level from the access call, now that something was refused
     return;
   }
   if (isRateCode(e.code)) {
@@ -53,6 +56,6 @@ export function installLimitNotices() {
   limitEvents.onLimit = handleLimit;
   limitEvents.onRetry = handleRetry;
   // the call sites toast the failure with its message; while a countdown shows the same thing, do not say it twice
-  setToastSuppressor((detail) => countdownActive() && !!detail && /^Too many (requests|compiles)/.test(detail));
+  setToastSuppressor((detail) => countdownActive() && !!detail && /^(Too many (requests|compiles)|The server is busy)/.test(detail));
 }
 installLimitNotices();

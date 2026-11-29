@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { AccountUsage, ProjectUsageInfo, QuotaLevel } from "@typst-collab/shared";
+import type { AccountUsage, ProjectUsageInfo } from "@typst-collab/shared";
 import { formatBytes } from "~/lib/time";
 import { isAccounts, isGuest } from "~/lib/auth";
 import { usageApi } from "./authApi";
@@ -34,8 +34,6 @@ export function meterFor(used: number, limit: number | null | undefined): Meter 
     : tone === "warn" ? "Getting full." : null;
   return { unlimited: false, fraction: Math.min(1, ratio), percent, tone, used: formatBytes(u), limit: formatBytes(limit), text: `${formatBytes(u)} of ${formatBytes(limit)}`, hint };
 }
-
-export const levelTone = (l: QuotaLevel): MeterTone => (l === "hard" ? "over" : l === "soft" ? "full" : "ok");
 
 interface UsageState {
   account: AccountUsage | null;

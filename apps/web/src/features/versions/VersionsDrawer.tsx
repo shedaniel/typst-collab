@@ -1,6 +1,12 @@
-import { canEditNow, noteReadOnly } from "~/features/auth/access";
+import { canEditNow, noteReadOnly, refreshAccess, useAccess } from "~/features/auth/access";
+import { useAuth } from "~/lib/auth";
+import { authApi, versionApi } from "~/features/auth/authApi";
+import { refreshUsage } from "~/features/auth/usage";
+import { Tip } from "~/ui/Tooltip";
+import { PruneDialog } from "./PruneDialog";
+import { versionDeleteError } from "./prune";
 import { lazy, Suspense, useState } from "react";
-import { Bookmark, Clock, RotateCcw, Save } from "lucide-react";
+import { Bookmark, Clock, RotateCcw, Save, Scissors, Trash2 } from "lucide-react";
 import type { VersionSummary } from "@typst-collab/shared";
 import { Dialog } from "~/ui/Dialog";
 import { Avatar } from "~/ui/Avatar";
@@ -30,6 +36,18 @@ export function VersionsDrawer({ open, onClose, projectId, session }: { open: bo
   const [label, setLabel] = useState("");
   const [saving, setSaving] = useState(false);
   const [selected, setSelected] = useState<VersionSummary | null>(null);
+  const [pruning, setPruning] = useState(false);
+  // deleting versions frees storage: owners and administrators, accounts mode only (none mode is unchanged)
+  const canPrune = useAuth((a) => a.mode === "accounts" && !a.guest) && useAccess((a) => a.canManage);
+  const removeVersion = async (v: VersionSummary) => {
+    const ok = await confirmDialog({ title: "Delete this version?", message: `“${v.label ?? KIND_LABEL[v.kind]}” from ${absoluteTime(v.createdAt)} is removed for good. Files that only this version contains are removed from storage.`, confirmLabel: "Delete version", danger: true });
+    if (!ok) return;
+    try {
+      const r = await versionApi.remove(projectId, v.id);
+      toast.success("Version deleted", r.freedBytes > 0 ? `Freed ${formatBytes(r.freedBytes)}.` : "No storage was freed: its files are still in use.");
+      versions.reload(); void refreshUsage(true); void refreshAccess(authApi.access, true);
+    } catch (err) { toast.error("Couldn’t delete the version", versionDeleteError(err, v)); }
+  };
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,6 +102,7 @@ export function VersionsDrawer({ open, onClose, projectId, session }: { open: bo
             <input className="input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Name this moment, e.g. “Before restructuring”" maxLength={80} aria-label="Version name" />
             <button type="submit" className={`btn btn--primary${saving ? " is-busy" : ""}`} disabled={saving}><Save size={14} /> Save</button>
           </form>
+          {canPrune && <div className="vprune"><button type="button" className="btn btn--sm" onClick={() => setPruning(true)}><Scissors size={13} />Prune old versions…</button></div>}
           {versions.loading && !versions.data && <div className="vlist__loading"><span className="spinner" /> Loading history</div>}
           {versions.error && <p className="field__error" role="alert">Couldn’t load history: {versions.error.message}</p>}
           {versions.data?.length === 0 && <p className="vlist__empty">No snapshots yet. The first one appears a few minutes after you start editing, or save one now.</p>}
@@ -104,6 +123,7 @@ export function VersionsDrawer({ open, onClose, projectId, session }: { open: bo
                         </div>
                       </div>
                       <button type="button" className="btn btn--sm" onClick={() => setSelected(v)}>Compare</button>
+                      {canPrune && <Tip label="Delete this version"><button type="button" className="icon-btn icon-btn--sm" aria-label={`Delete version ${v.label ?? KIND_LABEL[v.kind]}`} onClick={() => void removeVersion(v)}><Trash2 size={14} /></button></Tip>}
                     </li>
                   ))}
                 </ol>
@@ -112,6 +132,7 @@ export function VersionsDrawer({ open, onClose, projectId, session }: { open: bo
           </div>
         </>
       )}
+      {canPrune && <PruneDialog open={pruning} onClose={() => setPruning(false)} projectId={projectId} onDone={() => versions.reload()} />}
     </Dialog>
   );
 }

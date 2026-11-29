@@ -186,3 +186,16 @@
 .tok__secret { display: grid; gap: 10px; padding: 14px; border: 1px solid color-mix(in oklch, var(--warn) 45%, var(--line)); border-left-width: 3px; border-radius: var(--r-md); background: var(--surface); }
 .tok__warn { display: flex; gap: 8px; margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--ink-2); }
 .tok__warn svg { flex: none; margin-top: 2px; color: var(--warn); }
+
+.aud__when { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-3); }
+.aud__when .input { width: auto; }
+
+.tok__rename { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tok__rename .input { width: 200px; height: 28px; }
+
+.lim__custom { margin-left: 8px; padding: 1px 7px; border-radius: 8px; background: var(--accent-soft); color: var(--accent-strong); font-size: 10.5px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; }
+.lim__info { display: inline-grid; place-items: center; margin-left: 6px; width: 18px; height: 18px; border-radius: 50%; color: var(--ink-3); vertical-align: -3px; cursor: help; }
+.lim__info:hover, .lim__info:focus-visible { color: var(--ink); background: var(--surface-2); outline: none; }
+
+.set__opt .linkish { border: 0; background: none; padding: 0; color: var(--accent-strong); text-decoration: underline; font: inherit; cursor: pointer; }
+#set-reg { display: flex; align-items: center; gap: 4px; }

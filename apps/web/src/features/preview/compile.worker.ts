@@ -95,9 +95,19 @@ async function readBytes(url: string, onBytes: (n: number) => void): Promise<Uin
   const bump = () => { clearTimeout(idle); idle = setTimeout(() => ctl.abort(), IDLE_ABORT_MS); };
   let received = 0;
   try {
-    let res: Response;
-    try { res = await fetch(url, { signal: ctl.signal }); }
-    catch (e) { throw new FetchProblem(ctl.signal.aborted ? `no response for ${IDLE_ABORT_MS / 1000} s` : `network error: ${reason(e)}`, path(url), undefined, 0); }
+    let res: Response | undefined;
+    // 429 / 503 `busy` on a download: wait what the server asked (up to a minute, twice), with a countdown on the page, then try again
+    for (let attempt = 0; ; attempt++) {
+      try { res = await fetch(url, { signal: ctl.signal }); }
+      catch (e) { throw new FetchProblem(ctl.signal.aborted ? `no response for ${IDLE_ABORT_MS / 1000} s` : `network error: ${reason(e)}`, path(url), undefined, 0); }
+      const wait = Number(res.headers.get("retry-after"));
+      if ((res.status === 429 || res.status === 503) && attempt < 2 && wait > 0 && wait <= 60) {
+        clearTimeout(idle); post({ t: "ratelimit", wait }); wlog(`${path(url)}: HTTP ${res.status}, waiting ${wait} s`);
+        await new Promise((r) => setTimeout(r, wait * 1000));
+        bump(); continue;
+      }
+      break;
+    }
     if (!res.ok) throw new FetchProblem(`HTTP ${res.status} ${res.statusText}`.trim(), path(url), res.status, 0);
     if (!res.body) { const buf = new Uint8Array(await res.arrayBuffer()); onBytes(buf.length); return buf; }
     const chunks: Uint8Array[] = [];
@@ -123,7 +133,18 @@ let modulePromise: Promise<WebAssembly.Module> | null = null;
 
 /** Downloads (cacheable: it is a hashed static asset) and compiles the compiler once per worker, reporting progress. */
 function compilerModule(): Promise<WebAssembly.Module> {
+  // the page downloads the compiler once for all workers and hands it over; a worker the page did not announce it to downloads it itself
+  if (pageModule) return pageModule.promise;
   return (modulePromise ??= loadCompilerModule().catch((e) => { modulePromise = null; throw e; }));
+}
+
+let pageModule: { promise: Promise<WebAssembly.Module>; resolve(m: WebAssembly.Module): void; reject(e: Error): void } | null = null;
+function expectModuleFromPage() {
+  if (pageModule) return;
+  let resolve!: (m: WebAssembly.Module) => void, reject!: (e: Error) => void;
+  const promise = new Promise<WebAssembly.Module>((a, b) => { resolve = a; reject = b; });
+  promise.catch(() => undefined); // reported by the page (the boot panel); nothing here may become an unhandled rejection
+  pageModule = { promise, resolve, reject };
 }
 
 async function loadCompilerModule(): Promise<WebAssembly.Module> {
@@ -421,6 +442,9 @@ async function snippet(id: number, source: string) {
 
 self.onmessage = (e: MessageEvent<ToWorker>) => {
   const m = e.data;
+  if (m.t === "module-pending") { expectModuleFromPage(); return; }
+  if (m.t === "module") { expectModuleFromPage(); pageModule!.resolve(m.module); wlog("compiler: received from the page"); return; }
+  if (m.t === "module-failed") { expectModuleFromPage(); pageModule!.reject(new Error("The compiler could not be downloaded (see the boot panel)")); return; }
   // Warm-ups run beside everything else: downloads overlap instead of queueing behind each other.
   if (m.t === "warm") { void warm(m); return; }
   // Serialise: a sync must finish before the compile that follows it starts.

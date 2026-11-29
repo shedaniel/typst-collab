@@ -1,6 +1,6 @@
 .wc-btn { max-width: 100%; }
 .wc-sel { color: var(--accent-strong); }
-.wc-total { color: var(--ink-faint); }
+.wc-total { color: var(--ink-dim); }
 @media (max-width: 900px) { .wc-total { display: none; } }
 .wc-pop { width: min(440px, calc(100vw - 16px)); padding: 0; }
 .wc { display: grid; gap: 12px; padding: 14px; max-height: min(78vh, 640px); overflow: auto; }

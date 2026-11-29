@@ -9,6 +9,8 @@ import { api, errorMessage } from "~/lib/api";
 import { isAdmin } from "~/lib/auth";
 import { formatBytes, relativeTime } from "~/lib/time";
 import { adminApi, usageApi } from "./authApi";
+import { useAccess } from "./access";
+import { useWorkspace } from "~/features/workspace/store";
 import { breakdownOf, meterFor, refreshUsage } from "./usage";
 import { useStorageNotice } from "./storageNotice";
 import { UsageMeter } from "./UsageMeter";
@@ -45,6 +47,7 @@ export function StorageDialog({ open, onClose, projectId, projectName }: { open:
     finally { setBusy(false); }
   };
 
+  const inWorkspace = useAccess((a) => a.projectId === projectId);
   const parts = u ? breakdownOf(u) : [];
   const files = u?.limits.maxFilesPerProject;
   const big = tree ? largestAssets(tree) : [];
@@ -90,7 +93,13 @@ export function StorageDialog({ open, onClose, projectId, projectName }: { open:
                   </li>
                 ))}
               </ul>
-              {u.versionBytes > 0 && <p className="acct__note">Saved versions use {formatBytes(u.versionBytes)}. A deleted file’s space comes back only when no saved version still contains it.</p>}
+              {u.versions && (
+                <p className="acct__note stor__versions">
+                  {u.versions.count.toLocaleString("en")} saved {u.versions.count === 1 ? "version" : "versions"} use {formatBytes(u.versionBytes)}
+                  {u.versions.onlyInVersions.bytes > 0 ? `, of which ${formatBytes(u.versions.onlyInVersions.bytes)} (${u.versions.onlyInVersions.blobs.toLocaleString("en")} ${u.versions.onlyInVersions.blobs === 1 ? "file" : "files"}) exist only in old versions: deleted files whose space comes back when those versions are deleted.` : "."}
+                  {inWorkspace && u.versions.count > 0 && <> <button type="button" className="linkish" onClick={() => { onClose(); useWorkspace.getState().setVersionsOpen(true); }}>Manage versions</button></>}
+                </p>
+              )}
             </section>
           </>
         )}

@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { safeColor, safeIcon, safeName } from "./identitySafe";
 import { randomIdentity, AVATAR_ICONS, IDENTITY_COLORS, type ClientIdentity, type SessionInfo } from "@typst-collab/shared";
 
 const STORAGE_KEY = "typst-collab:identity";
@@ -14,7 +15,7 @@ function readStored(): (ClientIdentity & { authorId?: string }) | null {
     if (!raw) return null;
     const v = JSON.parse(raw) as Partial<ClientIdentity>;
     if (typeof v.name === "string" && typeof v.icon === "string" && typeof v.color === "string") {
-      return { name: v.name, icon: v.icon, color: v.color, kind: "human", authorId: (v as { authorId?: string }).authorId };
+      return { name: safeName(v.name), icon: safeIcon(v.icon), color: safeColor(v.color), kind: "human", authorId: (v as { authorId?: string }).authorId };
     }
   } catch {
     /* storage unavailable or corrupt: fall through to a fresh identity */

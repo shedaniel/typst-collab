@@ -1,9 +1,16 @@
 import { getFontPack } from "~/features/fonts/fontPack";
 import { bootDispatch, bootLog, handleBootMessage, useBoot } from "./bootStore";
 import { fontSet } from "./sources";
+import { getCompilerModule } from "./wasmBroker";
 import type { FromWorker, ToWorker } from "./protocol";
 
-export const createCompileWorker = () => new Worker(new URL("./compile.worker.ts", import.meta.url), { type: "module" });
+/** A compile worker that gets the compiler from the page's single download (see wasmBroker.ts). */
+export function createCompileWorker(): Worker {
+  const w = new Worker(new URL("./compile.worker.ts", import.meta.url), { type: "module" });
+  w.postMessage({ t: "module-pending" } satisfies ToWorker); // first message: the worker waits for the page instead of downloading
+  getCompilerModule().then((module) => w.postMessage({ t: "module", module } satisfies ToWorker), () => w.postMessage({ t: "module-failed" } satisfies ToWorker));
+  return w;
+}
 
 let warm: Worker | null = null;
 

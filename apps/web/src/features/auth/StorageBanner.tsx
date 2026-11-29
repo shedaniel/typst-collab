@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Copy, HardDrive, ShieldAlert } from "lucide-react";
 import { useAuth } from "~/lib/auth";
-import { useAccess } from "./access";
-import { usageApi } from "./authApi";
+import { refreshAccess, useAccess } from "./access";
+import { authApi } from "./authApi";
 import { bannerFor, DROPPED_TTL_MS, useStorageNotice } from "./storageNotice";
 import { refreshUsage } from "./usage";
 import { StorageDialog } from "./StorageDialog";
@@ -10,23 +10,24 @@ import { typedSince } from "./typedStash";
 import { toast } from "~/lib/toasts";
 
 /**
- * Keeps the project's storage state fresh for the people who may read it (owners and administrators call
- * `GET /api/projects/:id/usage`; the owner's level drives the banner). Everyone else learns from refusals and dropped edits.
+ * The project's storage state comes with `GET /api/projects/:id/access` (`quotaLevel`): the OWNER's level for everyone, with numbers for
+ * owners and admins. It is read when the workspace opens and again on the access refetch triggers (reconnect, window focus) and after a
+ * quota refusal; nothing polls.
  */
 export function useProjectStorage(projectId: string) {
   const accounts = useAuth((s) => s.mode === "accounts" && !s.guest);
-  const canManage = useAccess((s) => s.canManage);
+  const quota = useAccess((s) => s.quotaLevel);
+  const role = useAccess((s) => s.role);
+  const viaAdmin = useAccess((s) => s.viaAdmin);
+  useEffect(() => { useStorageNotice.getState().reset(); if (accounts) void refreshUsage(); }, [projectId, accounts]);
+  useEffect(() => { if (accounts) useStorageNotice.getState().setQuota(quota, role === "owner" && !viaAdmin); }, [accounts, quota, role, viaAdmin, projectId]);
+  // window focus / tab visible again: the owner may have freed space (or filled it) meanwhile
   useEffect(() => {
-    useStorageNotice.getState().reset();
     if (!accounts) return;
-    void refreshUsage();
-    if (!canManage) return;
-    let live = true;
-    const read = () => usageApi.project(projectId).then((u) => { if (live) useStorageNotice.getState().setBase(u.owner?.level ?? null, u.owner?.displayName ?? null); }, () => undefined);
-    void read();
-    const t = window.setInterval(read, 60_000);
-    return () => { live = false; window.clearInterval(t); };
-  }, [projectId, accounts, canManage]);
+    const again = () => { if (document.visibilityState === "visible") void refreshAccess(authApi.access); };
+    document.addEventListener("visibilitychange", again); window.addEventListener("focus", again);
+    return () => { document.removeEventListener("visibilitychange", again); window.removeEventListener("focus", again); };
+  }, [accounts]);
 }
 
 /** The storage banner above the editor. */

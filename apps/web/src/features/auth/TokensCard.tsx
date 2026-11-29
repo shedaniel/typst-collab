@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Bot, KeyRound, Plus } from "lucide-react";
+import { Bot, KeyRound, Pencil, Plus } from "lucide-react";
 import type { ApiTokenInfo } from "@typst-collab/shared";
 import { Dialog } from "~/ui/Dialog";
 import { Tip } from "~/ui/Tooltip";
@@ -11,6 +11,29 @@ import { absoluteTime } from "~/lib/time";
 import { tokenApi } from "./authApi";
 import { SCOPE_TEXT, buildNewToken, emptyTokenForm, tokenLine, type TokenForm } from "./tokens";
 import { TokenFields, TokenSecret } from "./TokenParts";
+
+/** The token's name, editable in place (`PATCH /api/account/tokens/:id`): the agent shows up under the new name for future writes. */
+function TokenName({ t, onSaved }: { t: ApiTokenInfo; onSaved(): void }) {
+  const [editing, setEditing] = useState(false); const [v, setV] = useState(t.label); const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
+  const save = async (e?: FormEvent) => {
+    e?.preventDefault();
+    const r = buildNewToken({ ...emptyTokenForm(v), label: v });
+    if (!r.ok) { setErr(r.error); return; }
+    if (r.body.label === t.label) { setEditing(false); return; }
+    setBusy(true); setErr(null);
+    try { await tokenApi.rename(t.id, r.body.label); toast.success("Token renamed", "Agents using it show up under the new name from now on."); setEditing(false); onSaved(); }
+    catch (x) { setErr(tokenErrorMessage(x)); } finally { setBusy(false); }
+  };
+  if (!editing) return <><b>{t.label}</b>{t.status === "active" && <Tip label="Rename"><button type="button" className="icon-btn icon-btn--sm" aria-label={`Rename ${t.label}`} onClick={() => { setV(t.label); setErr(null); setEditing(true); }}><Pencil size={12} /></button></Tip>}</>;
+  return (
+    <form className="tok__rename" onSubmit={(e) => void save(e)}>
+      <input className="input" value={v} maxLength={40} autoFocus aria-label="Token name" onChange={(e) => setV(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setEditing(false); }} />
+      <button type="submit" className="btn btn--sm btn--primary" disabled={busy}>Save</button>
+      <button type="button" className="btn btn--sm btn--ghost" onClick={() => setEditing(false)}>Cancel</button>
+      {err && <span className="field__error" role="alert">{err}</span>}
+    </form>
+  );
+}
 
 export function tokenErrorMessage(e: unknown): string {
   if (e instanceof ApiError && e.code === "too_many_tokens") return "You already have the most active tokens allowed. Revoke one you no longer use first.";
@@ -70,7 +93,7 @@ export function TokensCard() {
         {list?.map((t) => (
           <li key={t.id} className={`tok__row${t.status === "active" ? "" : " is-off"}`}>
             <div className="tok__main">
-              <div className="tok__head"><b>{t.label}</b><span className={`rolechip rolechip--${t.scope === "write" ? "editor" : "viewer"}`}>{SCOPE_TEXT[t.scope].label}</span>{t.status !== "active" && <span className={`rolechip rolechip--${t.status === "expired" ? "commenter" : "disabled"}`}>{t.status === "expired" ? "Expired" : "Revoked"}</span>}</div>
+              <div className="tok__head"><TokenName t={t} onSaved={load} /><span className={`rolechip rolechip--${t.scope === "write" ? "editor" : "viewer"}`}>{SCOPE_TEXT[t.scope].label}</span>{t.status !== "active" && <span className={`rolechip rolechip--${t.status === "expired" ? "commenter" : "disabled"}`}>{t.status === "expired" ? "Expired" : "Revoked"}</span>}</div>
               <small>{t.projectName ? `Only “${t.projectName}”` : t.projectId ? "One project" : "All your projects"} · <span>created {absoluteTime(t.createdAt)}</span> · {tokenLine(t)}{showIp && t.lastUsedIp ? ` from ${t.lastUsedIp}` : ""}</small>
             </div>
             <button type="button" className="btn btn--sm" onClick={() => void revoke(t)}>{t.status === "active" ? "Revoke" : "Remove"}</button>

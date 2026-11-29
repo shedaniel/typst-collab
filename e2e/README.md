@@ -140,4 +140,4 @@ written to `artifacts/a11y/<project>-<name>.json`. Screenshots of key screens ar
 
 ## Known issues the suite works around
 
-- **Cold-cache wasm download race.** On a fresh browser profile the preview and the warm-up worker download the 28 MB Typst compiler at the same time; Chromium's HTTP cache can fail the second one (`net::ERR_CACHE_WRITE_FAILURE`) and the preview then stays on "Engine stopped" or "failed to load file (access denied)" until the next edit. The fixtures install a pass-through route for `*.wasm` on every context (Playwright disables the HTTP cache for routed contexts), which removes the race. The app-side fix is to download the compiler once (single flight) and to retry/recompile after a failed download; remove the route in `support/fixtures.ts` when that is done.
+- **Cold-cache wasm download race (fixed).** The Typst compiler (28 MB) is now downloaded once per page by `apps/web/src/features/preview/wasmBroker.ts` and handed to every worker, with one retry; a compile that fails on a load error is repeated automatically. The old workaround (a pass-through route on `*.wasm` in the fixtures) was removed.

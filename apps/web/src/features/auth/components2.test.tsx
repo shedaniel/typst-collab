@@ -71,7 +71,7 @@ describe("the storage banner in the workspace", () => {
     await render(<StorageBanner projectId="p1" projectName="Thesis" />);
     act(() => useStorageNotice.getState().refused("quota_exceeded", { level: "soft", isOwner: false, owner: { displayName: "Quinn" } }));
     const b = host.querySelector("[data-banner=soft]")!;
-    expect(b.textContent).toMatch(/owner has used all their storage/i); expect(b.textContent).toMatch(/Ask Quinn to free space, or ask an administrator/);
+    expect(b.textContent).toMatch(/owner of this project is out of storage/i); expect(b.textContent).toMatch(/Ask Quinn to free space, or ask an administrator/);
     expect(byText("button", /Open Storage/)).toBeUndefined();
   });
   it("none mode: never rendered", async () => {

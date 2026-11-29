@@ -1,3 +1,4 @@
+import { handleRetry } from "~/features/auth/limitNotices";
 import { getAssets, getFiles, getMainFile, getMeta, isFontPath, isTextPath } from "@typst-collab/shared";
 import type { CollabSession } from "~/features/collab/session";
 import { useProblems } from "~/features/problems/store";
@@ -15,6 +16,9 @@ import { getFontPack, type FontPackResult, type PackFont } from "~/features/font
 import { assetRef, fontSet } from "./sources";
 import { useMissingAssets } from "~/features/assets/missing";
 import { RecoveryPolicy } from "./recovery";
+
+/** Diagnostics that mean the environment failed (a download, a file read), not the document. */
+const ENVIRONMENT_FAILURE = /failed to load file|access denied|network error|failed to fetch|engine (stopped|is not)|not ready|download (failed|interrupted)|ERR_[A-Z_]+/i;
 
 const DEBOUNCE_MS = 120;
 const MAX_WAIT_MS = 450;
@@ -50,6 +54,8 @@ export class PreviewEngine {
 
   private recovery = new RecoveryPolicy(3, 60_000, 400);
   private recoverTimer = 0;
+  private autoRetries = 0;
+  private autoRetryTimer = 0;
   /** between a crash and the first compile of the replacement worker */
   private recovering = false;
   private destroyed = false;
@@ -112,10 +118,8 @@ export class PreviewEngine {
       if (worker !== this.worker) return;
       const reason = e.message || "The preview worker failed to start.";
       if (!usePreview.getState().hasDocument && useBoot.getState().state.steps.compiler.status !== "done") {
-        // the very first start failed (download, wasm compile): the boot panel explains it; Retry restarts
+        // the very first start failed (wasm compile): the boot panel explains it, and the engine tries again on its own (see `recover`)
         bootDispatch({ t: "fail", step: "compiler", at: Date.now(), error: { reason } });
-        usePreview.getState().set({ phase: "crashed", message: reason });
-        return;
       }
       this.recover(`worker error: ${reason}`);
     };
@@ -274,6 +278,7 @@ export class PreviewEngine {
     switch (m.t) {
       case "booting": store.set({ phase: "booting", bootReason: this.recovering ? "recover" : m.reason }); break;
       case "boot": case "log": handleBootMessage(m); break;
+      case "ratelimit": handleRetry(new ApiError(429, "rate_limited", "Too many requests", { retryAfterSec: m.wait }), m.wait); break;
       case "auth": reportAuthFailure(new ApiError(m.status, m.status === 401 ? "unauthenticated" : "forbidden", "The preview was refused a file")); break;
       case "ready":
         this.ready = true;
@@ -287,6 +292,15 @@ export class PreviewEngine {
         bootDispatch({ t: "done", step: "compile", at: Date.now(), note: `${m.ms} ms` });
         if (m.data) { this.artifactSeq++; this.listener?.(m.data, m.action); }
         store.set({ phase: m.ok ? "idle" : "failed", bootReason: null, ok: m.ok, ms: m.ms, message: null, hasDocument: store.hasDocument || !!m.data });
+        // a compile that failed because something it needed could not be loaded (a font, a file, the network) is repeated shortly,
+        // a couple of times, instead of staying failed until the next edit
+        if (m.ok) this.autoRetries = 0;
+        else if (this.autoRetries < 2 && m.diagnostics.some((d) => ENVIRONMENT_FAILURE.test(d.message))) {
+          this.autoRetries++;
+          bootLog.page(`compile failed on a load error: recompiling in 1.5 s (attempt ${this.autoRetries})`);
+          window.clearTimeout(this.autoRetryTimer);
+          this.autoRetryTimer = window.setTimeout(() => { if (!this.destroyed) this.refresh(); }, 1500);
+        }
         if (this.dirty) this.schedule(0);
         break;
       }
@@ -305,8 +319,10 @@ export class PreviewEngine {
         // once the compiler has worked, any crash (a poisoned instance, a failed compile call) is repaired automatically
         if (m.fatal || store.hasDocument || useBoot.getState().state.steps.compiler.status === "done") { this.recover(m.message, m.trace); break; }
         if (!STEP_ORDER.some((id) => useBoot.getState().state.steps[id].status === "failed")) bootDispatch({ t: "fail", step: "compile", at: Date.now(), error: { reason: m.message } });
-        store.set({ phase: "crashed", message: m.message });
         console.error("[preview]", m.message);
+        // a failed first start (the compiler could not be fetched, a file could not be read) is retried on its own, with the same backoff and
+        // budget as any recovery, instead of waiting for the next edit; only when that is used up does the preview stop and show Retry
+        this.recover(m.message, m.trace);
         break;
     }
   }
@@ -315,6 +331,7 @@ export class PreviewEngine {
     this.destroyed = true;
     window.clearTimeout(this.recoverTimer);
     window.clearTimeout(this.timer);
+    window.clearTimeout(this.autoRetryTimer);
     this.unobserve();
     this.worker.terminate();
     for (const r of this.probes.values()) r(null);

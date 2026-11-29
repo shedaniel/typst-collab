@@ -17,6 +17,7 @@ export const AUDIT_GROUPS: { label: string; kinds: { id: string; label: string }
   ] },
   { label: "Projects", kinds: [
     { id: "project_transfer", label: "Transfers" }, { id: "project_clone", label: "Copies" }, { id: "create", label: "Projects created" }, { id: "delete", label: "Projects deleted" },
+    { id: "version_delete", label: "Versions deleted" }, { id: "version_prune", label: "Versions pruned" }, { id: "export_link", label: "Signed export links" },
   ] },
   { label: "Limits and settings", kinds: [
     { id: "settings_update", label: "Settings changed" }, { id: "limit_hits", label: "Limit refusals" }, { id: "usage_recompute", label: "Usage recounts" },
@@ -43,9 +44,20 @@ const show = (v: unknown) => (v === 0 ? "unlimited" : v === true ? "on" : v === 
 const HIT_LABEL: Record<string, string> = { quota: "storage", project_count: "project count", project_size: "project size", file_limit: "file limit", doc_size: "document size", rate_limit_api: "rate limit", rate_limit_heavy: "heavy-request limit", ws_cap: "connection cap", lsp_cap: "editor-session cap", compile_cap: "compile cap" };
 
 /** One readable sentence for an audit entry, for the log. The raw detail stays available in the expanded row. */
-export function describeAudit(e: Pick<AuditEntryInfo, "kind" | "actor" | "target" | "detail">, nameOf: (id: string) => string | null = () => null): AuditText {
+type AuditSubject = Pick<AuditEntryInfo, "kind" | "actor" | "target" | "detail" | "targetKind" | "targetUser" | "projectName" | "detailProjects">;
+
+/** What an entry is about, by name when the server resolved it: a project's name, a user's name, else the raw target. */
+export function targetText(e: Pick<AuditEntryInfo, "target" | "targetKind" | "targetUser" | "projectName">): string {
+  if (!e.target) return "";
+  if (e.targetKind === "project") return e.projectName ? `“${e.projectName}”` : `a deleted project (${e.target})`;
+  if (e.targetKind === "user") return e.targetUser ? `${e.targetUser.displayName} (@${e.targetUser.username})` : `${e.target} (deleted)`;
+  return e.target;
+}
+
+export function describeAudit(e: AuditSubject, nameOf: (id: string) => string | null = () => null): AuditText {
   const who = e.actor ? e.actor.displayName : "The server";
-  const t = e.target ?? "";
+  const t = targetText(e);
+  const proj = (id: unknown) => { const k = typeof id === "string" ? id : ""; const n = e.detailProjects?.[k]; return n ? `“${n}”` : k ? `a deleted project (${k})` : "a project"; };
   const d = e.detail ?? {};
   const info = (text: string): AuditText => ({ text, tone: "info" });
   switch (e.kind) {
@@ -97,6 +109,9 @@ export function describeAudit(e: Pick<AuditEntryInfo, "kind" | "actor" | "target
       const total = hits.reduce((n, h) => n + (h.count ?? 0), 0);
       return { tone: "warn", text: `${total || "Some"} request${total === 1 ? "" : "s"} refused by limits${hits.length ? `: ${list(hits.map((h) => `${HIT_LABEL[h.kind ?? ""] ?? h.kind} ×${h.count ?? 1}`))}` : ""}` };
     }
+    case "version_delete": return info(`${who} deleted a version of ${t || "a project"}${typeof d.freedBytes === "number" && d.freedBytes > 0 ? `, freeing ${bytes(d.freedBytes)}` : ""}`);
+    case "version_prune": return info(`${who} pruned old versions of ${t || "a project"}${typeof d.removed === "number" ? `: ${d.removed} removed` : ""}${typeof d.freedBytes === "number" && d.freedBytes > 0 ? `, freeing ${bytes(d.freedBytes)}` : ""}`);
+    case "export_link": return info(`${who} made a signed ${str(d.purpose) === "png" ? "page image" : "PDF"} link for ${t || "a project"}${str(d.via) === "token" ? " through an agent token" : ""}`);
     case "token_create": return info(`${who} created an agent token${str(d.label) ? ` “${d.label}”` : ""}`);
     case "token_revoke": return { tone: "warn", text: `${who} revoked an agent token${str(d.label) ? ` “${d.label}”` : ""}` };
     case "token_first_use": return info(`The agent token${str(d.label) ? ` “${d.label}”` : ""} was used for the first time`);
@@ -107,16 +122,18 @@ export function describeAudit(e: Pick<AuditEntryInfo, "kind" | "actor" | "target
   }
 }
 
-export type AuditRange = "all" | "1h" | "24h" | "7d" | "30d";
+export type AuditRange = "all" | "1h" | "24h" | "7d" | "30d" | "custom";
 export const AUDIT_RANGES: { id: AuditRange; label: string; ms: number | null }[] = [
   { id: "all", label: "All time", ms: null }, { id: "1h", label: "Last hour", ms: 3_600_000 }, { id: "24h", label: "Last 24 hours", ms: 86_400_000 },
-  { id: "7d", label: "Last 7 days", ms: 7 * 86_400_000 }, { id: "30d", label: "Last 30 days", ms: 30 * 86_400_000 },
+  { id: "7d", label: "Last 7 days", ms: 7 * 86_400_000 }, { id: "30d", label: "Last 30 days", ms: 30 * 86_400_000 }, { id: "custom", label: "Custom range", ms: null },
 ];
-/** The oldest timestamp still inside the range (the API pages by id, so the range is applied while paging and stops it). */
-export const rangeCutoff = (r: AuditRange, now = Date.now()): number | null => { const ms = AUDIT_RANGES.find((x) => x.id === r)?.ms; return ms ? now - ms : null; };
 
-/** Apply a time range to one page: what to show and whether paging may stop (the page reached back past the cutoff). */
-export function applyRange(entries: AuditEntryInfo[], cutoff: number | null): { shown: AuditEntryInfo[]; done: boolean } {
-  if (cutoff === null) return { shown: entries, done: false };
-  return { shown: entries.filter((e) => e.at >= cutoff), done: entries.some((e) => e.at < cutoff) };
+/** The `since` (inclusive) and `until` (exclusive) the server filters by. Custom bounds come from `datetime-local` inputs (local time). */
+export function rangeBounds(range: AuditRange, custom: { from: string; to: string }, now = Date.now()): { since?: number; until?: number } {
+  if (range === "custom") {
+    const f = custom.from ? new Date(custom.from).getTime() : NaN, t = custom.to ? new Date(custom.to).getTime() : NaN;
+    return { ...(Number.isFinite(f) ? { since: f } : {}), ...(Number.isFinite(t) ? { until: t } : {}) };
+  }
+  const ms = AUDIT_RANGES.find((x) => x.id === range)?.ms;
+  return ms ? { since: now - ms } : {};
 }

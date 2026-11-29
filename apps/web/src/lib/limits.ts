@@ -2,7 +2,7 @@ import { formatBytes } from "./time";
 
 /** Error codes the server uses for quotas, size limits and rate limits (docs/AUTH.md §17, P3). */
 export const QUOTA_CODES = ["quota_exceeded", "upload_too_large", "file_limit", "project_size_limit", "doc_too_large"] as const;
-export const RATE_CODES = ["rate_limited", "rate_limited_heavy", "too_many_compiles", "too_many_lsp"] as const;
+export const RATE_CODES = ["rate_limited", "rate_limited_heavy", "too_many_compiles", "too_many_lsp", "busy"] as const;
 export type QuotaCode = (typeof QUOTA_CODES)[number];
 export type RateCode = (typeof RATE_CODES)[number];
 
@@ -64,20 +64,19 @@ export function limitMessage(code: string, details?: unknown): string | null {
     case "rate_limited":
     case "rate_limited_heavy": { const s = retryAfterSec(details); return `Too many requests${code === "rate_limited_heavy" ? " for something this heavy" : ""}. ${s ? `Try again in ${waitLabel(s)}.` : "Wait a moment and try again."}`; }
     case "too_many_compiles": return "Too many compiles are running for your account. Wait a moment and try again.";
+    case "busy": { const s = retryAfterSec(details); return `The server is busy compiling right now. ${s ? `Try again in ${waitLabel(s)}.` : "Try again in a few seconds."}`; }
     case "too_many_lsp": return "Too many editor sessions: close a tab.";
     default: return null;
   }
 }
 
-/** What to do about a socket closed with 4429 (`too_many_connections` or `too_many_lsp`). */
-export const TOO_MANY_SESSIONS = "Too many editor sessions: close a tab.";
-
 /** The Yjs permission-denied reasons that mean "the server dropped an edit because of a limit". */
-export type StorageReason = "quota-exceeded" | "doc-too-large" | "project-size-limit";
-export const storageReason = (r: string | null | undefined): StorageReason | null => (r === "quota-exceeded" || r === "doc-too-large" || r === "project-size-limit" ? r : null);
+export type StorageReason = "quota-exceeded" | "doc-too-large" | "project-size-limit" | "file-limit";
+export const storageReason = (r: string | null | undefined): StorageReason | null => (r === "quota-exceeded" || r === "doc-too-large" || r === "project-size-limit" || r === "file-limit" ? r : null);
 
 export const STORAGE_REASON_TEXT: Record<StorageReason, string> = {
   "quota-exceeded": "Not saved: storage limit",
   "doc-too-large": "Not saved: the project’s text is at its size limit",
   "project-size-limit": "Not saved: the project is at its size limit",
+  "file-limit": "Not created: the project is at its file limit",
 };

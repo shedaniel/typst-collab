@@ -81,9 +81,9 @@ export function TopBar({ project, session, narrow, pane, onPane, onProjectRename
         <GuestBadge />
         <ConnectionPill session={session} />
         <span className="topbar__sep" />
-        <Tip label="Version history"><button type="button" className="btn btn--ghost btn--sm" aria-label="Version history" onClick={() => setVersionsOpen(true)}><History size={15} /><span className="topbar__btn-label">Versions</span></button></Tip>
+        <Tip label="Version history"><button type="button" className="btn btn--ghost btn--sm" aria-label="Versions: version history" onClick={() => setVersionsOpen(true)}><History size={15} /><span className="topbar__btn-label">Versions</span></button></Tip>
         <ActivityButton />
-        {!guest && <Tip label="Connect an AI agent over MCP"><button type="button" className="btn btn--ghost btn--sm" aria-label="Connect an AI agent" onClick={() => setConnectOpen(true)}><Bot size={15} /><span className="topbar__btn-label">Agents</span></button></Tip>}
+        {!guest && <Tip label="Connect an AI agent over MCP"><button type="button" className="btn btn--ghost btn--sm" aria-label="Agents: connect an AI agent" onClick={() => setConnectOpen(true)}><Bot size={15} /><span className="topbar__btn-label">Agents</span></button></Tip>}
         {accounts && canClone && !canManage && !guest && <Tip label="Copy to my account" desc="Files and assets, without the history"><button type="button" className="btn btn--ghost btn--sm" aria-label="Copy to my account" disabled={copying} onClick={() => void copyProject()}><Copy size={15} /><span className="topbar__btn-label">{copying ? "Copying…" : "Copy"}</span></button></Tip>}
         {accounts && canManage && !guest && <Tip label="Share this project" desc="People and links"><button type="button" className="btn btn--sm" aria-label="Share" onClick={() => setShareOpen(true)}><Share2 size={14} /><span className="topbar__btn-label">Share</span></button></Tip>}
         {exportAllowed && <ExportMenu projectId={project.id} projectName={project.name} />}

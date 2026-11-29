@@ -1,5 +1,5 @@
 import type {
-  ApiTokenInfo, TokenScope, AccountUsage, AdminProjectRow, AuditEntryInfo, ProjectUsageInfo, AdminSettings, AdminUser, AuthSessionInfo, InviteInfo, InviteLookup, MemberRole, ProjectAccess, ProjectMembers, ProjectSummary,
+  AdminSettingsInfo, AdminTokenInfo, ApiTokenInfo, TokenScope, AccountUsage, AdminProjectRow, AuditEntryInfo, ProjectUsageInfo, AdminSettings, AdminUser, AuthSessionInfo, InviteInfo, InviteLookup, MemberRole, ProjectAccess, ProjectMembers, ProjectSummary,
   ShareLinkInfo, ShareResolveInfo, SharePreset, UserLookupResult,
 } from "@typst-collab/shared";
 import { apiJson, apiSend } from "~/lib/api";
@@ -46,7 +46,7 @@ export const usageApi = {
 };
 
 export type AdminProjectSort = "updated" | "size" | "files" | "name" | "owner" | "created";
-export interface AuditQuery { limit?: number; before?: number | null; kind?: string; actor?: string }
+export interface AuditQuery { limit?: number; before?: number | null; kind?: string; actor?: string; since?: number; until?: number }
 
 export const adminApi = {
   projects: (q: { q?: string; sort?: AdminProjectSort; limit?: number; offset?: number }) => {
@@ -56,7 +56,7 @@ export const adminApi = {
   },
   audit: (q: AuditQuery) => {
     const p = new URLSearchParams();
-    p.set("limit", String(q.limit ?? 100)); if (q.before) p.set("before", String(q.before)); if (q.kind) p.set("kind", q.kind); if (q.actor) p.set("actor", q.actor);
+    p.set("limit", String(q.limit ?? 100)); if (q.before) p.set("before", String(q.before)); if (q.kind) p.set("kind", q.kind); if (q.actor) p.set("actor", q.actor); if (q.since !== undefined) p.set("since", String(q.since)); if (q.until !== undefined) p.set("until", String(q.until));
     return apiJson<{ entries: AuditEntryInfo[]; nextBefore: number | null }>(`/api/admin/audit?${p}`);
   },
   recomputeUsage: (projectId?: string) => apiJson<{ ok: true; projectId?: string; scheduled?: number }>("/api/admin/usage/recompute", apiSend("POST", projectId ? { projectId } : {})),
@@ -68,8 +68,10 @@ export const adminApi = {
   sessions: (id: string) => apiJson<AuthSessionInfo[]>(`/api/admin/users/${id}/sessions`),
   revokeSession: (id: string, sid: string) => apiJson<{ ok: true }>(`/api/admin/users/${id}/sessions/${sid}`, { method: "DELETE" }),
   revokeAllSessions: (id: string) => apiJson<{ ok: true; revoked: number }>(`/api/admin/users/${id}/sessions`, { method: "DELETE" }),
-  settings: () => apiJson<AdminSettings>("/api/admin/settings"),
-  updateSettings: (patch: Partial<Omit<AdminSettings, "maxLinksPerProject">>) => apiJson<AdminSettings>("/api/admin/settings", apiSend("PATCH", patch)),
+  settings: () => apiJson<AdminSettingsInfo>("/api/admin/settings"),
+  tokens: (user?: string) => apiJson<AdminTokenInfo[]>(`/api/admin/tokens${user ? `?user=${encodeURIComponent(user)}` : ""}`),
+  revokeToken: (id: string) => apiJson<{ ok: true }>(`/api/admin/tokens/${id}`, { method: "DELETE" }),
+  updateSettings: (patch: Partial<Omit<AdminSettings, "maxLinksPerProject">>) => apiJson<AdminSettingsInfo>("/api/admin/settings", apiSend("PATCH", patch)),
   deleteUser: (id: string, transferTo?: string) => apiJson<{ ok: true; transferredProjects: number }>(`/api/admin/users/${id}${transferTo ? `?transferTo=${encodeURIComponent(transferTo)}` : ""}`, { method: "DELETE" }),
 };
 
@@ -87,4 +89,11 @@ export const tokenApi = {
   create: (body: NewToken) => apiJson<{ token: string; info: ApiTokenInfo }>("/api/account/tokens", apiSend("POST", body)),
   rename: (id: string, label: string) => apiJson<ApiTokenInfo>(`/api/account/tokens/${id}`, apiSend("PATCH", { label })),
   revoke: (id: string) => apiJson<{ ok: true }>(`/api/account/tokens/${id}`, { method: "DELETE" }),
+};
+
+/** Deleting saved versions frees space (owners and admins). `dryRun` reports what a prune would do without doing it. */
+export interface PruneResult { removed: number; kept: number; skipped: number; freedBytes: number; blobsRemoved: number; dryRun: boolean }
+export const versionApi = {
+  remove: (projectId: string, versionId: string) => apiJson<{ ok: true; freedBytes: number; blobsRemoved: number }>(`/api/projects/${projectId}/versions/${versionId}`, { method: "DELETE" }),
+  prune: (projectId: string, body: { keepLast: number; olderThanDays: number; dryRun?: boolean }) => apiJson<PruneResult>(`/api/projects/${projectId}/versions/prune`, apiSend("POST", body)),
 };

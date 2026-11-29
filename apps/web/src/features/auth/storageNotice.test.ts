@@ -32,13 +32,24 @@ describe("the storage banner state machine", () => {
   it("a refusal teaches a collaborator (who cannot read the owner's usage) for 30 minutes", () => {
     const s = st({ refusal: { level: "soft", at: T, ownerName: "Quinn", isOwner: false }, ownerName: "Quinn" });
     const b = bannerFor(s, T + 1000, collab)!;
-    expect(b).toMatchObject({ kind: "soft", action: null }); expect(b.title).toMatch(/owner has used all their storage/);
+    expect(b).toMatchObject({ kind: "soft", action: null }); expect(b.title).toMatch(/owner of this project is out of storage/);
     expect(bannerFor(s, T + REFUSAL_TTL_MS + 1, collab)).toBeNull();
     expect(bannerFor(st({ refusal: { level: "hard", at: T, ownerName: null, isOwner: false } }), T, collab)!.kind).toBe("hard");
   });
   it("an owner's own usage read is authoritative: an old refusal does not override 'ok'", () => {
     expect(bannerFor(st({ base: "ok", refusal: { level: "soft", at: T, ownerName: null, isOwner: true } }), T, owner)).toBeNull();
     expect(bannerFor(st({ base: null, refusal: { level: "soft", at: T, ownerName: null, isOwner: true } }), T, owner)!.kind).toBe("soft"); // nothing read yet
+  });
+  it("a collaborator learns the owner's level from the access call, before anything is refused, and it wins over an older refusal", () => {
+    const full = bannerFor(st({ ownerLevel: "full", ownerName: "Quinn" }), T, collab)!;
+    expect(full).toMatchObject({ kind: "soft", action: null }); expect(full.title).toBe("The owner of this project is out of storage"); expect(full.text).toMatch(/Uploads are disabled/);
+    expect(bannerFor(st({ ownerLevel: "over", ownerName: "Quinn" }), T, collab)!.kind).toBe("hard");
+    expect(bannerFor(st({ ownerLevel: "warn" }), T, collab)).toBeNull(); expect(bannerFor(st({ ownerLevel: "ok" }), T, collab)).toBeNull();
+    expect(bannerFor(st({ ownerLevel: "ok", refusal: { level: "soft", at: T, ownerName: null, isOwner: false } }), T, collab)).toBeNull();
+  });
+  it("the refused new file (file-limit) has its own words", () => {
+    const b = bannerFor(st({ dropped: { reason: "file-limit", at: T } }), T, owner)!;
+    expect(b.title).toBe("Not created: file limit"); expect(b.text).toMatch(/removed the new file/);
   });
   it("administrators are not limited: no standing banner, only a dropped edit", () => {
     expect(bannerFor(st({ base: "hard", refusal: { level: "hard", at: T, ownerName: "Q", isOwner: false } }), T, admin)).toBeNull();
@@ -48,6 +59,13 @@ describe("the storage banner state machine", () => {
 
 describe("the notice store", () => {
   beforeEach(() => useStorageNotice.getState().reset());
+  it("setQuota feeds the level for collaborators and the base for owners; no `quotaLevel` means no limit", () => {
+    const s = useStorageNotice.getState();
+    s.setQuota({ level: "over", ownerName: "Quinn", usedBytes: 2, limitBytes: 1 }, true);
+    expect(useStorageNotice.getState()).toMatchObject({ ownerLevel: "over", base: "hard", ownerName: "Quinn" });
+    s.setQuota({ level: "full", ownerName: "Quinn" }, false); expect(useStorageNotice.getState()).toMatchObject({ ownerLevel: "full", base: "hard" }); // a collaborator never sets the owner's base
+    s.setQuota(undefined, true); expect(useStorageNotice.getState()).toMatchObject({ ownerLevel: null, base: "ok" });
+  });
   it("records refusals (not project-count ones) and dropped edits (only limit reasons), and a fresh 'ok' read clears the refusal", () => {
     const s = useStorageNotice.getState();
     s.refused("upload_too_large", {}); expect(useStorageNotice.getState().refusal).toBeNull();

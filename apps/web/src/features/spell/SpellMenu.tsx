@@ -44,8 +44,8 @@ export function SpellMenu() {
 
   return (
     <>
-      <button ref={ref} type="button" className={`sb-btn${p.enabled ? "" : " sb-off"}`} aria-haspopup="menu" aria-expanded={open} aria-label={`${label}. Spelling settings`} onClick={() => setOpen((o) => !o)}>
-        <SpellCheck2 size={13} /><span className="tnum">{label}</span>
+      <button ref={ref} type="button" className={`sb-btn${p.enabled ? "" : " sb-off"}`} aria-haspopup="menu" aria-expanded={open} aria-label={`${label}${p.enabled && shown !== "auto" ? ` ${spellLangByCode(shown)?.code.toUpperCase() ?? shown.toUpperCase()}` : ""}. Spelling settings`} onClick={() => setOpen((o) => !o)}>
+        <SpellCheck2 size={13} /><span className="tnum">{label}</span>{" "}
         {p.enabled && shown !== "auto" && <span className="sb-lang"><Languages size={11} />{spellLangByCode(shown)?.code.toUpperCase() ?? shown.toUpperCase()}</span>}
       </button>
       <Menu open={open} onClose={() => setOpen(false)} anchor={ref} placement="top-start" label="Spelling" items={menu} />

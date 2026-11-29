@@ -16,6 +16,7 @@ import { adminApi } from "./authApi";
 import { InvitesPanel } from "./AdminInvites";
 import { SettingsPanel } from "./AdminSettings";
 import { AuditPanel } from "./AdminAudit";
+import { AdminTokensPanel } from "./AdminTokens";
 import { ProjectsPanel } from "./AdminProjects";
 import { UserSessionsDialog } from "./UserSessionsDialog";
 import { QuotaDialog } from "./QuotaDialog";
@@ -208,7 +209,7 @@ export function AdminPage() {
   return (
     <div className="acct">
       <AppBar area="admin" />
-      <main className="acct__main">{section === "invites" ? <InvitesPanel /> : section === "settings" ? <SettingsPanel /> : section === "projects" ? <ProjectsPanel /> : section === "audit" ? <AuditPanel /> : <UsersPanel />}</main>
+      <main className="acct__main">{section === "invites" ? <InvitesPanel /> : section === "settings" ? <SettingsPanel /> : section === "projects" ? <ProjectsPanel /> : section === "audit" ? <AuditPanel /> : section === "tokens" ? <AdminTokensPanel /> : <UsersPanel />}</main>
     </div>
   );
 }

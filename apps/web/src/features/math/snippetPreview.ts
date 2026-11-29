@@ -1,3 +1,4 @@
+import { createCompileWorker } from "../preview/warm";
 import { useEffect, useState } from "react";
 import { PreviewEngine } from "~/features/preview/engine";
 import { exclusive, getRenderer } from "~/features/preview/renderer";
@@ -48,7 +49,7 @@ function stopFallback() { if (fallback) { fallback.worker.terminate(); window.cl
 /** Standalone worker (same compile.worker module) used only while no preview engine exists. */
 const fallbackCompile: SnippetCompile = async (source) => {
   if (!fallback) {
-    const worker = new Worker(new URL("../preview/compile.worker.ts", import.meta.url), { type: "module" });
+    const worker = createCompileWorker();
     const pending = new Map<number, (r: { data: Uint8Array | null; error: string | null }) => void>();
     const ready = getFontPack().then((p) => {
       const fonts = neededPackFonts(p.fonts, []).map((f) => ({ url: f.url, hash: packKey(f) }));

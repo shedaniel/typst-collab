@@ -80,7 +80,7 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
     const err = await toError(res);
     // a rate limit on a request that changes nothing is simply repeated after the wait the server asked for
     const wait = retryAfterSec(err.details);
-    if (res.status === 429 && safe && attempt < 2 && wait !== null && wait <= AUTO_RETRY_MAX_SEC) {
+    if ((res.status === 429 || (res.status === 503 && err.code === "busy")) && safe && attempt < 2 && wait !== null && wait <= AUTO_RETRY_MAX_SEC) {
       limitEvents.onRetry?.(err, wait);
       await new Promise((r) => setTimeout(r, wait * 1000));
       continue;

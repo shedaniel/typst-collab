@@ -1,3 +1,4 @@
+import { sanitizeLayer } from "~/lib/sanitize";
 import { locateViewport, scrollTopFor, type PreviewPos } from "./previewPositions";
 import type { RenderSession, TypstRenderer } from "@myriaddreamin/typst.ts";
 import { drawPage, exclusive, openSession } from "./renderer";
@@ -56,6 +57,7 @@ function buildSemantics(html: string): HTMLElement {
     }
   }
   layer.append(tpl.content);
+  sanitizeLayer(layer); // the document's own text and links reach this layer: no scripts or handlers, whatever it contains
   return layer;
 }
 

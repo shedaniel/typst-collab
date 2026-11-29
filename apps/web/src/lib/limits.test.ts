@@ -34,6 +34,7 @@ describe("what each limit error says", () => {
     expect(limitMessage("rate_limited")).toMatch(/Wait a moment/);
     expect(limitMessage("too_many_compiles")).toMatch(/Too many compiles/);
     expect(limitMessage("too_many_lsp")).toBe("Too many editor sessions: close a tab.");
+    expect(limitMessage("busy", { retryAfterSec: 5 })).toBe("The server is busy compiling right now. Try again in 5 seconds.");
   });
   it("anything else keeps the server's own message", () => {
     expect(limitMessage("payload_too_large")).toBeNull();
@@ -46,6 +47,6 @@ describe("what each limit error says", () => {
   });
   it("maps the Yjs permission-denied reasons that mean a limit", () => {
     expect(storageReason("quota-exceeded")).toBe("quota-exceeded"); expect(storageReason("doc-too-large")).toBe("doc-too-large"); expect(storageReason("project-size-limit")).toBe("project-size-limit");
-    expect(storageReason("read-only:viewer")).toBeNull(); expect(storageReason(null)).toBeNull();
+    expect(storageReason("file-limit")).toBe("file-limit"); expect(storageReason("read-only:viewer")).toBeNull(); expect(storageReason(null)).toBeNull();
   });
 });
