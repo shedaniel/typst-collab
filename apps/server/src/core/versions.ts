@@ -73,19 +73,25 @@ export class VersionsRepo {
     return out;
   }
 
+  remove(projectId: string, id: string) {
+    this.db.query("DELETE FROM versions WHERE project_id = ? AND id = ?").run(projectId, id);
+  }
+
   /**
    * Bound history growth: auto snapshots are kept densely for 24h, hourly for 7 days, daily after that (max 200 total).
+   * Agent-session baselines are always kept for 7 days and then thinned like old auto snapshots (one per day).
    * Manual / pre-restore / import versions are never thinned. Returns the number removed.
    */
   thin(projectId: string, now = Date.now()): number {
-    const autos = this.db.query<{ id: string; created_at: number }, [string]>(
-      "SELECT id, created_at FROM versions WHERE project_id = ? AND kind = 'auto' ORDER BY created_at DESC, rowid DESC",
+    const autos = this.db.query<{ id: string; created_at: number; kind: VersionKind }, [string]>(
+      "SELECT id, created_at, kind FROM versions WHERE project_id = ? AND kind IN ('auto', 'agent') ORDER BY created_at DESC, rowid DESC",
     ).all(projectId);
     const seen = new Set<string>();
     const drop: string[] = [];
     let kept = 0;
     for (const v of autos) {
       const age = now - v.created_at;
+      if (v.kind === "agent" && age < 7 * DAY) continue;
       const bucket = age < DAY ? `n${v.id}` : age < 7 * DAY ? `h${Math.floor(v.created_at / HOUR)}` : `d${Math.floor(v.created_at / DAY)}`;
       if (seen.has(bucket) || kept >= 200) drop.push(v.id);
       else { seen.add(bucket); kept++; }

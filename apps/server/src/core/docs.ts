@@ -25,6 +25,8 @@ export interface DocManagerOptions {
   compactAfterMs?: number;
   /** Called just before an idle doc is dropped (auto-snapshot hook). */
   beforeEvict?: (doc: LoadedDoc) => void;
+  /** Called once a doc has been loaded from SQL (install observers here). */
+  onLoad?: (doc: LoadedDoc) => void;
 }
 
 export class LoadedDoc {
@@ -55,10 +57,10 @@ type Timer = ReturnType<typeof setTimeout>;
 export class DocManager {
   private docs = new Map<string, LoadedDoc>();
   private stmts;
-  private opts: Required<Omit<DocManagerOptions, "beforeEvict">> & Pick<DocManagerOptions, "beforeEvict">;
+  private opts: Required<Omit<DocManagerOptions, "beforeEvict" | "onLoad">> & Pick<DocManagerOptions, "beforeEvict" | "onLoad">;
 
   constructor(private db: Database, private repo: ProjectsRepo, opts: DocManagerOptions = {}) {
-    this.opts = { evictAfterMs: opts.evictAfterMs ?? 30_000, compactAfterMs: opts.compactAfterMs ?? 10_000, beforeEvict: opts.beforeEvict };
+    this.opts = { evictAfterMs: opts.evictAfterMs ?? 30_000, compactAfterMs: opts.compactAfterMs ?? 10_000, beforeEvict: opts.beforeEvict, onLoad: opts.onLoad };
     this.stmts = {
       load: db.query<{ data: Uint8Array }, [string]>("SELECT data FROM yjs_updates WHERE project_id = ? ORDER BY id"),
       insert: db.query("INSERT INTO yjs_updates (project_id, data) VALUES (?, ?)"),
@@ -109,6 +111,7 @@ export class DocManager {
     l.doc.on("update", (update: Uint8Array, origin: unknown) => this.onUpdate(l, update, origin));
     this.wireChangeEvents(l);
     this.docs.set(id, l);
+    try { this.opts.onLoad?.(l); } catch (e) { log.warn("onLoad hook failed", { project: id, error: e }); }
     log.debug("doc loaded", { project: id, updates: rows.length });
     return l;
   }
@@ -121,7 +124,7 @@ export class DocManager {
     } catch (e) {
       log.error("failed to persist yjs update", { project: l.id, error: e });
     }
-    const actor = typeof origin === "string" ? l.actor : this.connIdentity(l, origin as DocConn);
+    const actor = this.actorOf(l, origin);
     if (actor) l.lastEditor = actor;
     l.lastUpdateAt = Date.now();
     l.metaDirty = true;
@@ -129,6 +132,11 @@ export class DocManager {
     l.timers.meta.unref?.();
     if (l.rows >= 500) queueMicrotask(() => this.compact(l));
     else this.scheduleCompact(l);
+  }
+
+  /** Who caused a transaction with this origin: the server-side actor for string origins, else the websocket peer's awareness identity. */
+  actorOf(l: LoadedDoc, origin: unknown): ClientIdentity | null {
+    return typeof origin === "string" ? l.actor : this.connIdentity(l, origin as DocConn);
   }
 
   /** Identity announced by the peer that produced an update (via its awareness state). */

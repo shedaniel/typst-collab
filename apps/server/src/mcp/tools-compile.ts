@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CompileResult } from "@typst-collab/shared";
+import type { CompileResult, PdfStandard } from "@typst-collab/shared";
+import { pdfArgs } from "../compile/capabilities";
 import { z } from "zod";
 import { sourceExcerpt } from "./excerpt";
 import { defineTool, PROJECT_ARG, resolveProject, ToolError, type McpDeps } from "./helpers";
@@ -87,13 +88,27 @@ export function registerCompileTools(server: McpServer, deps: McpDeps): void {
   defineTool(server, "export_pdf", {
     title: "Export PDF",
     description:
-      "Get the download link of the compiled PDF (`<server>/api/projects/<id>/export.pdf`). The link compiles on demand each time it is opened. This tool first checks that the document compiles and reports problems.",
-    inputSchema: { project, main },
+      "Get the download link of the compiled PDF (`<server>/api/projects/<id>/export.pdf`). The link compiles on demand each time it is opened. This tool first checks that the document compiles and reports problems. " +
+      "Optional: `standard` enforces a PDF standard (e.g. `a-2b` for archival PDF/A, `ua-1` for accessible PDF/UA; the error lists what the installed Typst supports), `tagged: false` drops accessibility tags (smaller file), `pages` selects pages (e.g. `1-3,5`).",
+    inputSchema: {
+      project,
+      main,
+      standard: z.string().max(10).optional().describe("PDF standard: 1.4-2.0, a-1b, a-2b, a-2u, a-3b, a-4, ua-1, ..."),
+      tagged: z.boolean().optional().describe("Tagged (accessible) PDF; default true."),
+      pages: z.string().max(200).optional().describe("Page ranges, e.g. `1-3,5,8-`."),
+    },
     annotations: { readOnlyHint: true },
-  }, async ({ project: ref, main: entry }) => {
+  }, async ({ project: ref, main: entry, standard, tagged, pages }) => {
     const p = await resolveProject(deps.ctx, ref);
+    // Validate the PDF options up front (throws a ValidationError with the supported standards).
+    pdfArgs({ standard: standard?.trim().toLowerCase() as PdfStandard | undefined, tagged, pages }, await compile.exportCapabilities(), null);
     const result = await compile.check(p.id, entry);
-    const url = `${deps.publicBase}/api/projects/${p.id}/export.pdf${entry ? `?main=${encodeURIComponent(entry)}` : ""}`;
+    const query = new URLSearchParams();
+    if (entry) query.set("main", entry);
+    if (standard) query.set("standard", standard.trim().toLowerCase());
+    if (tagged === false) query.set("tagged", "0");
+    if (pages) query.set("pages", pages);
+    const url = `${deps.publicBase}/api/projects/${p.id}/export.pdf${query.size ? `?${query}` : ""}`;
     const status = result.ok ? `The document compiles (${result.pageCount ?? "?"} pages).` : `WARNING: the document does not compile right now, so this link will return an error until it is fixed.\n${await describeDiagnostics(result, (path) => store.readText(p.id, path))}`;
     return {
       content: [

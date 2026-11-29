@@ -5,6 +5,7 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { InvalidPathError } from "@typst-collab/shared";
 import type { AppConfig, AppContext, CompileService } from "../context";
+import { mount as mountCite } from "../cite";
 import { mount as mountCompile } from "../compile";
 import { mount as mountLsp } from "../lsp";
 import { mount as mountMcp } from "../mcp";
@@ -13,6 +14,8 @@ import { openDb } from "./db";
 import { AppError } from "./errors";
 import { identityFromRequest, ipFromRequest } from "./identity";
 import { log } from "./log";
+import { mountActivity } from "./activity-routes";
+import { mountFonts } from "./fonts";
 import { mountPackages } from "./packages";
 import { mountRest } from "./rest";
 import { mountSpa } from "./static";
@@ -39,7 +42,7 @@ async function loadCompileService(ctx: Pick<AppContext, "config" | "store">): Pr
   } catch (e) {
     log.warn("compile service unavailable", { error: (e as Error).message });
     const unavailable = () => { throw new AppError(501, "not_implemented", "Compile service is not installed"); };
-    return { compile: unavailable, check: unavailable };
+    return { compile: unavailable, check: unavailable, exportCapabilities: unavailable };
   }
 }
 
@@ -86,7 +89,10 @@ export async function createApp(opts: CoreOptions) {
 
   // core routes
   mountRest(app, ctx, store);
+  mountActivity(app, store);
+  await mountCite(app, ctx);
   mountPackages(app, config);
+  mountFonts(app, config);
   const [guard, upgrade] = yjsWsHandlers(store.docs, store.repo);
   app.get("/ws/yjs/:projectId", guard, upgrade);
 

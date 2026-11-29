@@ -3,7 +3,8 @@
  * Do not change signatures without updating docs/ARCHITECTURE.md and telling the other module owners.
  */
 import type {
-  AssetMeta, ClientIdentity, ProjectSummary, TemplateSummary, TreeEntry, Version, VersionKind, VersionSummary,
+  ActivityEvent, AssetMeta, ClientIdentity, CommentThread, PdfExportOptions, PdfStandard, ProjectSummary, TemplateSummary, ThreadKind, TreeEntry,
+  Version, VersionKind, VersionSummary,
 } from "@typst-collab/shared";
 
 export interface AppConfig {
@@ -15,6 +16,7 @@ export interface AppConfig {
   tinymistBin: string;          // TINYMIST_BIN, default "tinymist"
   packageCacheDir: string;      // PACKAGE_CACHE_DIR, default <dataDir>/packages
   webDistDir: string | null;    // WEB_DIST_DIR – built SPA to serve (null in dev)
+  fontDir: string | null;       // FONT_DIR – preloaded font pack (ttf/otf/ttc), passed to typst/tinymist as --font-path and served at /api/fonts/*; null = none
 }
 
 export type ChangeEvent =
@@ -86,6 +88,28 @@ export interface ProjectStore {
    * Entry disappears `ttlMs` after the last call. No-op if nobody is connected.
    */
   announcePresence(projectId: string, identity: ClientIdentity, opts?: { file?: string; ttlMs?: number }): void;
+
+  // ---- comments / suggestions / pins (live Y.Doc "threads" map, see shared/collab.ts). Missing thread -> NotFoundError.
+  /** Open threads (plus resolved ones with `includeResolved`), oldest first, with their current position. */
+  listThreads(projectId: string, opts?: { file?: string; includeResolved?: boolean }): Promise<ThreadInfo[]>;
+  /** Anchor [from,to) (UTF-16 offsets) of a text file. Pins are points (to = from). */
+  createThread(projectId: string, input: { kind: ThreadKind; file: string; from: number; to: number; text?: string; replacement?: string }, actor: ClientIdentity): Promise<ThreadInfo>;
+  replyThread(projectId: string, threadId: string, text: string, actor: ClientIdentity): Promise<ThreadInfo>;
+  resolveThread(projectId: string, threadId: string, resolved: boolean, actor: ClientIdentity): Promise<ThreadInfo>;
+  /** Apply an open suggestion (one transaction) and mark it accepted + resolved. ConflictError if it is no longer open / its anchor is gone. */
+  acceptSuggestion(projectId: string, threadId: string, actor: ClientIdentity): Promise<ThreadInfo>;
+  rejectSuggestion(projectId: string, threadId: string, actor: ClientIdentity): Promise<ThreadInfo>;
+
+  // ---- activity feed (SQLite; edits aggregated per actor+file)
+  /** Newest first; `before` = exclusive upper bound on `at` (pagination). limit 1..500, default 50. */
+  listActivity(projectId: string, opts?: { limit?: number; before?: number }): Promise<ActivityEvent[]>;
+  /** Live events (new ones, and aggregated edit events again with the same id whenever they are updated in place). */
+  subscribeActivity(projectId: string, listener: (e: ActivityEvent) => void): () => void;
+}
+
+/** A thread plus where its anchor currently is (null when the anchored text or file is gone). Lines are 1-based. */
+export interface ThreadInfo extends CommentThread {
+  range: { from: number; to: number; startLine: number; endLine: number; text: string } | null;
 }
 
 export interface CompileOptions {
@@ -95,6 +119,15 @@ export interface CompileOptions {
   ppi?: number; // png, default 144
   /** override entry file */
   main?: string;
+  /** PDF only: standard / tagging / page ranges (validated against the installed typst, ValidationError otherwise). */
+  pdf?: PdfExportOptions;
+}
+
+/** GET /api/projects/:id/export-options – what the installed typst CLI supports. */
+export interface ExportCapabilities {
+  standards: PdfStandard[];
+  supportsTags: boolean;
+  supportsPages: boolean;
 }
 export type CompileOutput =
   | { result: import("@typst-collab/shared").CompileResult; files: undefined }
@@ -104,6 +137,8 @@ export interface CompileService {
   compile(projectId: string, opts: CompileOptions): Promise<CompileOutput>;
   /** Fast check: diagnostics only (no artifacts). */
   check(projectId: string, main?: string): Promise<import("@typst-collab/shared").CompileResult>;
+  /** Parsed from `typst compile --help` once per binary (cached). */
+  exportCapabilities(): Promise<ExportCapabilities>;
 }
 
 /** Everything modules get from the composition root (apps/server/src/index.ts). */

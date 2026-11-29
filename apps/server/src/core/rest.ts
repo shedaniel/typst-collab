@@ -119,13 +119,15 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
     const project = await store.createProject({ name: name?.trim() || "Imported project", creator: actor });
     try {
       const mainCandidates = Object.keys(parsed.files).filter((p) => p.endsWith(".typ"));
-      for (const [path, text] of Object.entries(parsed.files)) await store.writeText(project.id, path, text, actor);
-      if (!("main.typ" in parsed.files)) await store.remove(project.id, "main.typ", actor);
-      for (const d of parsed.dirs) await store.createDir(project.id, d).catch(() => {});
-      const assets = Object.entries(parsed.assets);
-      for (let i = 0; i < assets.length; i += 4) {
-        await Promise.all(assets.slice(i, i + 4).map(([path, data]) => store.putAsset(project.id, path, data, undefined, actor)));
-      }
+      await core.withoutActivity(project.id, async () => { // one "import" activity event instead of one per file
+        for (const [path, text] of Object.entries(parsed.files)) await store.writeText(project.id, path, text, actor);
+        if (!("main.typ" in parsed.files)) await store.remove(project.id, "main.typ", actor);
+        for (const d of parsed.dirs) await store.createDir(project.id, d).catch(() => {});
+        const assets = Object.entries(parsed.assets);
+        for (let i = 0; i < assets.length; i += 4) {
+          await Promise.all(assets.slice(i, i + 4).map(([path, data]) => store.putAsset(project.id, path, data, undefined, actor)));
+        }
+      });
       const main = "main.typ" in parsed.files ? "main.typ" : mainCandidates.sort((a, b) => a.split("/").length - b.split("/").length || (a < b ? -1 : 1))[0];
       if (main) await store.setMainFile(project.id, main);
       await store.createVersion(project.id, { kind: "import", label: "Imported from ZIP", author: actor });
@@ -248,7 +250,11 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
   });
 
   // ---- versions
-  app.get(`${P}/versions`, async (c) => c.json(await store.listVersions(c.req.param("id"))));
+  app.get(`${P}/versions`, async (c) => {
+    const kind = c.req.query("kind"); // optional filter, e.g. ?kind=agent for agent-session baselines
+    const all = await store.listVersions(c.req.param("id"));
+    return c.json(kind ? all.filter((v) => v.kind === kind) : all);
+  });
   app.post(`${P}/versions`, async (c) => {
     const body = await c.req.json().catch(() => ({}));
     const { label } = z.object({ label: z.string().max(200).optional() }).catch({}).parse(body);

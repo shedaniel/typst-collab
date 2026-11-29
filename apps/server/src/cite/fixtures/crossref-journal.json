@@ -1,0 +1,113 @@
+{
+ "status": "ok",
+ "message-type": "work",
+ "message-version": "1.0.0",
+ "message": {
+  "publisher": "Springer Science and Business Media LLC",
+  "issue": "7553",
+  "short-container-title": [
+   "Nature"
+  ],
+  "published-print": {
+   "date-parts": [
+    [
+     2015,
+     5,
+     28
+    ]
+   ]
+  },
+  "DOI": "10.1038/nature14539",
+  "type": "journal-article",
+  "created": {
+   "date-parts": [
+    [
+     2015,
+     5,
+     26
+    ]
+   ],
+   "date-time": "2015-05-26T12:10:15Z",
+   "timestamp": 1432642215000
+  },
+  "page": "436-444",
+  "title": [
+   "Deep learning"
+  ],
+  "volume": "521",
+  "author": [
+   {
+    "given": "Yann",
+    "family": "LeCun",
+    "sequence": "first"
+   },
+   {
+    "given": "Yoshua",
+    "family": "Bengio",
+    "sequence": "additional"
+   },
+   {
+    "given": "Geoffrey",
+    "family": "Hinton",
+    "sequence": "additional"
+   }
+  ],
+  "published-online": {
+   "date-parts": [
+    [
+     2015,
+     5,
+     27
+    ]
+   ]
+  },
+  "container-title": [
+   "Nature"
+  ],
+  "original-title": [],
+  "language": "en",
+  "resource": {
+   "primary": {
+    "URL": "https://www.nature.com/articles/nature14539"
+   }
+  },
+  "subtitle": [],
+  "short-title": [],
+  "issued": {
+   "date-parts": [
+    [
+     2015,
+     5,
+     27
+    ]
+   ]
+  },
+  "journal-issue": {
+   "issue": "7553",
+   "published-print": {
+    "date-parts": [
+     [
+      2015,
+      5,
+      28
+     ]
+    ]
+   }
+  },
+  "URL": "https://doi.org/10.1038/nature14539",
+  "ISSN": [
+   "0028-0836",
+   "1476-4687"
+  ],
+  "subject": [],
+  "published": {
+   "date-parts": [
+    [
+     2015,
+     5,
+     27
+    ]
+   ]
+  }
+ }
+}

@@ -281,3 +281,11 @@ typst-collab has **no authentication or authorization**. Everyone with network a
     'mkdir -p /data/packages/typst && cp -r /seed/packages/. /data/packages/ && cp -r /seed/typst-packages/. /data/packages/typst/ && chown -R 1000:1000 /data'
   ```
 - **Logs**: `docker compose logs -f app`. Health: `curl http://localhost:3000/api/health`.
+
+## Review, activity and export APIs
+
+- **Comments / suggestions / pins** live in the project's Y.Doc; agents use the MCP tools `list_comments`, `add_comment`, `reply_to_comment`, `resolve_comment`, `accept_suggestion`, and `get_activity`.
+- **Activity feed**: `GET /api/projects/:id/activity?limit=50&before=<ts>` and the live SSE stream `GET /api/projects/:id/activity/stream` (sends heartbeats every 20 s and `X-Accel-Buffering: no`; behind nginx also set `proxy_buffering off` and `proxy_read_timeout` above 20 s).
+- **Agent sessions**: before an MCP agent's first edit, the server saves a `Before <agent>` version (kind `agent`), so humans can review or undo everything the agent changed.
+- **Exports**: `export.pdf?standard=a-2b&tagged=1&pages=1-3` (supported standards: `GET /api/projects/:id/export-options`), `export.png.zip?ppi=144`, `export.svg.zip`.
+- **Citation lookup**: `GET /api/cite/lookup?q=<DOI | arXiv id/URL | ISBN>` returns BibTeX. The server needs outbound HTTPS to `api.crossref.org`, `export.arxiv.org` and `openlibrary.org` for this. Without it the endpoint answers 502/504, and results are cached for 24 h in `/data/cite-cache`.

@@ -3,6 +3,7 @@ import { guessMime, isTextPath, normalizePath } from "@typst-collab/shared";
 import pkg from "../../package.json";
 import { resolveProject, type McpDeps } from "./helpers";
 import { registerAssetTools } from "./tools-assets";
+import { registerCommentTools } from "./tools-comments";
 import { registerCompileTools } from "./tools-compile";
 import { registerFileTools } from "./tools-files";
 import { registerProjectTools } from "./tools-projects";
@@ -21,6 +22,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
   registerFileTools(server, deps);
   registerAssetTools(server, deps);
   registerCompileTools(server, deps);
+  registerCommentTools(server, deps);
 
   server.registerPrompt(
     "typst-authoring-tips",

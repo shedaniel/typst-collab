@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { createCompileService } from "../compile/service";
 import { createFakeStore } from "../compile/testing/fake-store";
-import { testConfig, tinymistBinary } from "../compile/testing/config";
+import { testConfig, testFontDir, tinymistBinary } from "../compile/testing/config";
 import type { AppContext } from "../context";
 import { AppError } from "../core/errors";
 import { websocket } from "../core/ws";
@@ -218,6 +218,20 @@ describe.skipIf(!haveTinymist)("tinymist bridge (real tinymist)", () => {
     expect(started.length).toBeGreaterThan(0);
     await Bun.sleep(2500);
     expect(started.filter(alive)).toEqual([]);
+  }, 60_000);
+
+  test.skipIf(!testFontDir())("font pack is visible to tinymist (no 'unknown font family' for pack fonts)", async () => {
+    const { client } = await open({ "main.typ": "x\n" });
+    try {
+      const text = '#set text(font: "New Computer Modern Sans")\nHello\n#text(font: "Definitely Not A Font")[z]\n';
+      didOpen(client, "main.typ", text);
+      const diags = await client.diagnosticsFor("file:///project/main.typ", (d) => d.some((x) => /unknown font family/.test(x.message)));
+      const unknown = diags.filter((x) => /unknown font family/.test(x.message));
+      expect([...new Set(unknown.map((x) => x.range.start.line))]).toEqual([2]);
+      expect(unknown[0].message).toContain("definitely not a font");
+    } finally {
+      client.close();
+    }
   }, 60_000);
 
   test("a crashing language server closes the socket with a reason", async () => {

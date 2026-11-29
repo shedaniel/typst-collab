@@ -1,0 +1,114 @@
+{
+ "status": "ok",
+ "message-type": "work",
+ "message-version": "1.0.0",
+ "message": {
+  "publisher-location": "New York, NY, USA",
+  "publisher": "ACM",
+  "short-container-title": [],
+  "published-print": {
+   "date-parts": [
+    [
+     2019,
+     7,
+     25
+    ]
+   ]
+  },
+  "DOI": "10.1145/3292500.3330701",
+  "type": "proceedings-article",
+  "created": {
+   "date-parts": [
+    [
+     2019,
+     7,
+     26
+    ]
+   ],
+   "date-time": "2019-07-26T09:17:26Z",
+   "timestamp": 1564132646000
+  },
+  "page": "2623-2631",
+  "title": [
+   "Optuna"
+  ],
+  "author": [
+   {
+    "given": "Takuya",
+    "family": "Akiba",
+    "sequence": "first"
+   },
+   {
+    "given": "Shotaro",
+    "family": "Sano",
+    "sequence": "additional"
+   },
+   {
+    "given": "Toshihiko",
+    "family": "Yanase",
+    "sequence": "additional"
+   },
+   {
+    "given": "Takeru",
+    "family": "Ohta",
+    "sequence": "additional"
+   },
+   {
+    "given": "Masanori",
+    "family": "Koyama",
+    "sequence": "additional"
+   }
+  ],
+  "published-online": {
+   "date-parts": [
+    [
+     2019,
+     7,
+     25
+    ]
+   ]
+  },
+  "event": {
+   "name": "KDD '19: The 25th ACM SIGKDD Conference on Knowledge Discovery and Data Mining",
+   "location": "Anchorage AK USA",
+   "acronym": "KDD '19",
+   "sponsor": [
+    "SIGMOD ACM Special Interest Group on Management of Data",
+    "SIGKDD ACM Special Interest Group on Knowledge Discovery in Data"
+   ]
+  },
+  "container-title": [
+   "Proceedings of the 25th ACM SIGKDD International Conference on Knowledge Discovery &amp; Data Mining"
+  ],
+  "original-title": [],
+  "resource": {
+   "primary": {
+    "URL": "https://dl.acm.org/doi/10.1145/3292500.3330701"
+   }
+  },
+  "subtitle": [
+   "A Next-generation Hyperparameter Optimization Framework"
+  ],
+  "short-title": [],
+  "issued": {
+   "date-parts": [
+    [
+     2019,
+     7,
+     25
+    ]
+   ]
+  },
+  "URL": "https://doi.org/10.1145/3292500.3330701",
+  "subject": [],
+  "published": {
+   "date-parts": [
+    [
+     2019,
+     7,
+     25
+    ]
+   ]
+  }
+ }
+}

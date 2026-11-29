@@ -10,7 +10,7 @@ import { exec } from "./exec";
 import { createCompileService, typstVersion } from "./service";
 import { Coalescer, Semaphore } from "./sync";
 import { createFakeStore } from "./testing/fake-store";
-import { testConfig, typstBinary } from "./testing/config";
+import { testConfig, testFontDir, typstBinary } from "./testing/config";
 
 const haveTypst = typstBinary() !== null;
 const dataDir = mkdtempSync(join(tmpdir(), "compile-test-"));
@@ -114,6 +114,33 @@ describe.skipIf(!haveTypst)("compile service (real typst)", () => {
     expect(r.ok).toBe(true);
     expect(r.pageCount).toBe(1);
     expect(r.diagnostics[0]).toMatchObject({ severity: "warning", file: "main.typ", line: 1 });
+  });
+
+  test("font search path: project fonts/ first, then FONT_DIR", async () => {
+    const log = join(dataDir, "args.log");
+    const spy = join(dataDir, "spy-typst.sh");
+    await Bun.write(spy, `#!/bin/sh\nprintf '%s\\n' "$@" > "${log}"\nexec "${config.typstBin}" "$@"\n`);
+    chmodSync(spy, 0o755);
+    const withPack = createCompileService({ config: { ...config, typstBin: spy, fontDir: "/opt/pack" }, store });
+    await store.writeText(id, "main.typ", "plain\n");
+    await withPack.check(id);
+    const args = (await Bun.file(log).text()).split("\n");
+    const fp = args.flatMap((a, i) => (a === "--font-path" ? [args[i + 1]] : []));
+    expect(fp).toEqual(["fonts", "/opt/pack"]);
+
+    const without = createCompileService({ config: { ...config, typstBin: spy, fontDir: null }, store });
+    await without.check(id);
+    const args2 = (await Bun.file(log).text()).split("\n");
+    expect(args2.filter((a) => a === "--font-path")).toHaveLength(1);
+  });
+
+  test.skipIf(!testFontDir())("font pack families resolve (no 'unknown font family')", async () => {
+    await store.writeText(id, "main.typ", '#set text(font: "New Computer Modern Sans")\nHello\n#text(font: "Inter")[x] #text(font: "Noto Sans CJK SC")[字] #text(font: "Libertinus Math")[y]\n#text(font: "Definitely Not A Font")[z]\n');
+    const r = await compile.check(id);
+    expect(r.ok).toBe(true);
+    const unknown = r.diagnostics.filter((d) => d.message.includes("unknown font family")).map((d) => d.message);
+    expect(unknown).toHaveLength(1);
+    expect(unknown[0]).toContain("definitely not a font");
   });
 
   test("custom main, unknown project, bad path", async () => {

@@ -7,9 +7,9 @@ import { tmpdir } from "node:os";
 import { dirname as pdirname, join } from "node:path";
 import {
   guessMime, isTextPath, normalizePath,
-  type AssetMeta, type ClientIdentity, type ProjectSummary, type TemplateSummary, type TreeEntry, type Version, type VersionSummary,
+  type ActivityEvent, type AssetMeta, type ClientIdentity, type ProjectSummary, type TemplateSummary, type TreeEntry, type Version, type VersionSummary,
 } from "@typst-collab/shared";
-import type { ChangeEvent, ProjectStore, TextEdit, WorkspaceLease } from "../../context";
+import type { ChangeEvent, ProjectStore, TextEdit, ThreadInfo, WorkspaceLease } from "../../context";
 
 export class FakeEditError extends Error {}
 
@@ -21,6 +21,9 @@ interface FakeProject {
   versions: Version[];
   dir: string;
   listeners: Set<(e: ChangeEvent) => void>;
+  /** Threads with plain index anchors (no Yjs here). */
+  threads: Map<string, ThreadInfo>;
+  activity: ActivityEvent[];
 }
 
 export interface FakeStore extends ProjectStore {
@@ -58,6 +61,18 @@ export function createFakeStore(): FakeStore {
     mkdirSync(pdirname(full), { recursive: true });
     writeFileSync(full, data);
   };
+  const lineAt = (text: string, i: number) => text.slice(0, i).split("\n").length;
+  const thread = (p: FakeProject, id: string): ThreadInfo => {
+    const t = p.threads.get(id);
+    if (!t) throw new Error(`Comment thread ${id} not found`);
+    return t;
+  };
+  const withRange = (p: FakeProject, t: ThreadInfo): ThreadInfo => {
+    const a = t.anchor.start as { index: number }, b = t.anchor.end as { index: number };
+    const text = p.files.get(t.anchor.file);
+    t.range = text === undefined ? null : { from: a.index, to: b.index, startLine: lineAt(text, a.index), endLine: lineAt(text, Math.max(a.index, b.index - 1)), text: text.slice(a.index, b.index) };
+    return structuredClone(t);
+  };
   const store: FakeStore = {
     presence: [],
     actors: [],
@@ -76,7 +91,7 @@ export function createFakeStore(): FakeStore {
       const now = Date.now();
       const p: FakeProject = {
         summary: { id, name, createdAt: now, updatedAt: now, mainFile: "main.typ", fileCount: 0, lastEditor: creator ?? null },
-        files: new Map(), assets: new Map(), dirs: new Set(), versions: [], dir, listeners: new Set(),
+        files: new Map(), assets: new Map(), dirs: new Set(), versions: [], dir, listeners: new Set(), threads: new Map(), activity: [],
       };
       projects.set(id, p);
       const files = templateId ? TEMPLATE_FILES : { "main.typ": "" };
@@ -237,6 +252,68 @@ export function createFakeStore(): FakeStore {
     },
     announcePresence(projectId, identity, opts) {
       store.presence.push({ projectId, identity, file: opts?.file });
+    },
+
+    async listThreads(id, opts) {
+      const p = need(id);
+      return [...p.threads.values()].filter((t) => (!opts?.file || t.anchor.file === opts.file) && (opts?.includeResolved || !t.resolved)).map((t) => withRange(p, t));
+    },
+    async createThread(id, input, actor) {
+      const p = need(id);
+      const text = p.files.get(input.file);
+      if (text === undefined) throw new Error(`Text file "${input.file}" not found`);
+      const to = input.kind === "pin" ? input.from : input.to;
+      const tid = `t${p.threads.size + 1}`;
+      const now = Date.now();
+      p.threads.set(tid, {
+        id: tid, kind: input.kind, createdAt: now, author: actor, resolved: false, range: null,
+        anchor: { file: input.file, start: { index: input.from }, end: { index: to }, quote: text.slice(input.from, to) },
+        ...(input.kind === "suggestion" ? { suggestion: { replacement: input.replacement ?? "", status: "open" as const } } : {}),
+        messages: input.text ? [{ id: `${tid}m1`, author: actor, text: input.text, createdAt: now }] : [],
+      });
+      return withRange(p, thread(p, tid));
+    },
+    async replyThread(id, tid, text, actor) {
+      const p = need(id);
+      const t = thread(p, tid);
+      t.messages.push({ id: `${tid}m${t.messages.length + 1}`, author: actor, text, createdAt: Date.now() });
+      return withRange(p, t);
+    },
+    async resolveThread(id, tid, resolved, actor) {
+      const p = need(id);
+      const t = thread(p, tid);
+      t.resolved = resolved;
+      t.resolvedBy = resolved ? actor : undefined;
+      return withRange(p, t);
+    },
+    async acceptSuggestion(id, tid, actor) {
+      const p = need(id);
+      const t = thread(p, tid);
+      if (t.kind !== "suggestion" || t.suggestion?.status !== "open") throw new Error("not an open suggestion");
+      const text = p.files.get(t.anchor.file)!;
+      const a = (t.anchor.start as { index: number }).index, b = (t.anchor.end as { index: number }).index;
+      await store.writeText(id, t.anchor.file, text.slice(0, a) + t.suggestion.replacement + text.slice(b), actor);
+      t.anchor.end = { index: a + t.suggestion.replacement.length };
+      t.suggestion = { ...t.suggestion, status: "accepted" };
+      t.resolved = true;
+      t.resolvedBy = actor;
+      return withRange(p, t);
+    },
+    async rejectSuggestion(id, tid, actor) {
+      const p = need(id);
+      const t = thread(p, tid);
+      if (t.kind !== "suggestion" || t.suggestion?.status !== "open") throw new Error("not an open suggestion");
+      t.suggestion = { ...t.suggestion, status: "rejected" };
+      t.resolved = true;
+      t.resolvedBy = actor;
+      return withRange(p, t);
+    },
+    async listActivity(id, opts) {
+      const p = need(id);
+      return p.activity.filter((e) => e.at < (opts?.before ?? Infinity)).slice(-(opts?.limit ?? 50)).reverse();
+    },
+    subscribeActivity() {
+      return () => {};
     },
 
     externalWrite(id, path, content) {

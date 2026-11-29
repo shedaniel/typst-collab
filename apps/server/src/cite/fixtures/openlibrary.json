@@ -1,0 +1,40 @@
+{
+ "ISBN:9780262033848": {
+  "url": "http://openlibrary.org/books/OL23170657M/Introduction_to_Algorithms",
+  "key": "/books/OL23170657M",
+  "title": "Introduction to Algorithms",
+  "authors": [
+   {
+    "url": "http://openlibrary.org/authors/OL1004780A/Thomas_H._Cormen",
+    "name": "Thomas H. Cormen"
+   },
+   {
+    "url": "http://openlibrary.org/authors/OL3328609A/Charles_E._Leiserson",
+    "name": "Charles E. Leiserson"
+   },
+   {
+    "url": "http://openlibrary.org/authors/OL2682480A/Ronald_L._Rivest",
+    "name": "Ronald L. Rivest"
+   },
+   {
+    "url": "http://openlibrary.org/authors/OL2633511A/Clifford_Stein",
+    "name": "Clifford Stein"
+   }
+  ],
+  "number_of_pages": 1292,
+  "pagination": "p. cm.",
+  "by_statement": "Thomas H. Cormen ... [et al.].",
+  "publishers": [
+   {
+    "name": "The MIT Press"
+   }
+  ],
+  "publish_places": [
+   {
+    "name": "Cambridge, MA, USA"
+   }
+  ],
+  "publish_date": "2009",
+  "notes": "Includes bibliographical references and index."
+ }
+}

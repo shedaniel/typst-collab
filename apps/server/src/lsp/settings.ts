@@ -25,14 +25,15 @@ export function deepMerge(base: Json, over: Json): Json {
  * Settings for tinymist: server defaults < client choices < non-negotiable server settings (the workspace
  * root/fonts of the leased directory, no background PDF export which would only burn CPU, compile status).
  */
-export function tinymistSettings(workspaceDir: string, fromClient: unknown): Json {
+export function tinymistSettings(workspaceDir: string, fromClient: unknown, fontDir?: string | null): Json {
   const client = isObject(fromClient) ? fromClient : {};
   return deepMerge(deepMerge(DEFAULTS, client), {
     // The bridge waits for the first `tinymist/compileStatus` after pinning the main file (see bridge.ts).
     compileStatus: "enable",
     exportPdf: "never",
     rootPath: workspaceDir,
-    fontPaths: [`${workspaceDir}/fonts`],
+    // Project fonts first (they win over the font pack), then the server-wide pack (same set `typst compile` uses).
+    fontPaths: fontDir ? [`${workspaceDir}/fonts`, fontDir] : [`${workspaceDir}/fonts`],
     projectResolution: "singleFile",
     preview: { background: { enabled: false } },
   });

@@ -1,5 +1,16 @@
+import { existsSync } from "node:fs";
 import { resolve, join } from "node:path";
 import type { AppConfig } from "../context";
+
+/** Where the image installs the font pack, and where scripts/fetch-fonts.sh puts it for local development. */
+export const IMAGE_FONT_DIR = "/usr/share/fonts/typst-collab";
+const DEV_FONT_DIR = resolve(import.meta.dir, "../../../../.tools/fonts");
+
+/** FONT_DIR (empty string disables the pack); otherwise the image location, otherwise `<repo>/.tools/fonts`, if they exist. */
+function resolveFontDir(env: string | undefined): string | null {
+  if (env !== undefined) return env === "" ? null : resolve(env);
+  return [IMAGE_FONT_DIR, DEV_FONT_DIR].find((d) => existsSync(d)) ?? null;
+}
 
 const bool = (v: string | undefined, d: boolean) => (v === undefined || v === "" ? d : /^(1|true|yes|on)$/i.test(v));
 
@@ -23,5 +34,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     tinymistBin: env.TINYMIST_BIN || "tinymist",
     packageCacheDir: resolve(env.PACKAGE_CACHE_DIR || join(dataDir, "packages")),
     webDistDir: env.WEB_DIST_DIR ? resolve(env.WEB_DIST_DIR) : null,
+    fontDir: resolveFontDir(env.FONT_DIR),
   };
 }

@@ -1,6 +1,8 @@
 export const SERVER_INSTRUCTIONS = `Typst Collab: collaborative Typst documents. Humans edit the same projects live in a browser, so every write you make appears for them immediately and you appear in their presence list.
 Workflow: list_projects / get_project -> read_file -> edit_file (small exact edits) or write_file (new files) -> compile (read the diagnostics) -> render_page (look at the result) -> repeat.
 Prefer edit_file over rewriting whole files: it preserves collaborators' cursors and other people's concurrent changes. Re-read a file before editing it if some time has passed, since people may have changed it.
+Review: humans leave comments, suggestions and pins on the text. Call list_comments when you start on a project and when asked to address feedback; answer with reply_to_comment, make the change, then resolve_comment (or accept_suggestion). Use add_comment (kind "suggestion") to propose a change for a human to approve instead of editing directly. get_activity shows what collaborators did recently.
+Your edits are tracked as an agent session: before your first write the server snapshots the project ("Before <your name>" version), and humans can review the diff since then, revert single hunks, or undo all your changes. So work freely, but keep edits focused.
 Typst syntax pitfalls: read the prompt "typst-authoring-tips".`;
 
 export const AUTHORING_TIPS = `# Typst authoring cheat-sheet
@@ -39,6 +41,11 @@ Embedded and always available: "New Computer Modern" (default), "Libertinus Seri
 ## Packages (auto-downloaded; the exact version is required)
 \`#import "@preview/cetz:0.3.4": canvas, draw\`. Popular: cetz (drawing), fletcher (diagrams), lilaq (plots), touying / polylux (slides), codly (code blocks), showybox (boxes), theorion / ctheorems (theorems), glossarium (glossary), hydra (running headers), cmarker (Markdown), mitex (LaTeX math), physica, unify.
 Do not guess versions. If the import fails, the compile error says "package found, but version X does not exist (latest is Y)".
+
+## Working with collaborators
+- Read open review threads first: list_comments. Each shows \`file:line\`, the quoted text and the discussion. Reply (reply_to_comment), change the text (edit_file), then resolve_comment. Accept a human's suggestion with accept_suggestion.
+- To propose instead of edit, add_comment with kind "suggestion", the exact \`quote\` to replace and the \`replacement\`.
+- Everything you change is recorded as an agent session with a baseline version ("Before <agent>"); humans can review and undo it, and see it in the activity feed (get_activity).
 
 ## Debugging loop
 Fix the FIRST error first (later ones are often consequences), recompile, then render_page to check the layout visually.`;

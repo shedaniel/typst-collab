@@ -36,6 +36,23 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX versions_project ON versions(project_id, created_at);
   `,
+  `
+  CREATE TABLE activity (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    actor TEXT,
+    actor_key TEXT NOT NULL DEFAULT '',
+    path TEXT,
+    detail TEXT,
+    version_id TEXT,
+    added INTEGER NOT NULL DEFAULT 0,
+    removed INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX activity_project ON activity(project_id, at);
+  CREATE INDEX activity_actor ON activity(project_id, actor_key, at);
+  `,
 ];
 
 export function openDb(path: string): Database {

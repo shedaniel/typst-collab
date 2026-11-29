@@ -85,7 +85,7 @@ export function registerProjectTools(server: McpServer, deps: McpDeps): void {
 
   defineTool(server, "list_versions", {
     title: "List versions",
-    description: "List saved snapshots of a project, newest first (automatic ones every few minutes of activity, manual ones, and the `pre-restore` safety copies).",
+    description: "List saved snapshots of a project, newest first (automatic ones every few minutes of activity, manual ones, `pre-restore` safety copies, `import`, and `agent` baselines taken right before an agent's editing session started; restoring an `agent` baseline undoes that session).",
     inputSchema: { project: z.string().describe(PROJECT_ARG) },
     annotations: { readOnlyHint: true },
   }, async ({ project }) => {

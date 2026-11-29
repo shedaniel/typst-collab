@@ -1,6 +1,9 @@
+import { zipSync, type Zippable } from "fflate";
 import type { Context } from "hono";
+import type { PdfExportOptions, PdfStandard } from "@typst-collab/shared";
 import type { CompileOptions, CompileOutput, Mount } from "../context";
 import { NotFoundError, ValidationError } from "../core/errors";
+import { expandPageRanges } from "./capabilities";
 
 export { createCompileService, typstVersion } from "./service";
 
@@ -40,6 +43,30 @@ function parseInt10(v: string | undefined): number | undefined {
   return Number.isInteger(n) ? n : NaN;
 }
 
+/** tagged: true/false, "1"/"0", "true"/"false", "yes"/"no"; undefined when absent. */
+function parseBool(v: unknown, name: string): boolean | undefined {
+  if (v === undefined || v === null || v === "") return undefined;
+  if (typeof v === "boolean") return v;
+  if (typeof v === "string" && /^(1|true|yes|on)$/i.test(v)) return true;
+  if (typeof v === "string" && /^(0|false|no|off)$/i.test(v)) return false;
+  throw new ValidationError(`"${name}" must be a boolean (1/0/true/false)`);
+}
+
+/** PdfExportOptions from query params or a JSON body (`standard`, `tagged`, `pages` at top level or under `pdf`). */
+function pdfOptions(src: Record<string, unknown>): PdfExportOptions | undefined {
+  const nested = (src.pdf && typeof src.pdf === "object" ? src.pdf : {}) as Record<string, unknown>;
+  const standard = nested.standard ?? src.standard;
+  const tagged = parseBool(nested.tagged ?? src.tagged, "tagged");
+  const pages = nested.pages ?? (typeof src.pages === "string" ? src.pages : Array.isArray(src.pages) ? src.pages.join(",") : undefined);
+  if (standard !== undefined && standard !== "" && typeof standard !== "string") throw new ValidationError(`"standard" must be a string such as "a-2b"`);
+  if (pages !== undefined && typeof pages !== "string") throw new ValidationError(`"pages" must be a page range string such as "1-3,5"`);
+  const out: PdfExportOptions = {};
+  if (standard) out.standard = (standard as string).trim().toLowerCase() as PdfStandard;
+  if (tagged !== undefined) out.tagged = tagged;
+  if (pages && pages.trim()) out.pages = pages;
+  return Object.keys(out).length ? out : undefined;
+}
+
 export const mount: Mount = (app, ctx) => {
   const { compile, store } = ctx;
 
@@ -49,14 +76,17 @@ export const mount: Mount = (app, ctx) => {
     const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
     const format = body?.format;
     if (format !== "pdf" && format !== "png" && format !== "svg") throw new ValidationError(`"format" must be one of pdf, png, svg`);
-    const pages = body?.pages;
-    if (pages !== undefined && !(Array.isArray(pages) && pages.every((p) => Number.isInteger(p) && p >= 1))) {
-      throw new ValidationError(`"pages" must be an array of 1-based page numbers`);
+    let pages = body?.pages;
+    if (typeof pages === "string" && format !== "pdf") pages = expandPageRanges(pages, 200);
+    if (pages !== undefined && typeof pages !== "string" && !(Array.isArray(pages) && pages.every((p) => Number.isInteger(p) && p >= 1))) {
+      throw new ValidationError(`"pages" must be an array of 1-based page numbers or a range string such as "1-3,5"`);
     }
     const ppi = body?.ppi;
     if (ppi !== undefined && (typeof ppi !== "number" || !(ppi > 0))) throw new ValidationError(`"ppi" must be a positive number`);
     const main = typeof body?.main === "string" ? body.main : undefined;
-    const opts: CompileOptions = { format, pages: pages as number[] | undefined, ppi: ppi as number | undefined, main };
+    const opts: CompileOptions = format === "pdf"
+      ? { format, ppi: ppi as number | undefined, main, pdf: pdfOptions({ ...body, pages }) }
+      : { format, pages: pages as number[] | undefined, ppi: ppi as number | undefined, main };
 
     const out = await compile.compile(c.req.param("id"), opts);
     if (!out.files) return failed(c, out);
@@ -76,7 +106,7 @@ export const mount: Mount = (app, ctx) => {
     const id = c.req.param("id");
     const project = await store.getProject(id);
     if (!project) throw new NotFoundError(`Project "${id}" not found`);
-    const out = await compile.compile(id, { format: "pdf", main: c.req.query("main") });
+    const out = await compile.compile(id, { format: "pdf", main: c.req.query("main"), pdf: pdfOptions(c.req.query()) });
     if (!out.files) return failed(c, out);
     const file = out.files[0]!;
     return new Response(file.data, {
@@ -89,6 +119,42 @@ export const mount: Mount = (app, ctx) => {
       },
     });
   });
+
+  app.get("/api/projects/:id/export-options", async (c) => {
+    if (!(await store.getProject(c.req.param("id")))) throw new NotFoundError("Project not found");
+    return c.json(await compile.exportCapabilities());
+  });
+
+  for (const format of ["png", "svg"] as const) {
+    app.get(`/api/projects/:id/export.${format}.zip`, async (c) => {
+      const id = c.req.param("id");
+      const project = await store.getProject(id);
+      if (!project) throw new NotFoundError(`Project "${id}" not found`);
+      const ppi = parseInt10(c.req.query("ppi"));
+      if (Number.isNaN(ppi)) throw new ValidationError(`"ppi" must be an integer`);
+      const range = c.req.query("pages");
+      const pages = range ? expandPageRanges(range, 200) : undefined;
+      const out = await compile.compile(id, { format, ppi, pages, main: c.req.query("main") });
+      if (!out.files) return failed(c, out);
+      if (out.files.length === 0) throw new NotFoundError("No pages to export");
+      const width = String(out.result.pageCount ?? out.files.length).length;
+      const entries: Zippable = {};
+      for (const f of out.files) {
+        const n = /^page-(\d+)\./.exec(f.name)?.[1] ?? "1";
+        entries[`page-${n.padStart(Math.max(2, width), "0")}.${format}`] = [f.data, { level: format === "png" ? 0 : 6 }];
+      }
+      const zip = zipSync(entries);
+      return new Response(zip, {
+        headers: {
+          "Content-Type": "application/zip",
+          "Content-Length": String(zip.byteLength),
+          "Content-Disposition": contentDisposition(`${project.name}-${format}`, "zip"),
+          "X-Typst-Diagnostics": diagnosticsHeader(out),
+          "Cache-Control": "no-store",
+        },
+      });
+    });
+  }
 
   app.get("/api/projects/:id/check", async (c) => c.json(await compile.check(c.req.param("id"), c.req.query("main"))));
 

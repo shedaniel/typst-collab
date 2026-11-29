@@ -27,6 +27,7 @@ apps/server/src/
   core/**                            config, sqlite, s3, Yjs doc manager + ws, ProjectStore impl, REST, versions, templates, zip, packages proxy, static SPA
   compile/**                         CompileService impl (typst CLI) + REST compile/export routes
   mcp/**                             MCP server (/mcp)
+  cite/**                            citation lookup (/api/cite/lookup): DOI/arXiv/ISBN -> BibTeX
   lsp/**                             tinymist <-> WebSocket bridge (/ws/lsp/:projectId)
 apps/web/                            React + Vite SPA (builds to apps/web/dist, served by the server)
 scripts/                             dev helpers (e.g. fetch typst/tinymist binaries into .tools/)
@@ -42,8 +43,10 @@ Each of `compile`, `mcp`, `lsp` exports `export const mount: Mount` (see `contex
 * **Text files** (extensions in `TEXT_EXTENSIONS`: typ, bib, yml, json, csv, toml, txt, md, …) live **only** in the project's Y.Doc (`Y.Map "files"` path → `Y.Text`). Yjs updates are persisted in SQLite (`yjs_updates` log, compacted periodically / on idle).
 * **Assets** (everything else: images, pdfs, fonts, …) are blobs in S3, **content-addressed**: key `projects/<projectId>/blobs/<sha256>`. The Y.Doc `Y.Map "assets"` maps path → `AssetMeta{hash,size,mime,updatedAt}` so all clients get live updates. Uploading/moving/deleting an asset is a REST call; the server writes S3 first, then updates the Y.Map.
 * **Custom fonts** = assets under `fonts/` with extension ttf/otf/ttc (`isFontPath`). Used by browser preview and the server CLI (`--font-path <workspace>/fonts`).
+* **Font pack** (`FONT_DIR`, baked into the image by the Dockerfile `fonts` stage / `scripts/font-pack.sh`, `FONT_PACK=basic|full`, licences in `FONTS-LICENSES.md`): server-wide open-licence fonts. `typst compile` gets `--font-path <workspace>/fonts --font-path $FONT_DIR` and tinymist `fontPaths: [<workspace>/fonts, $FONT_DIR]` (project fonts first, so they win on family collisions); the browser lists the pack via `/api/fonts/default` and fetches faces on demand from `/api/fonts/files/:file`.
 * **Directories** are implicit from paths; empty ones are recorded in `Y.Map "dirs"`.
 * **Versions**: SQLite table, full JSON snapshot of text files + asset map (assets themselves are deduped by hash in S3). Auto-snapshot when a project changed and ≥5 min since the last auto snapshot (checked on persistence ticks/doc idle), thinned to keep history bounded; manual named snapshots; restore creates a `pre-restore` snapshot, then applies the version to the live Y.Doc in one transaction (origin `"restore"`).
+* **Web-only shared state in the Y.Doc** (the server just persists it): `meta.wordCountExclude` (string[] of paths/globs excluded from the word count), `meta.spellLang` (`"auto"` or a language code for spell checking) and a `Y.Array<string>` named `dictionary` (the project dictionary, words every collaborator has added). Personal dictionaries and editor preferences stay in `localStorage`.
 * Y.Doc layout constants live in `packages/shared/src/ydoc.ts`. Path rules in `paths.ts` (`normalizePath` MUST be applied to every user-supplied path on the server).
 
 ## Identity (no accounts)
@@ -81,18 +84,29 @@ DELETE /api/projects/:id/files/*path                 delete file/asset/dir (recu
 PUT    /api/projects/:id/assets/*path   body=bytes   upload asset (Content-Type respected; also multipart `file`); returns AssetMeta
 GET    /api/projects/:id/assets/*path                streams bytes, Content-Type, ETag=hash, Cache-Control immutable-ish, supports Range
 
-GET    /api/projects/:id/versions                    VersionSummary[]
+GET    /api/projects/:id/versions[?kind=agent]       VersionSummary[] (optional kind filter)
 POST   /api/projects/:id/versions {label?}           create manual snapshot
 GET    /api/projects/:id/versions/:vid               Version (full content, for diff view)
 POST   /api/projects/:id/versions/:vid/restore
 
-POST   /api/projects/:id/compile {format,pages?,ppi?}   (compile module) pdf → application/pdf body; png/svg → multipart/JSON; always returns diagnostics in `X-Typst-Diagnostics` header (JSON) or JSON body when ?json=1
+POST   /api/projects/:id/compile {format,pages?,ppi?,standard?,tagged?,pdf?:PdfExportOptions}   (compile module; `pages` may also be a range string "1-3,5") pdf → application/pdf body; png/svg → multipart/JSON; always returns diagnostics in `X-Typst-Diagnostics` header (JSON) or JSON body when ?json=1
 GET    /api/projects/:id/export.pdf                  (compile module) compiled PDF, `Content-Disposition: attachment`
+                                                     query: ?standard=<PdfStandard>&tagged=1|0&pages=1-3,5,8-&main=   (PdfExportOptions)
+GET    /api/projects/:id/export-options              (compile module) ExportCapabilities {standards: PdfStandard[], supportsTags, supportsPages} of the installed typst
+GET    /api/projects/:id/export.png.zip?ppi=&pages=  (compile module) zip of page-01.png, page-02.png, … (pages: closed ranges, e.g. 1-3,5)
+GET    /api/projects/:id/export.svg.zip?pages=       (compile module) zip of page-01.svg, …
 GET    /api/projects/:id/check                       (compile module) CompileResult JSON (diagnostics)
+
+GET    /api/projects/:id/activity?limit=50&before=<ts>   ActivityEvent[] newest first (limit 1..500; before = exclusive bound on `at`, for paging)
+GET    /api/projects/:id/activity/stream             SSE: `event: activity` / `data: <ActivityEvent JSON>` / `id: <event id>`; aggregated edit events are re-sent
+                                                     with the SAME id when updated in place (clients upsert by id); `event: ready` on connect; `: hb` comment every 20 s
+GET    /api/cite/lookup?q=<doi|doi.org URL|arXiv id/URL|ISBN>[&project=<id>][&keys=a,b]   CiteLookupResult (cite key de-duplicated against the
+                                                     project's .bib keys / `keys`); 400 unrecognized input, 404 unknown id, 502 upstream unreachable, 504 timeout
 
 GET    /api/packages/preview/:file                   file = `<name>-<version>.tar.gz`; proxy+disk cache of https://packages.typst.org/preview/<file>
 GET    /api/packages/index.json                      proxy+cache (1h) of https://packages.typst.org/preview/index.json
-GET    /api/fonts/default                            (optional) list of bundled default fonts the browser preview loads, if self-hosted
+GET    /api/fonts/default                            [{family, style, weight, file, size, cjk}] faces of the server font pack (FONT_DIR), parsed from the sfnt name tables at startup; a .ttc yields one entry per face; [] when no pack
+GET    /api/fonts/files/:file                        raw ttf/otf/ttc of the pack (strict file-name whitelist, immutable cache, ETag, Range) – the browser preview loads fonts from here on demand
 ```
 
 Everything else falls through to the SPA (`index.html`) when `WEB_DIST_DIR` is set.
@@ -115,6 +129,8 @@ Built with `@modelcontextprotocol/sdk`. Mounted on Hono at `POST/GET/DELETE /mcp
 * Assets: `list_assets`, `upload_asset(project, path, base64? | url?)`, `read_asset(project, path)` (images returned as MCP image content)
 * Compile: `compile(project)` → ok/errors/warnings with `file:line:col` + source excerpt + hints and page count; `render_page(project, page=1, ppi=110)` → **PNG as MCP image content** so agents can *see* the document; `export_pdf(project)` → URL to download (`<publicUrl>/api/projects/<id>/export.pdf`) as text/resource_link
 * Versions: `list_versions`, `create_version(label)`, `restore_version`
+* Review: `list_comments(project, file?, includeResolved?)`, `add_comment(project, file, text?, kind=comment|suggestion|pin, quote?+occurrence? | line? | startLine/endLine, replacement?)`, `reply_to_comment(project, threadId, text)`, `resolve_comment(project, threadId, resolved=true)`, `accept_suggestion(project, threadId)`, `get_activity(project, limit=30)`
+* `export_pdf` also takes `standard`, `tagged`, `pages` (validated up front; the link carries them as query params)
 * Prompts/resources: a `typst-authoring-tips` prompt, and per-project resources `typst://<project>/<path>` (optional)
 Edits go through `ProjectStore` (live Y.Doc) so human collaborators see agent edits in real time, and the agent appears in presence while working.
 
@@ -131,12 +147,12 @@ Edits go through `ProjectStore` (live Y.Doc) so human collaborators see agent ed
 ## Deployment
 
 * `docker-compose.yml` at repo root: services `app` (built from `Dockerfile`: bun runtime, `typst` + `tinymist` binaries pinned to versions matching the browser `typst.ts` compiler version, built SPA), `minio` (S3 + console), `minio-init` (creates bucket, one-shot), volumes for `/data` and MinIO data. `docker compose up -d --build` must be all that's needed; ports: app 3000, MinIO console 9001 (S3 API 9000 internal only unless exposed). Healthchecks + `depends_on: condition: service_healthy`. All settings via `.env` with sensible defaults (`.env.example` documents them).
-* Env vars: `PORT`, `DATA_DIR`, `PUBLIC_URL`, `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`, `TYPST_BIN`, `TINYMIST_BIN`, `PACKAGE_CACHE_DIR`, `WEB_DIST_DIR`, `MINIO_ROOT_USER/PASSWORD`.
+* Env vars: `PORT`, `DATA_DIR`, `PUBLIC_URL`, `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`, `TYPST_BIN`, `TINYMIST_BIN`, `PACKAGE_CACHE_DIR`, `WEB_DIST_DIR`, `FONT_DIR`, `MINIO_ROOT_USER/PASSWORD`.
 * Typst version coupling: the browser compiler (typst.ts WASM) defines the Typst language version users see in preview; pin the server `typst` CLI + `tinymist` to the closest compatible versions and document it. (Local dev machine has typst 0.15.1; tinymist not installed — `scripts/fetch-tools.sh` should download dev binaries into `.tools/`.)
 
 ## Non-goals
 
-Accounts/auth/permissions, billing, comments/threads, git integration, mobile apps.
+Accounts/auth/permissions, billing, git integration, mobile apps.
 
 ## Core implementation notes (contract additions & behaviour)
 
@@ -154,3 +170,32 @@ Additive changes to the contract (everything else is as specified above):
 * Workspaces: `<DATA_DIR>/workspaces/<projectId>/`, wiped on server start; one shared materialization per project, ref-counted leases, deleted 5 min after the last lease is released. Only files the server wrote are ever deleted (compiler outputs placed in the directory are left alone). Paths from the doc are re-validated before touching disk. `flush()` rejects if the latest sync could not write something (e.g. a missing S3 blob).
 * Env: additionally `LOG_LEVEL` (`debug|info|warn|error`, default `info`); `S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY` fall back to `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD`; defaults: `PORT=3000`, `DATA_DIR=./data`, `S3_ENDPOINT=http://localhost:9000`, `S3_BUCKET=typst-collab`, `S3_REGION=us-east-1`, `S3_FORCE_PATH_STYLE=true`. The bucket is created on startup (retries for 60 s while MinIO boots).
 * Built-in templates (`apps/server/src/core/templates/<id>/`, each with `meta.json`): `blank`, `article`, `report`, `cv`, `letter`, `lecture-notes`, `homework`, `slides` — all verified to compile warning-free with the Typst CLI (`test/templates.test.ts`) and use only built-in fonts/features.
+
+## Collaboration features (activity, agent sessions, review threads, export presets, citations)
+
+Contract: `packages/shared/src/collab.ts` (Y.Doc `threads` layout + helpers, `ActivityEvent`, `PdfExportOptions`, `CiteLookupResult`) and `apps/server/src/context.ts`.
+
+**ProjectStore additions** (all thread methods operate on the live Y.Doc, so browsers see them instantly; unknown thread → `NotFoundError` 404):
+
+```ts
+listThreads(projectId, opts?: { file?: string; includeResolved?: boolean }): Promise<ThreadInfo[]>      // oldest first
+createThread(projectId, { kind, file, from, to, text?, replacement? }, actor): Promise<ThreadInfo>      // UTF-16 offsets; pins: to = from
+replyThread(projectId, threadId, text, actor): Promise<ThreadInfo>
+resolveThread(projectId, threadId, resolved: boolean, actor): Promise<ThreadInfo>
+acceptSuggestion(projectId, threadId, actor): Promise<ThreadInfo>   // ConflictError 409 if not open / anchor gone
+rejectSuggestion(projectId, threadId, actor): Promise<ThreadInfo>
+listActivity(projectId, { limit?, before? }): Promise<ActivityEvent[]>
+subscribeActivity(projectId, listener): () => void
+// ThreadInfo = CommentThread & { range: { from, to, startLine, endLine, text } | null }   (null = anchored text deleted)
+```
+
+`CompileOptions.pdf?: PdfExportOptions`; `CompileService.exportCapabilities(): Promise<ExportCapabilities>`.
+
+**Activity feed** (`activity` table, migration 2). Recorded by the store: project created (`create`, no path), file `create` / `delete` / `rename` (detail `renamed a → b`, `moved …`, `… folder …`), asset `upload` (detail incl. size), `version` (manual), `import` (one event per ZIP import, per-file events muted), `restore` (versionId = restored version), `agent-session`. Derived from Y.Doc observers: text **edits** of any origin except load/restore are aggregated per (actor, file): one row updated in place with `detail: "+N −M chars"` while gaps stay < 5 min (a burst is capped at 1 h), written through every ~1.5 s; bursts resume from SQL after eviction/restart. Websocket-peer tree changes (create/delete, 1 delete + 1 add in one transaction = rename). Thread changes → `comment` events: `commented: “…”`, `suggested a change`, `added a pin`, `replied: “…”`, `resolved a comment`, `reopened a comment`, `accepted a suggestion`, `rejected a suggestion` (path = anchored file). Actor: the server-side `actor` param for store writes; for websocket updates the awareness `user` of the sending connection (null if it has not announced one). Bounded: ≤ 5,000 rows per project (pruned every 200 inserts) and rows older than 90 days (startup + hourly). `ProjectSummary.lastEditor` was already maintained from the same attribution.
+
+**Agent sessions.** Any content write by an identity with `kind: "agent"` (`writeText`, `editText`, `move`, `remove`, `putAsset`, `restoreVersion`, `acceptSuggestion`) when that agent (by name) has made no content change in the project for ≥ 10 min first stores a version `kind: "agent"`, label `Before <agent name>`, author = agent, containing the state **before** the write, and an `agent-session` activity event with `versionId`. Check, snapshot and write run synchronously in one tick, so concurrent writes of one agent produce exactly one baseline; if the write fails the baseline is removed again. Comments by agents do not start sessions. Thinning never deletes agent baselines younger than 7 days (older ones are thinned to one per day like auto snapshots).
+
+**Export presets.** `typst compile --help` is parsed once per binary (both the 0.13+ `- value: desc` list and the 0.12 `[possible values: …]` form) to get the supported `--pdf-standard` values, `--no-pdf-tags` and `--pages`. Unknown or unsupported standards → 400 listing what is supported. `tagged` defaults to Typst's default (tagged). Typst cannot tag a page selection (`--pages` implies `--no-pdf-tags`), so `pages` + `tagged=1`, or `pages`/`tagged=0` with ua-1 / a-1a / a-2a / a-3a → 400. Shipped typst 0.14.2 supports 1.4–2.0, a-1b/a/…, a-4/e/f, ua-1.
+
+**Citation lookup.** Only three fixed upstreams (user input is only URL-encoded into their path/query; no redirects followed): Crossref `https://api.crossref.org/works/<doi>`, arXiv `https://export.arxiv.org/api/query?id_list=<id>` (Atom), Open Library `https://openlibrary.org/api/books?bibkeys=ISBN:<isbn>&format=json&jscmd=data`. `10.48550/arXiv.*` DOIs go to arXiv. Generic User-Agent, 8 s timeout, parsed records cached 24 h in `<DATA_DIR>/cite-cache/`. BibTeX: entry type from the Crossref type (article / inproceedings / incollection / book / phdthesis / techreport / misc; arXiv → misc with eprint/archivePrefix/primaryClass/url), HTML stripped + entities decoded, special characters escaped (`\& \% \$ \# \_ \{ \}` …; url/doi verbatim), organisations brace-protected, duplicate authors dropped, key `<family><year><first significant title word>` (ASCII, e.g. `vaswani2017attention`) with `b`, `c`, … appended on collision.
+

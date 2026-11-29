@@ -12,6 +12,12 @@ function findBinary(name: string, envVar: string): string | null {
   return Bun.which(name);
 }
 
+/** The font pack for tests: FONT_DIR, else `<repo>/.tools/fonts` (scripts/fetch-fonts.sh) when present. */
+export const testFontDir = (): string | null => {
+  const dir = process.env.FONT_DIR || join(repoRoot, ".tools", "fonts");
+  return existsSync(join(dir, "NewCMSans10-Regular.otf")) ? dir : null;
+};
+
 export const typstBinary = () => findBinary("typst", "TYPST_BIN");
 export const tinymistBinary = () => findBinary("tinymist", "TINYMIST_BIN");
 
@@ -25,5 +31,6 @@ export function testConfig(dataDir: string): AppConfig {
     tinymistBin: tinymistBinary() ?? "tinymist",
     packageCacheDir: join(dataDir, "packages"),
     webDistDir: null,
+    fontDir: testFontDir(),
   };
 }

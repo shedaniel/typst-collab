@@ -1,0 +1,63 @@
+import type { Hono } from "hono";
+import type { ActivityEvent } from "@typst-collab/shared";
+import type { ProjectStore } from "../context";
+import { NotFoundError, ValidationError } from "./errors";
+
+export const HEARTBEAT_MS = 20_000;
+
+const int = (v: string | undefined, name: string): number | undefined => {
+  if (v === undefined || v === "") return undefined;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0) throw new ValidationError(`"${name}" must be a non-negative number`);
+  return Math.floor(n);
+};
+
+/**
+ * GET /api/projects/:id/activity?limit=50&before=<ts>   ActivityEvent[] newest first
+ * GET /api/projects/:id/activity/stream                 text/event-stream: `event: activity` + JSON ActivityEvent (aggregated edits are
+ *                                                       re-sent with the same id when updated), `: hb` comments every 20 s.
+ */
+export function mountActivity(app: Hono, store: ProjectStore, opts: { heartbeatMs?: number } = {}) {
+  app.get("/api/projects/:id/activity", async (c) => {
+    const limit = int(c.req.query("limit"), "limit");
+    const before = int(c.req.query("before"), "before");
+    return c.json(await store.listActivity(c.req.param("id"), { limit, before }));
+  });
+
+  app.get("/api/projects/:id/activity/stream", async (c) => {
+    const id = c.req.param("id");
+    if (!(await store.getProject(id))) throw new NotFoundError("Project not found");
+    const enc = new TextEncoder();
+    const signal = c.req.raw.signal;
+    let cleanup = () => {};
+    const body = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        let closed = false;
+        const send = (s: string) => { if (!closed) { try { ctrl.enqueue(enc.encode(s)); } catch { cleanup(); } } };
+        // 2 KiB padding comment defeats proxies/browsers that buffer the first bytes of a response.
+        send(`: ${" ".repeat(2048)}\nretry: 3000\n\n`);
+        send(`event: ready\ndata: {}\n\n`);
+        const unsub = store.subscribeActivity(id, (e: ActivityEvent) => send(`id: ${e.id}\nevent: activity\ndata: ${JSON.stringify(e)}\n\n`));
+        const hb = setInterval(() => send(`: hb ${Date.now()}\n\n`), opts.heartbeatMs ?? HEARTBEAT_MS);
+        cleanup = () => {
+          if (closed) return;
+          closed = true;
+          clearInterval(hb);
+          unsub();
+          signal.removeEventListener("abort", cleanup);
+          try { ctrl.close(); } catch { /* already closed */ }
+        };
+        signal.addEventListener("abort", cleanup);
+      },
+      cancel() { cleanup(); },
+    });
+    return new Response(body, {
+      headers: {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache, no-transform",
+        connection: "keep-alive",
+        "x-accel-buffering": "no",
+      },
+    });
+  });
+}

@@ -2,11 +2,15 @@ import type { Database } from "bun:sqlite";
 import { customAlphabet } from "nanoid";
 import * as Y from "yjs";
 import {
-  DEFAULT_MAIN_FILE, MAX_ASSET_BYTES, MAX_TEXT_BYTES, TEXT_EXTENSIONS, getAssets, getDirs, getFiles, getMainFile, getMeta,
-  guessMime, isTextPath, isTypstPath, normalizePath,
-  type AssetMeta, type ClientIdentity, type ProjectSummary, type TemplateSummary, type TreeEntry, type Version, type VersionSummary,
+  DEFAULT_MAIN_FILE, MAX_ASSET_BYTES, MAX_TEXT_BYTES, TEXT_EXTENSIONS, getAssets, getDirs, getFiles, getMainFile, getMeta, getThreads,
+  guessMime, isTextPath, isTypstPath, normalizePath, readThread, resolveAnchor,
+  createThread as createThreadIn, addThreadMessage, setThreadResolved, acceptSuggestion as acceptSuggestionIn,
+  type ActivityEvent, type AssetMeta, type ClientIdentity, type CommentThread, type ProjectSummary, type SuggestionPayload, type TemplateSummary,
+  type ThreadKind, type TreeEntry, type Version, type VersionSummary,
 } from "@typst-collab/shared";
-import type { AppConfig, ChangeEvent, ProjectStore, TextEdit, WorkspaceLease } from "../context";
+import type { AppConfig, ChangeEvent, ProjectStore, TextEdit, ThreadInfo, WorkspaceLease } from "../context";
+import { ActivityLog } from "./activity";
+import { observeActivity } from "./activity-observer";
 import type { BlobStore } from "./blobstore";
 import { DocManager, type DocManagerOptions, type LoadedDoc } from "./docs";
 import { applyDiff } from "./diff";
@@ -23,6 +27,10 @@ const GC_EVERY_MS = 6 * 3_600_000;
 const GC_MIN_AGE_MS = 3_600_000;
 const blobKey = (projectId: string, hash: string) => `projects/${projectId}/blobs/${hash}`;
 const utf8 = (s: string) => Buffer.byteLength(s);
+/** An agent's writes belong to one session while the gaps between them stay below this. */
+export const AGENT_SESSION_IDLE_MS = 10 * 60_000;
+const MAX_COMMENT_CHARS = 10_000;
+const lineAt = (text: string, index: number) => { let n = 1; for (let i = text.indexOf("\n"); i !== -1 && i < index; i = text.indexOf("\n", i + 1)) n++; return n; };
 
 export interface StoreOptions {
   config: Pick<AppConfig, "dataDir">;
@@ -43,6 +51,7 @@ function cleanName(name: unknown): string {
   return n;
 }
 
+const fmtSize = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 const parents = (p: string) => { const out: string[] = []; for (let i = p.indexOf("/"); i > 0; i = p.indexOf("/", i + 1)) out.push(p.slice(0, i)); return out; };
 
 type Kind = "file" | "asset" | "dir";
@@ -52,6 +61,11 @@ export class ProjectStoreImpl implements ProjectStore {
   readonly docs: DocManager;
   readonly versions: VersionsRepo;
   readonly workspaces: WorkspaceManager;
+  readonly activity: ActivityLog;
+  /** Projects whose writes are not recorded individually (bulk import). */
+  private muted = new Map<string, number>();
+  /** projectId \0 agent name -> time of the agent's last write. */
+  private agentLast = new Map<string, number>();
   private templates: Map<string, Template>;
   private blobs: BlobStore;
   private lastGc = new Map<string, number>();
@@ -62,10 +76,20 @@ export class ProjectStoreImpl implements ProjectStore {
     this.repo = new ProjectsRepo(o.db);
     this.versions = new VersionsRepo(o.db);
     this.templates = o.templates ?? loadTemplates();
-    this.docs = new DocManager(o.db, this.repo, { ...o.docs, beforeEvict: (l) => this.beforeEvict(l) });
+    this.activity = new ActivityLog(o.db);
+    this.activity.prune();
+    this.docs = new DocManager(o.db, this.repo, {
+      ...o.docs,
+      beforeEvict: (l) => this.beforeEvict(l),
+      onLoad: (l) => observeActivity(l, this.docs, this.activity, (id) => this.muted.has(id)),
+    });
     this.workspaces = new WorkspaceManager(`${o.config.dataDir}/workspaces`, this.docs, this.blobs, o.workspace);
     if (o.tickMs !== 0) {
-      this.tick = setInterval(() => { for (const l of this.docs.loaded()) this.autoSnapshot(l); }, o.tickMs ?? 60_000);
+      let ticks = 0;
+      this.tick = setInterval(() => {
+        for (const l of this.docs.loaded()) this.autoSnapshot(l);
+        if (++ticks % 60 === 0) this.activity.prune();
+      }, o.tickMs ?? 60_000);
       this.tick.unref?.();
     }
   }
@@ -75,6 +99,7 @@ export class ProjectStoreImpl implements ProjectStore {
     clearInterval(this.tick);
     this.workspaces.closeAll();
     this.docs.shutdown();
+    this.activity.close();
   }
 
   // ---------------------------------------------------------------- helpers
@@ -88,7 +113,53 @@ export class ProjectStoreImpl implements ProjectStore {
     try { return await fn(l); } finally { this.docs.release(l); }
   }
   private write<T>(id: string, actor: ClientIdentity | undefined, fn: (l: LoadedDoc) => T): T {
-    return this.with(id, (l) => this.docs.transact(l, "server", actor, () => fn(l)));
+    return this.with(id, (l) => this.agentWrite(l, actor, () => this.docs.transact(l, "server", actor, () => fn(l))));
+  }
+
+  /**
+   * Run a (synchronous) content write. When `actor` is an agent without an active session on the project, first store a
+   * `kind: "agent"` baseline version of the state BEFORE the write and an "agent-session" activity event. Everything from
+   * the session check to the write is synchronous, so concurrent writes of the same agent cannot create two baselines.
+   * If the write throws, the baseline is discarded again.
+   */
+  private agentWrite<T>(l: LoadedDoc, actor: ClientIdentity | null | undefined, fn: () => T): T {
+    if (actor?.kind !== "agent") return fn();
+    const key = `${l.id}\0${actor.name}`;
+    const now = Date.now();
+    const last = this.agentLast.get(key) ?? this.activity.lastAt(l.id, actor);
+    let baseline: { version: VersionSummary; event: ActivityEvent } | null = null;
+    if (now - last >= AGENT_SESSION_IDLE_MS) {
+      const version = this.versions.insert(l.id, { kind: "agent", label: `Before ${actor.name}`, author: actor, snapshot: this.snapshot(l) }, now);
+      const event = this.activity.record({ projectId: l.id, kind: "agent-session", actor, versionId: version.id, detail: "started an agent session", at: now }, { silent: true });
+      baseline = { version, event };
+    }
+    const prev = this.agentLast.get(key);
+    this.agentLast.set(key, now);
+    try {
+      const out = fn();
+      if (baseline) this.activity.emit(baseline.event);
+      return out;
+    } catch (e) {
+      if (baseline) {
+        this.versions.remove(l.id, baseline.version.id);
+        this.activity.discard(baseline.event.id);
+        if (prev === undefined) this.agentLast.delete(key); else this.agentLast.set(key, prev);
+      }
+      throw e;
+    }
+  }
+
+  /** Run `fn` without recording per-file activity for the project (bulk import). */
+  async withoutActivity<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+    this.muted.set(projectId, (this.muted.get(projectId) ?? 0) + 1);
+    try { return await fn(); } finally {
+      const n = (this.muted.get(projectId) ?? 1) - 1;
+      if (n <= 0) this.muted.delete(projectId); else this.muted.set(projectId, n);
+    }
+  }
+
+  private recordActivity(projectId: string, e: Omit<Parameters<ActivityLog["record"]>[0], "projectId">) {
+    if (!this.muted.has(projectId)) this.activity.record({ projectId, ...e });
   }
 
   private kindAt(l: LoadedDoc, p: string): Kind | null {
@@ -148,6 +219,7 @@ export class ProjectStoreImpl implements ProjectStore {
       getMeta(l.doc).set("name", name);
     }));
     this.docs.flushMeta();
+    this.activity.record({ projectId: id, kind: "create", actor: input.creator ?? null, detail: `created the project${input.templateId && input.templateId !== "blank" ? ` from template “${tpl.summary.name}”` : ""}`, at: now });
     return this.repo.get(id)!;
   }
 
@@ -165,6 +237,8 @@ export class ProjectStoreImpl implements ProjectStore {
     this.workspaces.closeProject(id);
     this.docs.destroy(id);
     this.repo.delete(id);
+    this.activity.deleteProject(id);
+    for (const k of [...this.agentLast.keys()]) if (k.startsWith(`${id}\0`)) this.agentLast.delete(k);
     this.lastGc.delete(id);
     try {
       await this.blobs.delete((await this.blobs.list(`projects/${id}/`)).map((b) => b.key));
@@ -207,13 +281,15 @@ export class ProjectStoreImpl implements ProjectStore {
   async writeText(projectId: string, path: string, content: string, actor?: ClientIdentity) {
     const p = this.textPath(path);
     if (utf8(content) > MAX_TEXT_BYTES) throw new TooLargeError(`Text files are limited to ${MAX_TEXT_BYTES / 1024 / 1024} MiB; upload large data as an asset`);
-    this.write(projectId, actor, (l) => {
+    const created = this.write(projectId, actor, (l) => {
       const files = getFiles(l.doc);
       const existing = files.get(p);
-      if (existing instanceof Y.Text) { applyDiff(existing, content); return; }
+      if (existing instanceof Y.Text) { applyDiff(existing, content); return false; }
       this.assertFree(l, p);
       files.set(p, new Y.Text(content));
+      return true;
     });
+    if (created) this.recordActivity(projectId, { kind: "create", actor, path: p });
   }
 
   private textPath(path: string): string {
@@ -258,7 +334,7 @@ export class ProjectStoreImpl implements ProjectStore {
   async move(projectId: string, from: string, to: string, actor?: ClientIdentity) {
     const f = normalizePath(from), t = normalizePath(to);
     if (f === t) return;
-    this.write(projectId, actor, (l) => {
+    const moved = this.write(projectId, actor, (l) => {
       const kind = this.kindAt(l, f);
       if (!kind) throw new NotFoundError(`"${f}" not found`);
       if (kind === "dir" && t.startsWith(f + "/")) throw new ValidationError("Cannot move a directory into itself");
@@ -293,12 +369,15 @@ export class ProjectStoreImpl implements ProjectStore {
       }
       const main = getMainFile(l.doc);
       if (main === f || main.startsWith(f + "/")) getMeta(l.doc).set("mainFile", t + main.slice(f.length));
+      return kind;
     });
+    const sameDir = f.slice(0, f.lastIndexOf("/") + 1) === t.slice(0, t.lastIndexOf("/") + 1);
+    this.recordActivity(projectId, { kind: "rename", actor, path: t, detail: `${sameDir ? "renamed" : "moved"}${moved === "dir" ? " folder" : ""} ${f} → ${t}` });
   }
 
   async remove(projectId: string, path: string, actor?: ClientIdentity) {
     const p = normalizePath(path);
-    this.write(projectId, actor, (l) => {
+    const removed = this.write(projectId, actor, (l) => {
       const kind = this.kindAt(l, p);
       if (!kind) throw new NotFoundError(`"${p}" not found`);
       if (kind === "file") getFiles(l.doc).delete(p);
@@ -310,7 +389,9 @@ export class ProjectStoreImpl implements ProjectStore {
         u.dirs.forEach((k) => getDirs(l.doc).delete(k));
         getDirs(l.doc).delete(p);
       }
+      return kind;
     });
+    this.recordActivity(projectId, { kind: "delete", actor, path: p, ...(removed === "dir" ? { detail: `deleted folder ${p}` } : {}) });
   }
 
   async setMainFile(projectId: string, path: string) {
@@ -343,10 +424,11 @@ export class ProjectStoreImpl implements ProjectStore {
       const existing = getAssets(l.doc).get(p);
       if (!existing) this.assertFree(l, p);
       await this.blobs.put(blobKey(projectId, hash), data, type); // S3 first, then publish via the Y.Map
-      this.docs.transact(l, "server", actor, () => {
+      this.agentWrite(l, actor, () => this.docs.transact(l, "server", actor, () => {
         if (!getAssets(l.doc).has(p)) this.assertFree(l, p);
         getAssets(l.doc).set(p, meta);
-      });
+      }));
+      this.recordActivity(projectId, { kind: "upload", actor, path: p, detail: `${existing ? "replaced" : "uploaded"} ${p} (${fmtSize(meta.size)})` });
       return meta;
     });
   }
@@ -388,22 +470,22 @@ export class ProjectStoreImpl implements ProjectStore {
   }
 
   async createVersion(projectId: string, input: { label?: string; kind?: VersionSummary["kind"]; author?: ClientIdentity }) {
-    return this.with(projectId, (l) => this.versions.insert(projectId, { kind: input.kind ?? "manual", label: input.label?.slice(0, 200), author: input.author, snapshot: this.snapshot(l) }));
+    const v = this.with(projectId, (l) => this.versions.insert(projectId, { kind: input.kind ?? "manual", label: input.label?.slice(0, 200), author: input.author, snapshot: this.snapshot(l) }));
+    if (v.kind === "import") this.activity.record({ projectId, kind: "import", actor: input.author ?? null, versionId: v.id, detail: v.label ?? "imported files" });
+    else if (v.kind === "manual" || v.kind === "agent") this.activity.record({ projectId, kind: "version", actor: input.author ?? null, versionId: v.id, detail: v.label ? `saved version “${v.label}”` : "saved a version" });
+    return v;
   }
 
   async restoreVersion(projectId: string, versionId: string, author?: ClientIdentity) {
     this.requireProject(projectId);
     const v = this.versions.get(projectId, versionId);
     if (!v) throw new NotFoundError(`Version ${versionId} not found`);
-    this.with(projectId, (l) => {
-      this.versions.insert(projectId, {
-        kind: "pre-restore",
-        label: `Before restoring ${v.label ?? new Date(v.createdAt).toISOString().slice(0, 16).replace("T", " ")}`,
-        author,
-        snapshot: this.snapshot(l),
-      });
+    const when = v.label ?? new Date(v.createdAt).toISOString().slice(0, 16).replace("T", " ");
+    this.with(projectId, (l) => this.agentWrite(l, author, () => {
+      this.versions.insert(projectId, { kind: "pre-restore", label: `Before restoring ${when}`, author, snapshot: this.snapshot(l) });
       this.docs.transact(l, "restore", author, () => this.applySnapshot(l, v));
-    });
+    }));
+    this.activity.record({ projectId, kind: "restore", actor: author ?? null, versionId: v.id, detail: `restored ${v.kind === "agent" ? `the state before ${v.author?.name ?? "an agent"} edited` : `version “${when}”`}` });
   }
 
   /** Make the live doc equal to `s` in the current transaction (text via minimal diffs, to keep cursors). */
@@ -459,6 +541,129 @@ export class ProjectStoreImpl implements ProjectStore {
     const stale = (await this.blobs.list(prefix)).filter((b) => !keep.has(b.key.slice(prefix.length)) && now - b.lastModified >= minAgeMs).map((b) => b.key);
     if (stale.length) { await this.blobs.delete(stale); log.info("blob gc", { project: projectId, removed: stale.length }); }
     return stale.length;
+  }
+
+  // ---------------------------------------------------------------- threads
+
+  private threadInfo(l: LoadedDoc, t: CommentThread): ThreadInfo {
+    let range: ThreadInfo["range"] = null;
+    try {
+      const r = resolveAnchor(l.doc, t.anchor);
+      const text = getFiles(l.doc).get(t.anchor.file);
+      if (r && text instanceof Y.Text) {
+        const s = text.toString();
+        range = { ...r, startLine: lineAt(s, r.from), endLine: lineAt(s, Math.max(r.from, r.to - 1)), text: s.slice(r.from, Math.min(r.to, r.from + 500)) };
+      }
+    } catch { /* malformed anchor */ }
+    return { ...t, range };
+  }
+
+  private thread(l: LoadedDoc, threadId: string): Y.Map<unknown> {
+    const m = getThreads(l.doc).get(threadId);
+    if (!(m instanceof Y.Map)) throw new NotFoundError(`Comment thread ${threadId} not found`);
+    return m;
+  }
+
+  private commentText(text: string | undefined, required: boolean): string | undefined {
+    const t = text?.trim();
+    if (!t) { if (required) throw new ValidationError("Comment text must not be empty"); return undefined; }
+    if (t.length > MAX_COMMENT_CHARS) throw new ValidationError(`Comments are limited to ${MAX_COMMENT_CHARS} characters`);
+    return t;
+  }
+
+  async listThreads(projectId: string, opts: { file?: string; includeResolved?: boolean } = {}): Promise<ThreadInfo[]> {
+    const file = opts.file ? normalizePath(opts.file) : undefined;
+    return this.with(projectId, (l) => {
+      const out: ThreadInfo[] = [];
+      for (const [id, m] of getThreads(l.doc)) {
+        if (!(m instanceof Y.Map)) continue;
+        let t: CommentThread;
+        try { t = readThread(id, m); } catch { continue; }
+        if (!t.anchor || (file && t.anchor.file !== file) || (t.resolved && !opts.includeResolved)) continue;
+        out.push(this.threadInfo(l, t));
+      }
+      return out.sort((a, b) => a.createdAt - b.createdAt);
+    });
+  }
+
+  async createThread(projectId: string, input: { kind: ThreadKind; file: string; from: number; to: number; text?: string; replacement?: string }, actor: ClientIdentity): Promise<ThreadInfo> {
+    if (!["comment", "suggestion", "pin"].includes(input.kind)) throw new ValidationError(`Unknown thread kind "${input.kind}"`);
+    const file = normalizePath(input.file);
+    const text = this.commentText(input.text, input.kind === "comment");
+    if (input.kind === "suggestion" && typeof input.replacement !== "string") throw new ValidationError("A suggestion needs a replacement text (\"\" deletes the range)");
+    if (input.replacement !== undefined && utf8(input.replacement) > MAX_TEXT_BYTES) throw new TooLargeError("Replacement is too large");
+    return this.with(projectId, (l) => {
+      const t = getFiles(l.doc).get(file);
+      if (!(t instanceof Y.Text)) throw new NotFoundError(`Text file "${file}" not found`);
+      const len = t.length;
+      const from = Math.trunc(input.from), to = input.kind === "pin" ? from : Math.trunc(input.to);
+      if (!(from >= 0 && from <= to && to <= len)) throw new ValidationError(`Range ${input.from}-${input.to} is outside "${file}" (length ${len})`);
+      const id = this.docs.transact(l, "server", actor, () => createThreadIn(l.doc, { kind: input.kind, file, from, to, author: actor, text, replacement: input.replacement }));
+      return this.threadInfo(l, readThread(id, this.thread(l, id)));
+    });
+  }
+
+  async replyThread(projectId: string, threadId: string, text: string, actor: ClientIdentity): Promise<ThreadInfo> {
+    const body = this.commentText(text, true)!;
+    return this.with(projectId, (l) => {
+      const m = this.thread(l, threadId);
+      this.docs.transact(l, "server", actor, () => addThreadMessage(l.doc, threadId, actor, body));
+      return this.threadInfo(l, readThread(threadId, m));
+    });
+  }
+
+  async resolveThread(projectId: string, threadId: string, resolved: boolean, actor: ClientIdentity): Promise<ThreadInfo> {
+    return this.with(projectId, (l) => {
+      const m = this.thread(l, threadId);
+      if (((m.get("resolved") as boolean | undefined) ?? false) !== resolved) {
+        this.docs.transact(l, "server", actor, () => setThreadResolved(l.doc, threadId, resolved, actor));
+      }
+      return this.threadInfo(l, readThread(threadId, m));
+    });
+  }
+
+  async acceptSuggestion(projectId: string, threadId: string, actor: ClientIdentity): Promise<ThreadInfo> {
+    return this.with(projectId, (l) => {
+      const m = this.thread(l, threadId);
+      const t = readThread(threadId, m);
+      if (t.kind !== "suggestion") throw new ValidationError(`Thread ${threadId} is a ${t.kind}, not a suggestion`);
+      if (t.suggestion?.status !== "open") throw new ConflictError(`Suggestion ${threadId} was already ${t.suggestion?.status ?? "closed"}`);
+      const r = (() => { try { return resolveAnchor(l.doc, t.anchor); } catch { return null; } })();
+      if (!r) throw new ConflictError(`The text suggestion ${threadId} refers to no longer exists`);
+      const cur = (getFiles(l.doc).get(t.anchor.file) as Y.Text).toString();
+      if (utf8(cur) - utf8(cur.slice(r.from, r.to)) + utf8(t.suggestion.replacement) > MAX_TEXT_BYTES) throw new TooLargeError("Resulting file would exceed the text size limit");
+      this.agentWrite(l, actor, () => this.docs.transact(l, "server", actor, () => {
+        if (!acceptSuggestionIn(l.doc, threadId)) throw new ConflictError(`Suggestion ${threadId} could not be applied`);
+        m.set("resolvedBy", actor);
+      }));
+      return this.threadInfo(l, readThread(threadId, m));
+    });
+  }
+
+  async rejectSuggestion(projectId: string, threadId: string, actor: ClientIdentity): Promise<ThreadInfo> {
+    return this.with(projectId, (l) => {
+      const m = this.thread(l, threadId);
+      const t = readThread(threadId, m);
+      if (t.kind !== "suggestion") throw new ValidationError(`Thread ${threadId} is a ${t.kind}, not a suggestion`);
+      if (t.suggestion?.status !== "open") throw new ConflictError(`Suggestion ${threadId} was already ${t.suggestion?.status ?? "closed"}`);
+      this.docs.transact(l, "server", actor, () => {
+        m.set("suggestion", { ...t.suggestion!, status: "rejected" } satisfies SuggestionPayload);
+        m.set("resolved", true);
+        m.set("resolvedBy", actor);
+      });
+      return this.threadInfo(l, readThread(threadId, m));
+    });
+  }
+
+  // --------------------------------------------------------------- activity
+
+  async listActivity(projectId: string, opts: { limit?: number; before?: number } = {}): Promise<ActivityEvent[]> {
+    this.requireProject(projectId);
+    return this.activity.list(projectId, opts);
+  }
+
+  subscribeActivity(projectId: string, listener: (e: ActivityEvent) => void): () => void {
+    return this.activity.subscribe(projectId, listener);
   }
 
   // ------------------------------------------------------- sync + presence

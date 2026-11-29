@@ -147,7 +147,7 @@ export class LspBridge {
   }
 
   private currentSettings(): Record<string, unknown> {
-    this.settings = tinymistSettings(this.mapper.dir, this.clientSettings);
+    this.settings = tinymistSettings(this.mapper.dir, this.clientSettings, this.deps.config.fontDir);
     return this.settings;
   }
 

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { normalizePath, type CompileResult, type Diagnostic } from "@typst-collab/shared";
 import type { AppContext, CompileOptions, CompileOutput, CompileService, WorkspaceLease } from "../context";
 import { NotFoundError, ValidationError } from "../core/errors";
+import { exportCapabilities, pdfArgs } from "./capabilities";
 import { parseDiagnostics } from "./diagnostics";
 import { exec } from "./exec";
 import { Coalescer, Semaphore } from "./sync";
@@ -55,18 +56,19 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
   const coalescer = new Coalescer<CompileOutput>();
   const packageDir = join(config.packageCacheDir, "typst");
 
-  async function runTypst(lease: WorkspaceLease, main: string, opts: CompileOptions | null): Promise<CompileOutput> {
+  async function runTypst(lease: WorkspaceLease, main: string, opts: CompileOptions | null, extra: string[]): Promise<CompileOutput> {
     const out = await mkdtemp(join(tmpdir(), "typst-collab-"));
     const started = performance.now();
     try {
       const format = opts?.format ?? "pdf";
       const template = format === "pdf" ? "out.pdf" : `page-{p}-of-{t}.${format}`;
-      const args = [
-        "compile", "--root", ".", "--font-path", "fonts", "--diagnostic-format", "human", "--format", format,
-      ];
+      // Font search order matters: the project's own fonts/ come first and win over the font pack on family collisions.
+      const args = ["compile", "--root", ".", "--font-path", "fonts"];
+      if (config.fontDir) args.push("--font-path", config.fontDir);
+      args.push("--diagnostic-format", "human", "--format", format);
       if (format === "png") args.push("--ppi", String(clampPpi(opts?.ppi)));
       if (format !== "pdf" && opts?.pages?.length) args.push("--pages", pageSpec(opts.pages));
-      args.push(main, join(out, template));
+      args.push(...extra, main, join(out, template));
 
       await mkdir(packageDir, { recursive: true });
       const run = await exec(config.typstBin, args, {
@@ -117,13 +119,13 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
     }
   }
 
-  function job(projectId: string, main: string, opts: CompileOptions | null): Promise<CompileOutput> {
-    const key = `${projectId}\0${main}\0${opts ? JSON.stringify([opts.format, opts.pages, opts.ppi]) : "check"}`;
+  function job(projectId: string, main: string, opts: CompileOptions | null, extra: string[] = []): Promise<CompileOutput> {
+    const key = `${projectId}\0${main}\0${opts ? JSON.stringify([opts.format, opts.pages, opts.ppi, extra]) : "check"}`;
     return coalescer.run(key, async () => {
       const lease = await store.acquireWorkspace(projectId);
       try {
         await lease.flush();
-        return await limiter.run(() => runTypst(lease, main, opts));
+        return await limiter.run(() => runTypst(lease, main, opts, extra));
       } finally {
         lease.release();
       }
@@ -132,8 +134,13 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
 
   return {
     async compile(projectId, opts) {
-      return job(projectId, await resolveMain(projectId, opts.main), opts);
+      const main = await resolveMain(projectId, opts.main);
+      const extra = opts.format === "pdf" && opts.pdf
+        ? pdfArgs(opts.pdf, await exportCapabilities(config.typstBin), await typstVersion(config.typstBin))
+        : [];
+      return job(projectId, main, opts, extra);
     },
+    exportCapabilities: () => exportCapabilities(config.typstBin),
     async check(projectId, main) {
       return (await job(projectId, await resolveMain(projectId, main), null)).result;
     },
