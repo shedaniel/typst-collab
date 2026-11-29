@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { loadConfig } from "../src/core/config";
 import { readFontFile, scanFontDir, typographicFamily } from "../src/core/fonts";
 import { tinymistSettings } from "../src/lsp/settings";
@@ -57,6 +58,13 @@ function sfnt(s: Spec, base: number): Uint8Array {
 }
 
 function ttf(s: Spec) { return sfnt(s, 0); }
+/** Trailing glyph-like bytes (ignored by the reader) so the file is big and compressible enough to be encoded. */
+function padded(font: Uint8Array) {
+  const out = new Uint8Array(font.length + 20_000);
+  out.set(font);
+  for (let i = font.length; i < out.length; i++) out[i] = (i * 7) % 61;
+  return out;
+}
 function ttc(specs: Spec[]) {
   const headLen = 12 + specs.length * 4;
   const parts: Uint8Array[] = [];
@@ -78,6 +86,7 @@ let dataDir: string;
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "typst-collab-fonts-"));
   writeFileSync(join(dir, "Sans-Regular.ttf"), ttf({ family: "Test Sans" }));
+  writeFileSync(join(dir, "Pad-Regular.ttf"), padded(ttf({ family: "Test Pad" })));
   writeFileSync(join(dir, "Sans-BoldItalic.otf"), ttf({ family: "Test Sans", style: "Bold Italic", weight: 700, italic: true, typographic: true }));
   writeFileSync(join(dir, "Han.ttc"), ttc([{ family: "Test Han SC", cjkCodePage: true }, { family: "Test Han JP", cjkCodePage: true, weight: 700 }]));
   writeFileSync(join(dir, "notes.txt"), "not a font");
@@ -128,6 +137,7 @@ describe("GET /api/fonts/default", () => {
     expect(list.map((f) => `${f.family}/${f.weight}/${f.style}/${f.file}`)).toEqual([
       "Test Han JP/700/normal/Han.ttc",
       "Test Han SC/400/normal/Han.ttc",
+      "Test Pad/400/normal/Pad-Regular.ttf",
       "Test Sans/400/normal/Sans-Regular.ttf",
       "Test Sans/700/italic/Sans-BoldItalic.otf",
     ]);
@@ -159,6 +169,41 @@ describe("GET /api/fonts/files/:file", () => {
     expect(etag).toBeTruthy();
     const cached = await get("Sans-Regular.ttf", { headers: { "if-none-match": etag } });
     expect(cached.status).toBe(304);
+  });
+
+  test("negotiates br > gzip > identity; Range stays identity; ETag is shared by every encoding", async () => {
+    const raw = padded(ttf({ family: "Test Pad" }));
+    const enc = (e: string) => get("Pad-Regular.ttf", { headers: { "accept-encoding": e } });
+    const br = await enc("gzip, deflate, br");
+    expect(br.headers.get("content-encoding")).toBe("br");
+    expect(br.headers.get("vary")).toBe("Accept-Encoding");
+    expect(br.headers.get("content-type")).toBe("font/ttf");
+    const brBytes = new Uint8Array(await br.arrayBuffer());
+    expect(Number(br.headers.get("content-length"))).toBe(brBytes.length);
+    expect(brBytes.length).toBeLessThan(raw.length / 4);
+    expect(new Uint8Array(brotliDecompressSync(brBytes))).toEqual(raw);
+
+    const gz = await enc("gzip");
+    expect(gz.headers.get("content-encoding")).toBe("gzip");
+    expect(new Uint8Array(gunzipSync(new Uint8Array(await gz.arrayBuffer())))).toEqual(raw);
+
+    const plain = await get("Pad-Regular.ttf");
+    expect(plain.headers.get("content-encoding")).toBeNull();
+    expect(plain.headers.get("vary")).toBe("Accept-Encoding");
+    expect(Number(plain.headers.get("content-length"))).toBe(raw.length);
+    expect(new Uint8Array(await plain.arrayBuffer())).toEqual(raw);
+    expect((await enc("br;q=0, gzip;q=0")).headers.get("content-encoding")).toBeNull();
+
+    const etag = br.headers.get("etag")!;
+    expect(gz.headers.get("etag")).toBe(etag);
+    expect((await get("Pad-Regular.ttf", { headers: { "accept-encoding": "br", "if-none-match": etag } })).status).toBe(304);
+
+    // Range wins over compression: exact identity bytes
+    const part = await get("Pad-Regular.ttf", { headers: { "accept-encoding": "br, gzip", range: "bytes=100-199" } });
+    expect(part.status).toBe(206);
+    expect(part.headers.get("content-encoding")).toBeNull();
+    expect(part.headers.get("content-range")).toBe(`bytes 100-199/${raw.length}`);
+    expect(new Uint8Array(await part.arrayBuffer())).toEqual(raw.slice(100, 200));
   });
 
   test("Range requests", async () => {

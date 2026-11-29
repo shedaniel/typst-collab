@@ -1,14 +1,60 @@
-import { stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import type { Hono } from "hono";
+import { log } from "./log";
+import { Compressor, sendFile } from "./send-file";
 
-const COMPRESSIBLE = /\.(?:js|mjs|css|html|json|svg|wasm|txt|map|xml|webmanifest|ttf|otf)$/i;
+const COMPRESSIBLE = /\.(?:js|mjs|css|html|json|svg|wasm|txt|map|xml|webmanifest|ttf|otf|ttc|dic|aff)$/i;
 const API_PREFIX = /^\/(?:api|ws|mcp)(?:\/|$)/;
 
-/** Serve the built SPA with sensible caching, gzip for compressible files and index.html history fallback. */
-export function mountSpa(app: Hono, distDir: string) {
+/** Explicit types where the runtime's table is missing or wrong (wasm must be application/wasm for streaming compile). */
+const MIME: Record<string, string> = {
+  wasm: "application/wasm",
+  js: "text/javascript; charset=utf-8",
+  mjs: "text/javascript; charset=utf-8",
+  css: "text/css; charset=utf-8",
+  json: "application/json; charset=utf-8",
+  webmanifest: "application/manifest+json",
+  svg: "image/svg+xml",
+  ttf: "font/ttf",
+  otf: "font/otf",
+  ttc: "font/collection",
+  woff2: "font/woff2",
+  dic: "application/octet-stream", // hunspell dictionaries: encoding is declared inside the .aff, never assume UTF-8
+  aff: "application/octet-stream",
+};
+
+export const weakEtag = (size: number, mtimeMs: number) => `W/"${size.toString(36)}-${Math.floor(mtimeMs).toString(36)}"`;
+
+export function cacheControl(path: string, isIndex: boolean): string {
+  if (isIndex) return "no-cache";
+  if (/\/assets\//.test(path)) return "public, max-age=31536000, immutable"; // content-hashed by the bundler
+  if (/\/typst-fonts\//.test(path)) return "public, max-age=604800"; // stable file names: a week, then revalidate by ETag
+  return "public, max-age=3600";
+}
+
+export interface SpaOptions {
+  /** Precompress dist files with brotli in the background at startup (default true). */
+  precompress?: boolean;
+}
+
+/** Serve the built SPA: ETag/304, Range, br/gzip (cached in memory), long-lived caching and index.html history fallback. */
+export function mountSpa(app: Hono, distDir: string, opts: SpaOptions = {}) {
   const root = resolve(distDir);
-  const gz = new Map<string, { key: string; data: Uint8Array<ArrayBuffer> }>();
+  const compressor = new Compressor();
+
+  if (opts.precompress !== false) {
+    void (async () => {
+      const files: { path: string; etag: string; size: number }[] = [];
+      for (const name of await readdir(root, { recursive: true })) {
+        if (!COMPRESSIBLE.test(name) || name.endsWith(".map")) continue;
+        const path = join(root, name);
+        const info = await stat(path).catch(() => null);
+        if (info?.isFile() && info.size > 512) files.push({ path, etag: weakEtag(info.size, info.mtimeMs), size: info.size });
+      }
+      await compressor.warm(files, async (p) => new Uint8Array(await Bun.file(p).arrayBuffer()));
+    })().catch((e) => log.warn("static precompression aborted", { error: e }));
+  }
 
   app.on(["GET", "HEAD"], "*", async (c) => {
     const pathname = decodeURIComponentSafe(new URL(c.req.url).pathname);
@@ -24,27 +70,12 @@ export function mountSpa(app: Hono, distDir: string) {
       if (!info) return c.json({ error: { code: "not_found", message: "Web app is not built" } }, 404);
     }
 
-    const isIndex = file === join(root, "index.html");
-    const etag = `W/"${info.size.toString(36)}-${Math.floor(info.mtimeMs).toString(36)}"`;
+    const ext = file.slice(file.lastIndexOf(".") + 1).toLowerCase();
     const headers = new Headers({
-      etag,
-      "cache-control": isIndex ? "no-cache" : /\/assets\//.test(file) ? "public, max-age=31536000, immutable" : "public, max-age=3600",
-      vary: "Accept-Encoding",
+      "content-type": MIME[ext] ?? Bun.file(file).type ?? "application/octet-stream",
+      "cache-control": cacheControl(file, file === join(root, "index.html")),
     });
-    if (c.req.header("if-none-match") === etag) return new Response(null, { status: 304, headers });
-
-    const bunFile = Bun.file(file);
-    headers.set("content-type", bunFile.type || "application/octet-stream");
-    if (COMPRESSIBLE.test(file) && info.size > 512 && /\bgzip\b/.test(c.req.header("accept-encoding") ?? "")) {
-      let hit = gz.get(file);
-      if (hit?.key !== etag) {
-        hit = { key: etag, data: Bun.gzipSync(new Uint8Array(await bunFile.arrayBuffer())) as Uint8Array<ArrayBuffer> };
-        gz.set(file, hit);
-      }
-      headers.set("content-encoding", "gzip");
-      return new Response(hit.data, { headers });
-    }
-    return new Response(bunFile, { headers });
+    return sendFile({ req: c.req.raw, path: file, size: info.size, etag: weakEtag(info.size, info.mtimeMs), headers, compressor: COMPRESSIBLE.test(file) ? compressor : null });
   });
 }
 

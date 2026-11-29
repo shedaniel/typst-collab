@@ -5,7 +5,8 @@ import type { AppConfig } from "../context";
 import { NotFoundError } from "./errors";
 import { FONT_EXCEPTIONS } from "./font-exceptions";
 import { log } from "./log";
-import { parseRange } from "./rest";
+import { Compressor, sendFile } from "./send-file";
+import { weakEtag } from "./static";
 
 /** One font face of the server-side font pack (a .ttc file yields one entry per face). */
 export interface DefaultFont {
@@ -187,6 +188,7 @@ export async function scanFontDir(dir: string): Promise<DefaultFont[]> {
 /** `GET /api/fonts/default` (catalog of the font pack) and `GET /api/fonts/files/:file` (the font bytes). */
 export function mountFonts(app: Hono, config: Pick<AppConfig, "fontDir">) {
   const dir = config.fontDir;
+  const compressor = new Compressor(); // ttf/otf compress 10-20%; one-off cost, cached per file
   // Scanned once, in the background, at startup; the pack is baked into the image and does not change at runtime.
   const catalog: Promise<DefaultFont[]> = dir
     ? scanFontDir(dir).then(
@@ -205,30 +207,20 @@ export function mountFonts(app: Hono, config: Pick<AppConfig, "fontDir">) {
     // Strict whitelist: a plain file name that was found by the startup scan (no traversal, no subdirectories).
     const known = FONT_FILE.test(name) && dir ? (await catalog).find((f) => f.file === name) : undefined;
     if (!known || !dir) throw new NotFoundError("Font not found");
-    const file = Bun.file(join(dir, name));
-    const info = await stat(join(dir, name)).catch(() => null);
+    const path = join(dir, name);
+    const info = await stat(path).catch(() => null);
     if (!info?.isFile()) throw new NotFoundError("Font not found");
 
-    const etag = `"${info.size.toString(16)}-${Math.floor(info.mtimeMs).toString(16)}"`;
-    const headers = new Headers({
-      "content-type": MIME[name.slice(name.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream",
-      "cache-control": "public, max-age=31536000, immutable",
-      etag,
-      "accept-ranges": "bytes",
+    return sendFile({
+      req: c.req.raw,
+      path,
+      size: info.size,
+      etag: weakEtag(info.size, info.mtimeMs),
+      compressor,
+      headers: new Headers({
+        "content-type": MIME[name.slice(name.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream",
+        "cache-control": "public, max-age=31536000, immutable",
+      }),
     });
-    if (c.req.header("if-none-match")?.split(",").some((t) => t.trim() === etag)) return new Response(null, { status: 304, headers });
-
-    const range = parseRange(c.req.header("range"), info.size);
-    if (range === "unsat") {
-      headers.set("content-range", `bytes */${info.size}`);
-      return new Response(null, { status: 416, headers });
-    }
-    if (range) {
-      headers.set("content-range", `bytes ${range.start}-${range.end}/${info.size}`);
-      headers.set("content-length", String(range.end - range.start + 1));
-      return new Response(c.req.method === "HEAD" ? null : new Uint8Array(await file.slice(range.start, range.end + 1).arrayBuffer()), { status: 206, headers });
-    }
-    headers.set("content-length", String(info.size));
-    return new Response(c.req.method === "HEAD" ? null : file, { headers });
   });
 }
