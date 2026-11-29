@@ -262,7 +262,9 @@ export function acceptSuggestion(doc: Y.Doc, threadId: string, origin: unknown =
 // Activity feed (server-recorded; SQLite). REST: GET /api/projects/:id/activity?limit=&before=  ,  SSE: GET /api/projects/:id/activity/stream
 
 export type ActivityKind =
-  | "edit" | "create" | "delete" | "rename" | "upload" | "version" | "restore" | "import" | "comment" | "agent-session";
+  | "edit" | "create" | "delete" | "rename" | "upload" | "version" | "restore" | "import" | "comment" | "agent-session"
+  /** SSE only (never stored / listed): an agent change was recorded; `versionId` = sessionId, `path`, `detail` e.g. "edit main.typ". */
+  | "agent-change";
 export interface ActivityEvent {
   id: string;
   projectId: string;
@@ -281,6 +283,146 @@ export interface ActivityEvent {
 // last 10 minutes of idleness), the server snapshots the project as a version with kind "agent" and label `Before <agent name>`,
 // and records an "agent-session" activity event pointing at it. The web UI uses that baseline for review mode (diff since baseline,
 // per-hunk revert, "undo all agent changes").
+
+// Agent change log: what the agent itself did (not the diff baseline→current, which would include later human edits).
+// REST: GET /api/projects/:id/agent-sessions  ,  GET /api/projects/:id/agent-sessions/:sessionId/changes?after=<id>
+
+/**
+ * Line-based hunk of ONE operation. Line numbers are 1-BASED: `oldStart` = first line in the text before the operation,
+ * `newStart` = first line in the text after it. `oldText`/`newText` = the replaced line blocks without context, lines joined by
+ * "\n" ("" for pure insert / delete). Extras (always set by the server):
+ *  - `oldLines`/`newLines`: line counts ("" can mean zero lines or one empty line),
+ *  - `beforeContext`/`afterContext`: up to 2 unchanged lines directly above / below the hunk in the NEW text (`[]` at the file
+ *    start / end). They locate pure deletions (no newText) and break ties. A hunk without context (undefined) whose newText is empty
+ *    cannot be located.
+ */
+export interface AgentHunk {
+  oldStart: number; oldText: string; newStart: number; newText: string;
+  oldLines?: number; newLines?: number; beforeContext?: string[]; afterContext?: string[];
+}
+export interface AgentChange {
+  id: number;           // monotonically increasing per project
+  sessionId: string;    // the agent session's baseline version id
+  at: number;
+  actor: ClientIdentity; // the agent
+  kind: "edit" | "create" | "delete" | "move" | "asset-put" | "asset-delete";
+  path: string;
+  fromPath?: string;    // move
+  hunks?: AgentHunk[];  // edit
+  content?: string;     // create: the new file's text; delete: the removed text (omitted above 1 MB, then truncated: true)
+  truncated?: boolean;
+  assetHash?: string; size?: number; // asset ops: the new (put) / removed (delete) blob
+  /** Additive: asset-put that replaced an existing asset -> its previous hash (blob kept for undo); mime of the asset. */
+  previousAssetHash?: string; mime?: string;
+}
+export interface AgentSessionSummary {
+  sessionId: string;
+  baselineVersionId: string; // == sessionId
+  actor: ClientIdentity;
+  startedAt: number;
+  lastChangeAt: number | null;
+  changeCount: number;
+  /** kind: "create" | "delete" | "move" | "edit" | "asset" ; added/removed = lines (text) */
+  files: { path: string; kind: "create" | "delete" | "move" | "edit" | "asset"; added: number; removed: number }[];
+}
+
+const hunkCount = (text: string, n: number | undefined) => (n ?? (text === "" ? 0 : text.split("\n").length));
+const blockOf = (text: string, n: number | undefined) => (hunkCount(text, n) === 0 ? [] : text.split("\n"));
+
+/** Score of the recorded context around lines [i, i+len) of `lines`: 2 per matching side, 1 when unknown, 0 on mismatch. */
+function contextScore(lines: string[], i: number, len: number, h: AgentHunk): number {
+  const side = (ctx: string[] | undefined, at: (k: number) => string | undefined, boundary: boolean) => {
+    if (ctx === undefined) return 1;
+    if (ctx.length === 0) return boundary ? 2 : 0;
+    return ctx.every((c, k) => at(k) === c) ? 2 : 0;
+  };
+  const b = side(h.beforeContext, (k) => lines[i - h.beforeContext!.length + k], i === 0);
+  const end = i + len;
+  const a = side(h.afterContext, (k) => lines[end + k], end >= lines.length || (end === lines.length - 1 && lines[end] === ""));
+  return b + a;
+}
+
+function find(lines: string[], block: string[], h: AgentHunk, expected: number): { index: number; ambiguous: boolean } | null {
+  let best = -1, bestScore = -Infinity, ties = 0;
+  const consider = (i: number, score: number) => {
+    if (score > bestScore) { best = i; bestScore = score; ties = 0; } else if (score === bestScore) ties++;
+  };
+  if (block.length === 0) {
+    for (let i = 0; i <= lines.length; i++) {
+      const c = contextScore(lines, i, 0, h);
+      if (c === 4) consider(i, -Math.abs(i - expected));
+    }
+  } else {
+    for (let i = 0; i + block.length <= lines.length; i++) {
+      let hit = true;
+      for (let j = 0; j < block.length && hit; j++) if (lines[i + j] !== block[j]) hit = false;
+      if (hit) consider(i, contextScore(lines, i, block.length, h) * 1e9 - Math.abs(i - expected));
+    }
+  }
+  return best < 0 ? null : { index: best, ambiguous: ties > 0 };
+}
+
+const offsetOf = (lines: string[], i: number) => { let o = 0; for (let k = 0; k < i; k++) o += lines[k]!.length + 1; return o; };
+const span = (lines: string[], i: number, len: number) => {
+  const from = offsetOf(lines, i);
+  return { from, to: len === 0 ? from : from + lines.slice(i, i + len).join("\n").length, line: i + 1 };
+};
+
+/**
+ * Where the hunk's `newText` block is in `currentText` (exact line match, nearest to `hintLine ?? hunk.newStart`, context breaks
+ * ties): `{from, to}` offsets and the 1-based start `line`. Pure deletions (empty newText) yield a zero-length range at the insertion
+ * point, found via `beforeContext`/`afterContext`; null when not found (or when a pure deletion has no recorded context).
+ */
+export function locateHunk(currentText: string, hunk: AgentHunk, hintLine?: number): { from: number; to: number; line: number } | null {
+  const block = blockOf(hunk.newText, hunk.newLines);
+  if (block.length === 0 && hunk.beforeContext === undefined && hunk.afterContext === undefined) return null;
+  const lines = currentText.split("\n");
+  const f = find(lines, block, hunk, (hintLine ?? hunk.newStart) - 1);
+  return f ? span(lines, f.index, block.length) : null;
+}
+
+export type RevertResult =
+  | { ok: true; text: string; from: number; to: number; line: number }
+  | { ok: false; reason: "changed" | "already-reverted" | "ambiguous" };
+
+/**
+ * Undo one hunk: locate its `newText` block in `currentText` (see locateHunk) and replace it with `oldText`. `from/to/line` are where
+ * it applied in the ORIGINAL `currentText`. Reasons: "already-reverted" (the old state is already there and the new block is not),
+ * "ambiguous" (several equally good matches), "changed" (someone edited inside the hunk, or it cannot be located).
+ */
+export function revertHunk(currentText: string, hunk: AgentHunk): RevertResult {
+  const lines = currentText.split("\n");
+  const want = blockOf(hunk.newText, hunk.newLines);
+  const repl = blockOf(hunk.oldText, hunk.oldLines);
+  const expected = hunk.newStart - 1;
+  const f = want.length === 0 && hunk.beforeContext === undefined && hunk.afterContext === undefined ? null : find(lines, want, hunk, expected);
+  if (!f) {
+    // Old state already present at a matching place (a pure insertion whose context lines are adjacent again counts too).
+    const old = repl.length || hunk.beforeContext !== undefined || hunk.afterContext !== undefined ? find(lines, repl, hunk, expected) : null;
+    // One matching (or unknown) context side suffices, so a reworded neighbour line does not turn "already-reverted" into "changed".
+    if (old && (repl.length === 0 || contextScore(lines, old.index, repl.length, hunk) >= 2)) return { ok: false, reason: "already-reverted" };
+    return { ok: false, reason: "changed" };
+  }
+  if (f.ambiguous) return { ok: false, reason: "ambiguous" };
+  const where = span(lines, f.index, want.length);
+  const next = [...lines];
+  next.splice(f.index, want.length, ...repl);
+  return { ok: true, text: next.join("\n"), ...where };
+}
+
+/** Revert hunks given in the order they were applied (one file), last first. */
+export function revertChanges(currentText: string, hunksInOrder: AgentHunk[]): {
+  text: string; applied: AgentHunk[]; skipped: { hunk: AgentHunk; reason: "changed" | "already-reverted" | "ambiguous" }[];
+} {
+  let text = currentText;
+  const applied: AgentHunk[] = [], skipped: { hunk: AgentHunk; reason: "changed" | "already-reverted" | "ambiguous" }[] = [];
+  for (let i = hunksInOrder.length - 1; i >= 0; i--) {
+    const h = hunksInOrder[i]!;
+    const r = revertHunk(text, h);
+    if (r.ok) { text = r.text; applied.unshift(h); } else skipped.unshift({ hunk: h, reason: r.reason });
+  }
+  return { text, applied, skipped };
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Export options. POST /api/projects/:id/compile and GET /api/projects/:id/export.pdf accept these as JSON / query params.

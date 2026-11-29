@@ -53,6 +53,24 @@ const MIGRATIONS: string[] = [
   CREATE INDEX activity_project ON activity(project_id, at);
   CREATE INDEX activity_actor ON activity(project_id, actor_key, at);
   `,
+  `
+  CREATE TABLE agent_changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    actor TEXT NOT NULL,
+    actor_key TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    path TEXT NOT NULL,
+    from_path TEXT,
+    data TEXT NOT NULL,
+    added INTEGER NOT NULL DEFAULT 0,
+    removed INTEGER NOT NULL DEFAULT 0,
+    hashes TEXT
+  );
+  CREATE INDEX agent_changes_session ON agent_changes(project_id, session_id, id);
+  `,
 ];
 
 export function openDb(path: string): Database {

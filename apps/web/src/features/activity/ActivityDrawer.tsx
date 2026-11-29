@@ -17,7 +17,7 @@ import "./activity.css";
 
 const ICON: Record<ActivityKind, typeof Bot> = {
   edit: PenLine, create: FilePlus2, delete: FileX2, rename: FolderInput, upload: Upload, import: PackageOpen,
-  version: History, restore: RotateCcw, comment: MessageSquare, "agent-session": Bot,
+  version: History, restore: RotateCcw, comment: MessageSquare, "agent-session": Bot, "agent-change": Bot,
 };
 const GROUPS: { id: KindGroup; label: string }[] = [{ id: "edits", label: "Edits" }, { id: "files", label: "Files" }, { id: "comments", label: "Comments" }, { id: "versions", label: "Versions" }];
 const UNKNOWN = { name: "Someone", icon: "otter", color: "#8b8f98" };

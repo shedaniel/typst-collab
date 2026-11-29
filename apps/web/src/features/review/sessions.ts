@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
-import { getMeta, getReviewedSessions, type ClientIdentity, type VersionSummary } from "@typst-collab/shared";
+import { useEffect, useState } from "react";
+import { getMeta, getReviewedSessions, type AgentChange, type AgentSessionSummary } from "@typst-collab/shared";
 import type { CollabSession } from "~/features/collab/session";
 import { useActivity } from "~/features/activity/store";
 
-export interface AgentSession { baseline: string; agent: ClientIdentity | null; agentName: string; at: number; reviewed: boolean }
-
-/** Sessions older than this no longer raise the header chip (they stay reviewable from Activity / Versions). */
+/** Sessions older than this no longer raise the header chip (they stay reviewable from Activity). */
 export const RECENT_MS = 3 * 86_400_000;
 
-const nameOf = (v: Pick<VersionSummary, "author" | "label">) => v.author?.name ?? v.label?.replace(/^Before /, "") ?? "An agent";
+async function getJson<T>(url: string): Promise<T> {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`The server answered ${r.status}`);
+  return (await r.json()) as T;
+}
 
 export function useReviewedSessions(session: CollabSession): string[] {
   const [list, setList] = useState(() => getReviewedSessions(session.doc));
@@ -22,35 +24,54 @@ export function useReviewedSessions(session: CollabSession): string[] {
   return list;
 }
 
+/** `meta.reviewedSessions` holds baseline version ids (== session ids). */
 export function markReviewed(session: CollabSession, baseline: string, reviewed = true) {
   const cur = getReviewedSessions(session.doc);
   const next = reviewed ? [...new Set([...cur, baseline])].slice(-200) : cur.filter((x) => x !== baseline);
   session.doc.transact(() => getMeta(session.doc).set("reviewedSessions", next), "review");
 }
 
-/** Agent sessions of the project, newest first: `versions?kind=agent`, refreshed whenever the feed reports a new session. */
-export function useAgentSessions(session: CollabSession): AgentSession[] {
+/** Bumps whenever the feed reports agent work (new session or a recorded agent change). */
+const useAgentPulse = () => useActivity((s) => s.agentPulse);
+
+/** The project's agent sessions (newest first) with their reviewed flag; refreshed on agent activity. */
+export function useAgentSessions(session: CollabSession): (AgentSessionSummary & { reviewed: boolean })[] {
   const reviewed = useReviewedSessions(session);
-  const live = useActivity((s) => s.events.filter((e) => e.kind === "agent-session" && e.versionId).map((e) => `${e.versionId}`).join());
-  const events = useActivity((s) => s.events);
-  const [versions, setVersions] = useState<VersionSummary[]>([]);
+  const pulse = useAgentPulse();
+  const [list, setList] = useState<AgentSessionSummary[]>([]);
   useEffect(() => {
     let alive = true;
-    fetch(`/api/projects/${session.projectId}/versions?kind=agent`)
-      .then((r) => (r.ok ? (r.json() as Promise<VersionSummary[]>) : []))
-      .then((v) => { if (alive) setVersions(v.filter((x) => x.kind === "agent")); })
-      .catch(() => undefined);
-    return () => { alive = false; };
-  }, [session.projectId, live]);
+    const t = window.setTimeout(() => {
+      getJson<AgentSessionSummary[]>(`/api/projects/${session.projectId}/agent-sessions`).then((v) => { if (alive) setList(v); }).catch(() => undefined);
+    }, pulse ? 600 : 0);
+    return () => { alive = false; window.clearTimeout(t); };
+  }, [session.projectId, pulse]);
+  const set = new Set(reviewed);
+  return list.map((s) => ({ ...s, reviewed: set.has(s.baselineVersionId) }));
+}
 
-  return useMemo(() => {
-    const byId = new Map<string, AgentSession>();
-    for (const v of versions) byId.set(v.id, { baseline: v.id, agent: v.author ?? null, agentName: nameOf(v), at: v.createdAt, reviewed: false });
-    for (const e of events) {
-      if (e.kind !== "agent-session" || !e.versionId || byId.has(e.versionId)) continue;
-      byId.set(e.versionId, { baseline: e.versionId, agent: e.actor, agentName: e.actor?.name ?? "An agent", at: e.at, reviewed: false });
-    }
-    const set = new Set(reviewed);
-    return [...byId.values()].map((s) => ({ ...s, reviewed: set.has(s.baseline) })).sort((a, b) => b.at - a.at);
-  }, [versions, events, reviewed]);
+/** The agent's change log for one session, kept current with `?after=` on every agent pulse. */
+export function useAgentChanges(projectId: string, sessionId: string | null) {
+  const pulse = useAgentPulse();
+  const [state, setState] = useState<{ sessionId: string | null; changes: AgentChange[]; loading: boolean; error: string | null }>({ sessionId: null, changes: [], loading: true, error: null });
+  useEffect(() => {
+    if (!sessionId) return;
+    let alive = true;
+    const fresh = state.sessionId !== sessionId;
+    const after = fresh ? undefined : state.changes[state.changes.length - 1]?.id;
+    if (fresh) setState({ sessionId, changes: [], loading: true, error: null });
+    getJson<AgentChange[]>(`/api/projects/${projectId}/agent-sessions/${encodeURIComponent(sessionId)}/changes${after !== undefined ? `?after=${after}` : ""}`)
+      .then((more) => {
+        if (!alive) return;
+        setState((s) => {
+          const base = s.sessionId === sessionId ? s.changes : [];
+          const seen = new Set(base.map((c) => c.id));
+          return { sessionId, changes: [...base, ...more.filter((c) => !seen.has(c.id))].sort((a, b) => a.id - b.id), loading: false, error: null };
+        });
+      })
+      .catch((e: unknown) => { if (alive) setState((s) => ({ ...s, loading: false, error: e instanceof Error ? e.message : String(e) })); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId, sessionId, pulse]);
+  return state.sessionId === sessionId ? state : { sessionId, changes: [], loading: true, error: null };
 }

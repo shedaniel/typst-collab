@@ -65,16 +65,6 @@ function hashColor(s: string): string {
   return FALLBACK[Math.abs(h) % FALLBACK.length]!;
 }
 
-/** Names of people (not server / agent writes) who wrote any character in [from, to). */
-export function humansIn(runs: Run[], resolve: (client: number) => Author, from: number, to: number): string[] {
-  const out = new Set<string>();
-  for (let i = runIndexAt(runs, from); i < runs.length && runs[i]!.from < to; i++) {
-    const a = resolve(runs[i]!.client);
-    if (a.kind === "human") out.add(a.name);
-  }
-  return [...out];
-}
-
 /** Characters per author, largest first (for the legend). */
 export function summarize(runs: Run[], resolve: (client: number) => Author): { author: Author; chars: number }[] {
   const m = new Map<string, { author: Author; chars: number }>();

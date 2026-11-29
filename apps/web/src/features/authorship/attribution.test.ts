@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { getAuthors, getFiles } from "@typst-collab/shared";
-import { SERVER_AUTHOR, authorResolver, computeRuns, humansIn, summarize } from "./attribution";
+import { SERVER_AUTHOR, authorResolver, computeRuns, summarize } from "./attribution";
 
 const sync = (a: Y.Doc, b: Y.Doc) => { Y.applyUpdate(b, Y.encodeStateAsUpdate(a, Y.encodeStateVector(b))); Y.applyUpdate(a, Y.encodeStateAsUpdate(b, Y.encodeStateVector(a))); };
 
@@ -31,8 +31,6 @@ describe("attribution", () => {
       [SERVER_AUTHOR.name, "plate. "], ["Swift Otter", "Ann wrote this. "], ["Quiet Fox", "Bob too."],
     ]);
     expect(runs[runs.length - 1]!.to).toBe(s.length);
-    expect(humansIn(runs, resolve, 0, 7)).toEqual([]);
-    expect(humansIn(runs, resolve, 5, 20)).toEqual(["Swift Otter"]);
     expect(summarize(runs, resolve).map((x) => [x.author.name, x.chars])).toEqual([["Swift Otter", 16], ["Quiet Fox", 8], [SERVER_AUTHOR.name, 7]]);
   });
 

@@ -3,7 +3,7 @@
  * Do not change signatures without updating docs/ARCHITECTURE.md and telling the other module owners.
  */
 import type {
-  ActivityEvent, AssetMeta, ClientIdentity, CommentThread, PdfExportOptions, PdfStandard, ProjectSummary, TemplateSummary, ThreadKind, TreeEntry,
+  ActivityEvent, AgentChange, AgentSessionSummary, AssetMeta, ClientIdentity, CommentThread, PdfExportOptions, PdfStandard, ProjectSummary, TemplateSummary, ThreadKind, TreeEntry,
   Version, VersionKind, VersionSummary,
 } from "@typst-collab/shared";
 
@@ -125,6 +125,24 @@ export interface ProjectStore {
   listActivity(projectId: string, opts?: { limit?: number; before?: number }): Promise<ActivityEvent[]>;
   /** Live events (new ones, and aggregated edit events again with the same id whenever they are updated in place). */
   subscribeActivity(projectId: string, listener: (e: ActivityEvent) => void): () => void;
+
+  // ---- agent change log (what agents themselves did; see shared/collab.ts AgentChange)
+  /** Agent sessions (one per "Before <agent>" baseline version), newest first. */
+  listAgentSessions(projectId: string): Promise<AgentSessionSummary[]>;
+  /** Changes of a session in order (id > after). NotFoundError for an unknown session. */
+  listAgentChanges(projectId: string, sessionId: string, opts?: { after?: number }): Promise<AgentChange[]>;
+  /**
+   * Revert recorded changes (all, or the given ids) of a session in one transaction, newest first, against the live text (human edits
+   * elsewhere are kept; hunks that were edited since are skipped and reported). Reverted changes are removed from the log.
+   */
+  undoAgentChanges(projectId: string, sessionId: string, changeIds: number[] | "all", actor: ClientIdentity): Promise<AgentUndoResult>;
+}
+
+export interface AgentUndoResult {
+  reverted: number[];
+  /** Edits where only some hunks could be reverted (the rest stay in the log). */
+  partial: { id: number; path: string; skipped: { newStart: number; reason: string }[] }[];
+  conflicts: { id: number; path: string; kind: AgentChange["kind"]; reason: string }[];
 }
 
 /** A thread plus where its anchor currently is (null when the anchored text or file is gone). Lines are 1-based. */

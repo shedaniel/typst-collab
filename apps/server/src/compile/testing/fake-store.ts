@@ -331,6 +331,15 @@ export function createFakeStore(): FakeStore {
       await store.writeText(id, path, lines.join("\n"), actor);
       return { path, startLine: k + 1, endLine: k + body.length, lineCount: lines.length };
     },
+    async listAgentSessions() {
+      return [];
+    },
+    async listAgentChanges() {
+      return [];
+    },
+    async undoAgentChanges() {
+      return { reverted: [], partial: [], conflicts: [] };
+    },
     async moveLines() {
       throw new Error("moveLines is not supported by the fake store");
     },

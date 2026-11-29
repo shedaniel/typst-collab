@@ -45,6 +45,7 @@ export class ProjectsRepo {
       this.db.query("DELETE FROM yjs_updates WHERE project_id = ?").run(id);
       this.db.query("DELETE FROM versions WHERE project_id = ?").run(id);
       this.db.query("DELETE FROM activity WHERE project_id = ?").run(id);
+      this.db.query("DELETE FROM agent_changes WHERE project_id = ?").run(id);
       this.db.query("DELETE FROM projects WHERE id = ?").run(id);
     })();
   }

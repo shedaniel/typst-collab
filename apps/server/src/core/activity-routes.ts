@@ -24,6 +24,13 @@ export function mountActivity(app: Hono, store: ProjectStore, opts: { heartbeatM
     return c.json(await store.listActivity(c.req.param("id"), { limit, before }));
   });
 
+  // Agent change log (what agents themselves did). SSE: `agent-change` activity events (not stored) announce new rows.
+  app.get("/api/projects/:id/agent-sessions", async (c) => c.json(await store.listAgentSessions(c.req.param("id"))));
+  app.get("/api/projects/:id/agent-sessions/:sessionId/changes", async (c) => {
+    const after = int(c.req.query("after"), "after");
+    return c.json(await store.listAgentChanges(c.req.param("id"), c.req.param("sessionId"), { after }));
+  });
+
   app.get("/api/projects/:id/activity/stream", async (c) => {
     const id = c.req.param("id");
     if (!(await store.getProject(id))) throw new NotFoundError("Project not found");

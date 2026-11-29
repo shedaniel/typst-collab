@@ -19,7 +19,7 @@ function trim(a: string, b: string): [number, number] {
 const splitLines = (s: string): string[] => s.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 
 /** Myers diff over line ids. Returns matched [aIdx, bIdx] pairs, or null if the edit distance exceeds `maxD`. */
-function lcsPairs(a: number[], b: number[], maxD: number): [number, number][] | null {
+export function lcsPairs(a: number[], b: number[], maxD: number): [number, number][] | null {
   const n = a.length, m = b.length, max = Math.min(n + m, maxD), off = max + 1;
   let v = new Int32Array(2 * max + 3);
   const trace: Int32Array[] = [];

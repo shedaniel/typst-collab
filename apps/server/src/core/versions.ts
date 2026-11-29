@@ -64,6 +64,14 @@ export class VersionsRepo {
     return r ? { createdAt: r.created_at, contentHash: r.content_hash } : null;
   }
 
+  /** Latest agent-session baseline of `agentName` in the project (session id), if any. */
+  latestAgentBaseline(projectId: string, agentName: string): string | null {
+    const r = this.db.query<{ id: string }, [string, string]>(
+      "SELECT id FROM versions WHERE project_id = ? AND kind = 'agent' AND json_extract(author, '$.name') = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+    ).get(projectId, agentName);
+    return r?.id ?? null;
+  }
+
   /** Asset hashes referenced by any stored version (kept alive during blob GC). */
   referencedHashes(projectId: string): Set<string> {
     const out = new Set<string>();

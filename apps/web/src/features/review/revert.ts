@@ -1,62 +1,117 @@
 import * as Y from "yjs";
-import { getAssets, getFiles, type AssetMeta } from "@typst-collab/shared";
-import { checkHunk, type Hunk, type HunkCheck } from "./model";
+import {
+  captureThreadRanges, getAssets, getFiles, guessMime, retargetThreads, revertHunk, type AgentChange, type AgentHunk, type AssetMeta,
+} from "@typst-collab/shared";
+import { minimalEdit, type FileGroup } from "./model";
 
 export const REVERT_ORIGIN = "review-revert";
 
-/** A hunk pinned to the live Y.Text with relative positions, so concurrent edits elsewhere do not shift it. */
-export interface AnchoredHunk extends Hunk { start: Y.RelativePosition; end: Y.RelativePosition }
+export type SkipReason = "changed" | "ambiguous" | "already-reverted" | "edited-since" | "path-taken" | "too-large" | "gone";
+export interface RevertReport {
+  applied: number;
+  skipped: { path: string; reason: SkipReason }[];
+  /** Files the agent created that people have changed since: kept unless the caller confirms deleting them. */
+  keptCreated: string[];
+}
+const report = (): RevertReport => ({ applied: 0, skipped: [], keptCreated: [] });
 
-export function anchorHunks(ytext: Y.Text, list: Hunk[]): AnchoredHunk[] {
-  return list.map((h) => ({
-    ...h,
-    start: Y.createRelativePositionFromTypeIndex(ytext, h.fromB, 0),
-    end: Y.createRelativePositionFromTypeIndex(ytext, h.toB, -1),
-  }));
+/** Replace only the differing region, so text around it keeps its Yjs identity (authorship, comment anchors, cursors). */
+function setText(ytext: Y.Text, next: string) {
+  const e = minimalEdit(ytext.toString(), next);
+  if (!e) return;
+  if (e.to > e.from) ytext.delete(e.from, e.to - e.from);
+  if (e.insert) ytext.insert(e.from, e.insert);
 }
 
-export function locate(doc: Y.Doc, ytext: Y.Text, h: AnchoredHunk, humanAuthorsIn: (from: number, to: number) => string[]): HunkCheck {
-  const abs = (rp: Y.RelativePosition) => { const p = Y.createAbsolutePositionFromRelativePosition(rp, doc); return p && p.type === ytext ? p.index : null; };
-  return checkHunk(ytext.toString(), abs(h.start), abs(h.end), h, humanAuthorsIn);
+function applyHunk(doc: Y.Doc, path: string, hunk: AgentHunk, out: RevertReport) {
+  const ytext = getFiles(doc).get(path);
+  if (!ytext) { out.skipped.push({ path, reason: "gone" }); return; }
+  const r = revertHunk(ytext.toString(), hunk);
+  if (!r.ok) { if (r.reason !== "already-reverted") out.skipped.push({ path, reason: r.reason }); return; }
+  setText(ytext, r.text);
+  out.applied++;
 }
 
-export interface RevertResult { applied: number; skipped: { hunk: AnchoredHunk; check: Exclude<HunkCheck, { ok: true }> }[] }
+/** Revert a single hunk (one transaction, undoable through the review undo manager). */
+export function revertOne(doc: Y.Doc, path: string, hunk: AgentHunk): RevertReport {
+  const out = report();
+  doc.transact(() => applyHunk(doc, path, hunk, out), REVERT_ORIGIN);
+  return out;
+}
+
+function moveText(doc: Y.Doc, from: string, to: string) {
+  const files = getFiles(doc);
+  const content = files.get(from)!.toString();
+  const ranges = captureThreadRanges(doc, [from]);
+  files.delete(from);
+  files.set(to, new Y.Text(content));
+  retargetThreads(doc, new Map([[from, to]]), ranges);
+}
+
+function undoChange(doc: Y.Doc, c: AgentChange, out: RevertReport, opts: { deleteCreated: boolean; baselineAssets?: Record<string, AssetMeta> }) {
+  const files = getFiles(doc), assets = getAssets(doc);
+  switch (c.kind) {
+    case "edit":
+      for (const h of [...(c.hunks ?? [])].reverse()) applyHunk(doc, c.path, h, out);
+      return;
+    case "move": {
+      const from = c.fromPath;
+      if (!from) return;
+      const isAsset = assets.has(c.path);
+      if (!files.has(c.path) && !isAsset) { out.skipped.push({ path: c.path, reason: "gone" }); return; }
+      if (files.has(from) || assets.has(from)) { out.skipped.push({ path: from, reason: "path-taken" }); return; }
+      if (isAsset) { const m = assets.get(c.path)!; assets.delete(c.path); assets.set(from, { ...m }); } else moveText(doc, c.path, from);
+      out.applied++;
+      return;
+    }
+    case "create": {
+      const t = files.get(c.path);
+      if (!t) return;
+      if (c.content !== undefined && !c.truncated && t.toString() === c.content) { files.delete(c.path); out.applied++; }
+      else if (opts.deleteCreated) { files.delete(c.path); out.applied++; }
+      else out.keptCreated.push(c.path);
+      return;
+    }
+    case "delete":
+      if (files.has(c.path)) { out.skipped.push({ path: c.path, reason: "path-taken" }); return; }
+      if (c.content === undefined || c.truncated) { out.skipped.push({ path: c.path, reason: "too-large" }); return; }
+      files.set(c.path, new Y.Text(c.content));
+      out.applied++;
+      return;
+    case "asset-put": {
+      const cur = assets.get(c.path);
+      if (!cur) return;
+      if (cur.hash !== c.assetHash) { out.skipped.push({ path: c.path, reason: "edited-since" }); return; }
+      if (c.previousAssetHash) {
+        const base = opts.baselineAssets?.[c.path];
+        assets.set(c.path, { hash: c.previousAssetHash, size: base?.hash === c.previousAssetHash ? base.size : cur.size, mime: base?.mime ?? c.mime ?? cur.mime, updatedAt: Date.now() });
+      } else assets.delete(c.path);
+      out.applied++;
+      return;
+    }
+    case "asset-delete":
+      if (assets.has(c.path)) { out.skipped.push({ path: c.path, reason: "path-taken" }); return; }
+      if (!c.assetHash) { out.skipped.push({ path: c.path, reason: "gone" }); return; }
+      assets.set(c.path, { hash: c.assetHash, size: c.size ?? 0, mime: c.mime ?? guessMime(c.path), updatedAt: Date.now() });
+      out.applied++;
+      return;
+  }
+}
 
 /**
- * Put the baseline text back for every hunk that passes `locate` (all in one transaction with origin "review-revert", applied
- * back to front so offsets stay valid). Hunks that fail are reported, never forced — unless `force` (explicit "revert anyway").
+ * Undo everything the agent did to one file, newest operation first, in ONE transaction (origin "review-revert"). Edits made by
+ * people are never touched: hunks are located by their exact agent text and skipped when it is no longer there.
  */
-export function revertHunks(doc: Y.Doc, path: string, list: AnchoredHunk[], humanAuthorsIn: (from: number, to: number) => string[], force = false): RevertResult {
-  const ytext = getFiles(doc).get(path);
-  const res: RevertResult = { applied: 0, skipped: [] };
-  if (!ytext) return res;
-  const plan: { from: number; to: number; text: string }[] = [];
-  for (const h of list) {
-    const c = locate(doc, ytext, h, force ? () => [] : humanAuthorsIn);
-    if (c.ok) plan.push({ from: c.from, to: c.to, text: h.baseText });
-    else res.skipped.push({ hunk: h, check: c });
-  }
-  plan.sort((a, b) => b.from - a.from);
+export function revertGroup(doc: Y.Doc, g: FileGroup, opts: { deleteCreated?: boolean; baselineAssets?: Record<string, AssetMeta> } = {}): RevertReport {
+  const out = report();
   doc.transact(() => {
-    for (const p of plan) {
-      if (p.to > p.from) ytext.delete(p.from, p.to - p.from);
-      if (p.text) ytext.insert(p.from, p.text);
-    }
+    for (const c of [...g.changes].reverse()) undoChange(doc, c, out, { deleteCreated: !!opts.deleteCreated, baselineAssets: opts.baselineAssets });
   }, REVERT_ORIGIN);
-  res.applied = plan.length;
-  return res;
+  return out;
 }
 
-/** Bring back a text file or asset the session deleted (asset blobs stay in storage while a version references them). */
-export function restoreFile(doc: Y.Doc, path: string, text: string) {
-  doc.transact(() => { if (!getFiles(doc).has(path)) getFiles(doc).set(path, new Y.Text(text)); }, REVERT_ORIGIN);
-}
-export function restoreAsset(doc: Y.Doc, path: string, meta: AssetMeta) {
-  doc.transact(() => getAssets(doc).set(path, { ...meta }), REVERT_ORIGIN);
-}
-export function removePath(doc: Y.Doc, path: string) {
-  doc.transact(() => { getFiles(doc).delete(path); getAssets(doc).delete(path); }, REVERT_ORIGIN);
-}
+export const mergeReports = (list: RevertReport[]): RevertReport =>
+  list.reduce((a, b) => ({ applied: a.applied + b.applied, skipped: [...a.skipped, ...b.skipped], keptCreated: [...a.keptCreated, ...b.keptCreated] }), report());
 
 /** Undo stack for review reverts only (editors keep their own). */
 export function reviewUndoManager(doc: Y.Doc): Y.UndoManager {

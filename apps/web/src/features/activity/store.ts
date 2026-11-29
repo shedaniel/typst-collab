@@ -13,6 +13,8 @@ interface ActivityState {
   hasMore: boolean;
   live: "connecting" | "live" | "offline";
   open: boolean;
+  /** Bumped on every agent-change / agent-session event (agent-change is SSE-only and kept out of the feed). */
+  agentPulse: number;
   setOpen(open: boolean): void;
   loadOlder(): Promise<void>;
   retry(): void;
@@ -29,7 +31,7 @@ async function fetchPage(projectId: string, before?: number): Promise<ActivityEv
 let restart: (() => void) | null = null;
 
 export const useActivity = create<ActivityState>((set, get) => ({
-  projectId: null, events: [], loading: false, loadingOlder: false, error: null, hasMore: false, live: "connecting", open: false,
+  projectId: null, events: [], loading: false, loadingOlder: false, error: null, hasMore: false, live: "connecting", open: false, agentPulse: 0,
   setOpen: (open) => set({ open }),
   async loadOlder() {
     const { projectId, events, loadingOlder } = get();
@@ -73,7 +75,11 @@ export function startActivity(projectId: string): () => void {
     es = new EventSource(`/api/projects/${projectId}/activity/stream`);
     es.addEventListener("ready", () => { delay = 1000; useActivity.setState({ live: "live" }); void refresh(); });
     es.addEventListener("activity", (ev) => {
-      try { const e = JSON.parse((ev as MessageEvent<string>).data) as ActivityEvent; useActivity.setState((s) => ({ events: upsert(s.events, [e]) })); }
+      try {
+        const e = JSON.parse((ev as MessageEvent<string>).data) as ActivityEvent;
+        if (e.kind === "agent-change") { useActivity.setState((s) => ({ agentPulse: s.agentPulse + 1 })); return; }
+        useActivity.setState((s) => ({ events: upsert(s.events, [e]), agentPulse: e.kind === "agent-session" ? s.agentPulse + 1 : s.agentPulse }));
+      }
       catch { /* malformed frame */ }
     });
     es.onerror = () => {

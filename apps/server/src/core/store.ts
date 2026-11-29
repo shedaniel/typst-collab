@@ -5,11 +5,13 @@ import {
   DEFAULT_MAIN_FILE, MAX_ASSET_BYTES, MAX_TEXT_BYTES, TEXT_EXTENSIONS, getAssets, getDirs, getFiles, getMainFile, getMeta, getThreads,
   guessMime, isTextPath, isTypstPath, normalizePath, readThread, resolveAnchor,
   createThread as createThreadIn, addThreadMessage, setThreadResolved, acceptSuggestion as acceptSuggestionIn, captureThreadRanges, retargetThreads,
-  isAnchorLost, setThreadAnchor,
+  isAnchorLost, setThreadAnchor, revertChanges,
+  type AgentChange, type AgentSessionSummary,
   type ActivityEvent, type AssetMeta, type ClientIdentity, type CommentThread, type ProjectSummary, type SuggestionPayload, type TemplateSummary,
   type ThreadKind, type TreeEntry, type Version, type VersionSummary,
 } from "@typst-collab/shared";
-import type { AppConfig, ChangeEvent, LineEditResult, LinePosition, MoveLinesResult, ProjectStore, TextEdit, ThreadInfo, WorkspaceLease } from "../context";
+import { AgentChangesRepo, diffSnapshots, publicChange } from "./agent-changes";
+import type { AgentUndoResult, AppConfig, ChangeEvent, LineEditResult, LinePosition, MoveLinesResult, ProjectStore, TextEdit, ThreadInfo, WorkspaceLease } from "../context";
 import { checkRange, contentSpan, lineInsertion, lineStarts, removalSpan, resolveInsertOffset, resolveLine } from "./lines";
 import { ActivityLog } from "./activity";
 import { observeActivity } from "./activity-observer";
@@ -69,6 +71,9 @@ export class ProjectStoreImpl implements ProjectStore {
   private muted = new Map<string, number>();
   /** projectId \0 agent name -> time of the agent's last write. */
   private agentLast = new Map<string, number>();
+  /** projectId \0 agent name -> current session id (its baseline version id). */
+  private agentSession = new Map<string, string>();
+  readonly agentChanges: AgentChangesRepo;
   private templates: Map<string, Template>;
   private blobs: BlobStore;
   private lastGc = new Map<string, number>();
@@ -83,6 +88,8 @@ export class ProjectStoreImpl implements ProjectStore {
     this.templates = o.templates ?? loadTemplates();
     this.activity = new ActivityLog(o.db);
     this.activity.prune();
+    this.agentChanges = new AgentChangesRepo(o.db);
+    this.agentChanges.prune();
     this.docs = new DocManager(o.db, this.repo, {
       ...o.docs,
       beforeEvict: (l) => this.beforeEvict(l),
@@ -132,26 +139,44 @@ export class ProjectStoreImpl implements ProjectStore {
     const key = `${l.id}\0${actor.name}`;
     const now = Date.now();
     const last = this.agentLast.get(key) ?? this.activity.lastAt(l.id, actor);
+    const before = this.snapshot(l);
+    let sessionId = now - last < AGENT_SESSION_IDLE_MS ? (this.agentSession.get(key) ?? this.versions.latestAgentBaseline(l.id, actor.name)) : null;
     let baseline: { version: VersionSummary; event: ActivityEvent } | null = null;
-    if (now - last >= AGENT_SESSION_IDLE_MS) {
-      const version = this.versions.insert(l.id, { kind: "agent", label: `Before ${actor.name}`, author: actor, snapshot: this.snapshot(l) }, now);
+    if (!sessionId) {
+      const version = this.versions.insert(l.id, { kind: "agent", label: `Before ${actor.name}`, author: actor, snapshot: before }, now);
       const event = this.activity.record({ projectId: l.id, kind: "agent-session", actor, versionId: version.id, detail: "started an agent session", at: now }, { silent: true });
       baseline = { version, event };
+      sessionId = version.id;
     }
-    const prev = this.agentLast.get(key);
+    const prev = this.agentLast.get(key), prevSession = this.agentSession.get(key);
     this.agentLast.set(key, now);
+    this.agentSession.set(key, sessionId);
+    let out: T;
     try {
-      const out = fn();
-      if (baseline) this.activity.emit(baseline.event);
-      return out;
+      out = fn();
     } catch (e) {
       if (baseline) {
         this.versions.remove(l.id, baseline.version.id);
         this.activity.discard(baseline.event.id);
         if (prev === undefined) this.agentLast.delete(key); else this.agentLast.set(key, prev);
+        if (prevSession === undefined) this.agentSession.delete(key); else this.agentSession.set(key, prevSession);
       }
       throw e;
     }
+    if (baseline) this.activity.emit(baseline.event);
+    // Record exactly what this operation changed (synchronous: no concurrent human edit can be part of it).
+    try {
+      const drafts = diffSnapshots(before, this.snapshot(l));
+      if (drafts.length) {
+        const rows = this.agentChanges.insert(l.id, sessionId, actor, now, drafts);
+        for (const c of rows) {
+          this.activity.emit({ id: `ac${c.id}`, projectId: l.id, at: now, kind: "agent-change", actor, path: c.path, versionId: sessionId, detail: `${c.kind} ${c.fromPath ? `${c.fromPath} → ` : ""}${c.path}` });
+        }
+      }
+    } catch (e) {
+      log.error("recording agent change failed", { project: l.id, error: e });
+    }
+    return out;
   }
 
   /** Run `fn` without recording per-file activity for the project (bulk import). */
@@ -244,6 +269,7 @@ export class ProjectStoreImpl implements ProjectStore {
     this.repo.delete(id);
     this.activity.deleteProject(id);
     for (const k of [...this.agentLast.keys()]) if (k.startsWith(`${id}\0`)) this.agentLast.delete(k);
+    for (const k of [...this.agentSession.keys()]) if (k.startsWith(`${id}\0`)) this.agentSession.delete(k);
     this.lastGc.delete(id);
     this.blobIndex.delete(id);
     try {
@@ -568,7 +594,7 @@ export class ProjectStoreImpl implements ProjectStore {
       const snap = this.snapshot(l);
       if (latest && snapshotHash(snap) === latest.contentHash) return;
       this.versions.insert(l.id, { kind: "auto", snapshot: snap, author: l.lastEditor }, now);
-      this.versions.thin(l.id, now);
+      if (this.versions.thin(l.id, now)) this.agentChanges.prune(l.id);
     } catch (e) {
       log.error("auto snapshot failed", { project: l.id, error: e });
     }
@@ -580,6 +606,7 @@ export class ProjectStoreImpl implements ProjectStore {
     if (now - (this.lastGc.get(l.id) ?? 0) < GC_EVERY_MS) return;
     this.lastGc.set(l.id, now);
     const keep = this.versions.referencedHashes(l.id);
+    for (const h of this.agentChanges.referencedHashes(l.id)) keep.add(h);
     for (const m of getAssets(l.doc).values()) keep.add(m.hash);
     void this.gcBlobs(l.id, keep, now).catch((e) => log.warn("blob gc failed", { project: l.id, error: e }));
   }
@@ -854,6 +881,106 @@ export class ProjectStoreImpl implements ProjectStore {
         partial,
       };
     });
+  }
+
+  // ------------------------------------------------------ agent change log
+
+  async listAgentSessions(projectId: string): Promise<AgentSessionSummary[]> {
+    this.requireProject(projectId);
+    return this.versions.list(projectId).filter((v) => v.kind === "agent")
+      .map((v) => this.agentChanges.summarize(v, this.agentChanges.list(projectId, v.id)));
+  }
+
+  private requireSession(projectId: string, sessionId: string) {
+    this.requireProject(projectId);
+    const v = this.versions.list(projectId).find((x) => x.id === sessionId && x.kind === "agent");
+    if (!v) throw new NotFoundError(`Agent session ${sessionId} not found`);
+    return v;
+  }
+
+  async listAgentChanges(projectId: string, sessionId: string, opts: { after?: number } = {}): Promise<AgentChange[]> {
+    this.requireSession(projectId, sessionId);
+    return this.agentChanges.list(projectId, sessionId, opts.after ?? 0).map(publicChange);
+  }
+
+  async undoAgentChanges(projectId: string, sessionId: string, changeIds: number[] | "all", actor: ClientIdentity): Promise<AgentUndoResult> {
+    this.requireSession(projectId, sessionId);
+    const all = this.agentChanges.list(projectId, sessionId);
+    const wanted = changeIds === "all" ? all : all.filter((c) => changeIds.includes(c.id));
+    if (changeIds !== "all") {
+      const missing = changeIds.filter((id) => !all.some((c) => c.id === id));
+      if (missing.length) throw new NotFoundError(`No change ${missing.join(", ")} in session ${sessionId}`);
+    }
+    const res: AgentUndoResult = { reverted: [], partial: [], conflicts: [] };
+    this.with(projectId, (l) => this.docs.transact(l, "server", actor, () => {
+      const files = getFiles(l.doc), assets = getAssets(l.doc);
+      const conflict = (c: (typeof all)[number], reason: string) => res.conflicts.push({ id: c.id, path: c.path, kind: c.kind, reason });
+      const done = (c: (typeof all)[number]) => { res.reverted.push(c.id); this.agentChanges.remove(projectId, c.id); };
+      for (const c of [...wanted].sort((a, b) => b.id - a.id)) {
+        const text = files.get(c.path);
+        switch (c.kind) {
+          case "edit": {
+            if (!(text instanceof Y.Text)) { conflict(c, "file no longer exists"); break; }
+            const r = revertChanges(text.toString(), c.hunks ?? []);
+            if (r.applied.length) applyDiff(text, r.text);
+            if (!r.skipped.length) done(c);
+            else if (!r.applied.length) conflict(c, `changed since (${r.skipped.map((x) => `line ${x.hunk.newStart}: ${x.reason}`).join("; ")})`);
+            else {
+              res.partial.push({ id: c.id, path: c.path, skipped: r.skipped.map((x) => ({ newStart: x.hunk.newStart, reason: x.reason })) });
+              this.agentChanges.updateHunks(projectId, c, r.skipped.map((x) => x.hunk));
+            }
+            break;
+          }
+          case "create": {
+            if (!(text instanceof Y.Text)) { done(c); break; } // already gone
+            if (c.truncated || text.toString() !== c.content) { conflict(c, "file was changed after it was created; not deleted"); break; }
+            files.delete(c.path);
+            done(c);
+            break;
+          }
+          case "delete": {
+            if (text instanceof Y.Text || assets.has(c.path)) { conflict(c, "a file with that name exists again"); break; }
+            if (c.truncated || c.content === undefined) { conflict(c, "content too large to restore from the log; restore the baseline version instead"); break; }
+            files.set(c.path, new Y.Text(c.content));
+            done(c);
+            break;
+          }
+          case "move": {
+            const from = c.fromPath!;
+            if (files.has(from) || assets.has(from)) { conflict(c, `${from} exists again`); break; }
+            if (text instanceof Y.Text) {
+              const ranges = captureThreadRanges(l.doc, [c.path]);
+              const content = text.toString();
+              files.delete(c.path);
+              files.set(from, new Y.Text(content));
+              retargetThreads(l.doc, new Map([[c.path, from]]), ranges);
+            } else if (assets.has(c.path)) {
+              const m = assets.get(c.path)!;
+              assets.delete(c.path);
+              assets.set(from, { ...m });
+            } else { conflict(c, "moved file no longer exists"); break; }
+            done(c);
+            break;
+          }
+          case "asset-put": {
+            const cur = assets.get(c.path);
+            if (!cur || cur.hash !== c.assetHash) { conflict(c, "asset was replaced or removed since"); break; }
+            if (c.internal.previousAsset) assets.set(c.path, c.internal.previousAsset); else assets.delete(c.path);
+            done(c);
+            break;
+          }
+          case "asset-delete": {
+            if (assets.has(c.path) || files.has(c.path)) { conflict(c, "a file with that name exists again"); break; }
+            if (!c.internal.asset) { conflict(c, "asset metadata missing"); break; }
+            assets.set(c.path, c.internal.asset);
+            done(c);
+            break;
+          }
+        }
+      }
+    }));
+    res.reverted.sort((a, b) => a - b);
+    return res;
   }
 
   // --------------------------------------------------------------- activity
