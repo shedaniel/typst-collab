@@ -113,10 +113,10 @@ Charged to the **project owner**. Defaults from env/settings, per-user overrides
 
 | Limit | Default | Env |
 |---|---|---|
-| user storage | 2 GiB | `DEFAULT_USER_STORAGE_MB` |
-| projects per user | 50 | `DEFAULT_USER_MAX_PROJECTS` |
-| project size (unique blobs + text + versions) | 500 MiB | `MAX_PROJECT_MB` |
-| single upload | 100 MiB | `MAX_UPLOAD_MB` |
+| user storage (all owned projects: unique blobs + text + versions) **[decided]** | 1 GiB | `DEFAULT_USER_STORAGE_MB` (1024) |
+| projects per user **[decided]** | unlimited | `DEFAULT_USER_MAX_PROJECTS` (0) |
+| project size **[decided]** | unlimited | `MAX_PROJECT_MB` (0) |
+| single upload **[decided]** | 100 MiB | `MAX_UPLOAD_MB` |
 | files per project | 2,000 | `MAX_FILES_PER_PROJECT` |
 | text file size | 2 MiB | existing |
 | live-document (Yjs) size per project | 64 MiB | `MAX_DOC_MB` |
@@ -125,7 +125,7 @@ Charged to the **project owner**. Defaults from env/settings, per-user overrides
 | websocket connections per IP | 40 | `MAX_WS_PER_IP` |
 
 * Accounting: `project_usage` is maintained incrementally (asset bytes counted once per unique hash per project, text bytes, version snapshot bytes) with a nightly recompute; owner usage = sum. Auto snapshots are thinned as today; manual ones count.
-* Enforcement: create project, upload, ZIP import (**streamed**: enforce real decompressed bytes, file count, nesting, path rules, not declared sizes), clone, version create, asset-by-URL fetch. Text edits are never blocked mid-keystroke: at 100 % of project size the project turns **soft-locked for uploads and imports**; text edits continue until 110 %, then reject with a clear banner. Compile output is not stored.
+* Enforcement: create project, upload, ZIP import (**streamed**: enforce real decompressed bytes, file count, nesting, path rules, not declared sizes), clone, version create, asset-by-URL fetch. The only quota that matters by default is the **owner's total storage (1 GiB)**; per-project size and project count are unlimited unless an admin sets them. Text edits are never blocked mid-keystroke: at 100 % of the owner's storage the owner's projects turn **soft-locked for uploads, imports, clones and new projects**; text edits continue until 110 %, then reject with a clear banner. Admins and `none` mode are not limited. Compile output is not stored.
 * Rate limits (in-memory with DB-backed lockout): login 10 / 15 min per IP+username then exponential lockout; share-link resolve 30 / min per IP; invite/register 10 / hour per IP; general API burst limit per principal.
 
 ## 11. Hardening for internet exposure (changes from the LAN assumptions)
@@ -172,5 +172,5 @@ Each phase ends with passing tests and a commit on `feat/auth`; merge to `main` 
 1. Default admin `admin` / `admin` with the setup-state lockdown above (override with env).
 2. `REGISTRATION` default `closed`; invites by admins only unless `USERS_CAN_INVITE=true`.
 3. Auth cookie lifetime 30 days sliding.
-4. Version snapshots count toward quota (manual ones; auto ones counted but thinned).
+4. Version snapshots count toward the owner's storage (manual ones; auto ones counted but thinned). Quotas are intentionally simple: 1 GiB per user, everything else unlimited by default **[decided]**.
 5. Guests cannot clone unless the link says so; guests can never use MCP or export if the admin disables it (`GUEST_EXPORT`, default on).
