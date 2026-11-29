@@ -5,8 +5,8 @@ export const ADMIN_PASSWORD = "correct horse battery";
 export const PASSWORD = "Tr1cky-Passw0rd-xyz";
 export const ORIGIN = "http://localhost";
 
-export type Who = "anonymous" | "oscar" | "vic" | "carl" | "eve" | "alice" | "admin" | "dan";
-export const USERNAMES: Record<Exclude<Who, "anonymous">, string> = { oscar: "oscar", vic: "vic", carl: "carl", eve: "eve", alice: "alice", admin: "admin", dan: "dan" };
+export type Who = "anonymous" | "oscar" | "vic" | "carl" | "eve" | "alice" | "admin" | "dan" | "guest-viewer" | "guest-commenter" | "guest-editor" | "guest-revoked" | "guest-expired" | "guest-other-project";
+export const USERNAMES: Record<Exclude<Who, "anonymous" | "guest-viewer" | "guest-commenter" | "guest-editor" | "guest-revoked" | "guest-expired" | "guest-other-project">, string> = { oscar: "oscar", vic: "vic", carl: "carl", eve: "eve", alice: "alice", admin: "admin", dan: "dan" };
 
 export interface AccountsCore extends TestCore {
   /** `username` -> user id */
@@ -63,7 +63,7 @@ export async function seedUsers(core: AccountsCore) {
   for (const name of ["oscar", "vic", "carl", "eve", "alice", "dan"]) await core.addUser(name);
 }
 
-export interface Fixture { pid: string; vid: string; tid: string; sid: string; hash: string; assetPath: string; uid: string }
+export interface Fixture { mid: string; lid: string; iid: string; pid: string; vid: string; tid: string; sid: string; hash: string; assetPath: string; uid: string }
 
 /** A project owned by alice with eve (editor), carl (commenter), vic (viewer), dan (editor, disabled later), one comment thread, one version, one asset. */
 export async function seedProject(core: AccountsCore, name = "Fixture"): Promise<Fixture> {
@@ -79,5 +79,15 @@ export async function seedProject(core: AccountsCore, name = "Fixture"): Promise
   await core.store.writeText(p.id, "agent.typ", "from an agent\n", { name: "Bot (agent)", icon: "robot", color: "#000000", kind: "agent" });
   const sid = (await core.store.listAgentSessions(p.id))[0]!.sessionId;
   const uid = await core.addUser(`tmp${crypto.randomUUID().slice(0, 8)}`); // a throwaway account for the admin-API cells of the matrix
-  return { uid, pid: p.id, vid: version.id, tid: thread.id, sid, hash: asset.hash, assetPath: "img/logo.png" };
+  const link = core.auth.shares.create({ projectId: p.id, role: "viewer", label: "fixture link", requireAccount: false, allowClone: false, expiresAt: null, maxUses: null, createdBy: owner.id });
+  const invite = core.auth.invites.create({ kind: "user", createdBy: core.ids.admin ?? null, expiresAt: Date.now() + 86_400_000, note: "fixture" });
+  return { mid: thread.messages[0]!.id, lid: link.row.id, iid: invite.row.id, uid, pid: p.id, vid: version.id, tid: thread.id, sid, hash: asset.hash, assetPath: "img/logo.png" };
+}
+
+/** A share link on `projectId` (default: viewer, no expiry) and a guest session bound to it. Returns the cookie header value too. */
+export function makeGuest(core: AccountsCore, projectId: string, role: "viewer" | "commenter" | "editor" = "viewer", opts: { name?: string; link?: Partial<{ requireAccount: boolean; allowClone: boolean; expiresAt: number | null; maxUses: number | null; label: string }> } = {}) {
+  const l = core.auth.shares.create({ projectId, role, label: opts.link?.label ?? "__guest__", requireAccount: opts.link?.requireAccount ?? false, allowClone: opts.link?.allowClone ?? false, expiresAt: opts.link?.expiresAt ?? null, maxUses: opts.link?.maxUses ?? null, createdBy: null });
+  const name = opts.name ?? "Gina Guest";
+  const s = core.auth.sessions.createGuest(l.row.id, { name, icon: "fox", color: "#123456" }, { ip: "127.0.0.1" });
+  return { link: l.row, token: l.token, linkId: l.row.id, name, cookie: `tc_session=${s.token}`, authorId: `g:${l.row.id}:${name}` };
 }

@@ -35,3 +35,12 @@ export function ipRedaction(auth: AuthService): MiddlewareHandler {
     c.res = new Response(JSON.stringify(stripIps(json)), { status: res.status, headers });
   };
 }
+
+/** Paths that carry a secret link token: `/api/shares/<token>/join`, `/api/invites/<token>[/register]` and the SPA pages `/s/<token>`, `/invite/<token>`. */
+const TOKEN_PATHS: RegExp[] = [/^(\/api\/shares\/)[^/]+(\/join)$/, /^(\/api\/invites\/)[^/]+(\/register)?$/, /^(\/s\/)[^/]+()$/, /^(\/invite\/)[^/]+()$/];
+
+/** The request path as it may appear in logs: link and invite tokens are replaced by `:token`. */
+export function redactTokens(path: string): string {
+  for (const re of TOKEN_PATHS) if (re.test(path)) return path.replace(re, "$1:token$2");
+  return path;
+}

@@ -8,8 +8,9 @@ import type { AppConfig, AppContext, CompileService } from "../context";
 import { mountAdminRoutes } from "../auth/admin";
 import { mountAuthRoutes } from "../auth/routes";
 import { AuthService } from "../auth/service";
+import { mountSharingRoutes } from "../auth/sharing";
 import { buildCsp, inlineScriptHashes, originMiddleware, principalMiddleware, routeGuard, securityHeaders } from "../auth/middleware";
-import { ipRedaction } from "../auth/redact";
+import { ipRedaction, redactTokens } from "../auth/redact";
 import { mount as mountCite } from "../cite";
 import { mount as mountCompile } from "../compile";
 import { mount as mountLsp } from "../lsp";
@@ -93,7 +94,7 @@ export async function createApp(opts: CoreOptions) {
     if (c.req.path === "/api/health") return;
     if (c.req.path.startsWith("/api/") && !c.res.headers.has("cache-control")) c.res.headers.set("cache-control", "no-store");
     log.info("http", {
-      method: c.req.method, path: c.req.path, status: c.res.status, ms: Math.round(performance.now() - t0),
+      method: c.req.method, path: redactTokens(c.req.path), status: c.res.status, ms: Math.round(performance.now() - t0),
       ip: auth.clientIp(c.req.raw, (c.env as { server?: unknown } | undefined)?.server),
     });
   });
@@ -108,7 +109,7 @@ export async function createApp(opts: CoreOptions) {
     if (err instanceof AppError) return body(err.status, err.code, err.message, err.details);
     if (err instanceof InvalidPathError) return body(400, "invalid_path", err.message);
     if (err instanceof HTTPException) return body(err.status, "http_error", err.message);
-    log.error("unhandled error", { method: c.req.method, path: c.req.path, error: err });
+    log.error("unhandled error", { method: c.req.method, path: redactTokens(c.req.path), error: err });
     return body(500, "internal_error", "Internal server error");
   });
   app.notFound((c) => c.json({ error: { code: "not_found", message: `No route for ${c.req.method} ${c.req.path}` } }, 404));
@@ -116,8 +117,9 @@ export async function createApp(opts: CoreOptions) {
   // core routes
   mountAuthRoutes(app, auth, store);
   mountAdminRoutes(app, auth);
+  mountSharingRoutes(app, auth, store);
   mountRest(app, ctx, store);
-  mountThreads(app, ctx);
+  mountThreads(app, ctx, store);
   mountActivity(app, store, { auth });
   await mountCite(app, ctx);
   mountPackages(app, config);

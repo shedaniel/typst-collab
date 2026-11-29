@@ -6,6 +6,7 @@ import * as syncProtocol from "y-protocols/sync";
 import { applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } from "y-protocols/awareness";
 import { YJS_MSG_AUTH, YJS_READ_ONLY_PREFIX, WS_CLOSE } from "@typst-collab/shared";
 import type { AuthService } from "../auth/service";
+import { refreshAuthorsOnConnect } from "../auth/profile";
 import { watchAccess, wsAccess, wsAccessFor, wsTuning, type WsAccess } from "../auth/ws";
 import type { DocConn, DocManager, LoadedDoc } from "./docs";
 import type { ProjectsRepo } from "./repo";
@@ -87,7 +88,10 @@ export function stampAwareness(update: Uint8Array, stamp: AwarenessStamp, accept
       if (hasUser || stamp.user) {
         const user: Record<string, unknown> = hasUser ? s.user! : {};
         let changed = !hasUser;
-        for (const [k, v] of Object.entries(stamp.user ?? {})) if (user[k] !== v) { user[k] = v; changed = true; }
+        for (const [k, v] of Object.entries(stamp.user ?? {})) {
+          if (v === undefined) { if (k in user) { delete user[k]; changed = true; } } // e.g. a guest has no userId: drop a forged one
+          else if (user[k] !== v) { user[k] = v; changed = true; }
+        }
         if (user.ip !== stamp.ip) { if (stamp.ip === undefined) delete user.ip; else user.ip = stamp.ip; changed = true; }
         if (changed) { s.user = user; fixed = JSON.stringify(s); }
       }
@@ -161,12 +165,12 @@ export function yjsWsHandlers(docs: DocManager, repo: ProjectsRepo, auth?: AuthS
     const principal = auth ? auth.principalOf(c.req.raw, server) : undefined;
     const rawIp = auth ? auth.clientIp(c.req.raw, server) : ipFromRequest(c.req.raw, server);
     const showIps = auth?.config.showIps ?? "everyone";
-    const stamp: AwarenessStamp | null = principal && access.ok
-      ? { ip: showIps === "none" ? undefined : rawIp, ...(accounts ? { user: { name: principal.identity.name, icon: principal.identity.icon, color: principal.identity.color, userId: principal.userId, kind: "human" } } : {}) }
-      : null;
+    const userStamp = (p: NonNullable<typeof principal>) => ({ name: p.identity.name, icon: p.identity.icon, color: p.identity.color, userId: p.userId, authorId: p.identity.authorId, guest: p.kind === "guest" ? true : undefined, kind: "human" });
+    const stamp: AwarenessStamp | null = principal && access.ok ? { ip: showIps === "none" ? undefined : rawIp, ...(accounts ? { user: userStamp(principal) } : {}) } : null;
     let l: LoadedDoc | undefined;
     let conn: DocConn | undefined;
     let stopWatch = () => {};
+    let stopIdentity = () => {};
     let lastCheck = Date.now();
     let lastNotice = 0;
 
@@ -179,8 +183,35 @@ export function yjsWsHandlers(docs: DocManager, repo: ProjectsRepo, auth?: AuthS
       if (!auth || !accounts || !access.ok) return;
       lastCheck = Date.now();
       const next = wsAccessFor(auth, auth.refresh(access.principal), projectId);
-      if (!next.ok) { access = next; ws.close(next.code, next.reason); return; }
+      if (!next.ok) { const old = access.principal; access = next; ws.close(next.code, auth.endReason(old)); return; }
       if (next.role !== access.role) { access = next; if (!next.canWrite) notice(next.role); }
+    };
+
+    /** The account changed its name / icon / colour: re-stamp this connection's awareness states and tell everybody (and the sender). */
+    const restamp = () => {
+      if (!auth || !accounts || !stamp || !access.ok || !l || !conn) return;
+      const next = auth.refresh(access.principal);
+      if (next.kind !== "user" && next.kind !== "guest") return; // access loss is handled by the watcher
+      const user = userStamp(next);
+      if (JSON.stringify(user) === JSON.stringify(stamp.user)) return;
+      access = { ...access, principal: next };
+      stamp.user = user;
+      const updates: { id: number; clock: number; json: string }[] = [];
+      for (const id of conn.controlled) {
+        const st = l.awareness.getStates().get(id) as { user?: Record<string, unknown> } | undefined;
+        if (!st) continue;
+        const mergedUser: Record<string, unknown> = { ...(st.user ?? {}), ...user, ...(stamp.ip === undefined ? {} : { ip: stamp.ip }) };
+        for (const [k, v] of Object.entries(mergedUser)) if (v === undefined) delete mergedUser[k];
+        const merged = { ...st, user: mergedUser };
+        updates.push({ id, clock: (l.awareness.meta.get(id)?.clock ?? 0) + 1, json: JSON.stringify(merged) });
+      }
+      if (!updates.length) return;
+      const update = writeAwareness(updates);
+      applyAwarenessUpdate(l.awareness, update, conn); // broadcast to the others
+      const e = encoding.createEncoder();
+      encoding.writeVarUint(e, MSG_AWARENESS);
+      encoding.writeVarUint8Array(e, conn.hideIps ? stripAwarenessIps(update) : update);
+      conn.send(encoding.toUint8Array(e)); // the sender's own client picks up the corrected entry
     };
 
     return {
@@ -194,6 +225,7 @@ export function yjsWsHandlers(docs: DocManager, repo: ProjectsRepo, auth?: AuthS
         }
         const doc = l;
         bind(doc);
+        if (accounts && principal) refreshAuthorsOnConnect(docs, doc, principal.identity); // entries written under an older name / colour
         conn = {
           controlled: new Set(),
           hideIps: !!auth && !!principal && !auth.canSeeIps(principal),
@@ -205,11 +237,12 @@ export function yjsWsHandlers(docs: DocManager, repo: ProjectsRepo, auth?: AuthS
         const states = [...doc.awareness.getStates().keys()];
         if (states.length) conn.send(awarenessMessage(doc, states, conn.hideIps));
         if (!access.canWrite) notice(access.role);
-        if (auth && access.ok) stopWatch = watchAccess(auth, access, projectId, (next) => { if (!next.ok) { access = next; ws.close(next.code, next.reason); } else { access = next; if (!next.canWrite) notice(next.role); } });
+        if (auth) stopIdentity = auth.onAccessChanged(restamp);
+        if (auth && access.ok) stopWatch = watchAccess(auth, access, projectId, (next) => { if (!next.ok) { const old = access.ok ? access.principal : principal!; access = next; ws.close(next.code, auth.endReason(old)); } else { access = next; if (!next.canWrite) notice(next.role); } });
       },
       onMessage(evt, ws) {
         if (!l || !conn || typeof evt.data === "string" || !access.ok) return;
-        if (accounts && Date.now() - lastCheck > wsTuning.messageRecheckMs) { revalidate(ws); if (!access.ok) return; }
+        if (accounts && Date.now() - lastCheck >= wsTuning.messageRecheckMs) { revalidate(ws); if (!access.ok) return; }
         try {
           const dec = decoding.createDecoder(new Uint8Array(evt.data as ArrayBuffer));
           switch (decoding.readVarUint(dec)) {
@@ -245,6 +278,7 @@ export function yjsWsHandlers(docs: DocManager, repo: ProjectsRepo, auth?: AuthS
       },
       onClose() {
         stopWatch();
+        stopIdentity();
         if (!l || !conn) return;
         l.conns.delete(conn);
         removeAwarenessStates(l.awareness, [...conn.controlled], null);

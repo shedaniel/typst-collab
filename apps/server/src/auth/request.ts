@@ -32,6 +32,12 @@ function effective(req: Request, trustProxy: number) {
   return { host: host.toLowerCase(), proto: proto.toLowerCase() };
 }
 
+/** `scheme://host` the browser used (for building links in responses). */
+export function requestOrigin(req: Request, trustProxy: number): string {
+  const e = effective(req, trustProxy);
+  return `${e.proto}://${e.host}`;
+}
+
 /** Was this request made over TLS (directly, via a trusted proxy header, or because PUBLIC_URL says https)? */
 export function isHttps(req: Request, auth: AuthConfig, publicUrl: string | null): boolean {
   if (effective(req, auth.trustProxy).proto === "https") return true;

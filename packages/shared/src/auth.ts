@@ -20,6 +20,10 @@ export interface AuthConfigInfo {
   /** The instance still has the default admin password: only login / change-password / logout are allowed. */
   setupRequired: boolean;
   guestEditLinks: boolean;
+  /** Guests of share links may export (PDF/PNG/ZIP). */
+  guestExport: boolean;
+  /** Non-admin users may create invites (`registration` is not `closed`). */
+  usersCanInvite: boolean;
   showIps: ShowIps;
   version: string;
 }
@@ -37,8 +41,9 @@ export interface AuthUser {
   lastLoginAt: number | null;
 }
 
-/** `POST /api/auth/login` and `GET /api/auth/me`. */
+/** `POST /api/auth/login` and `GET /api/auth/me` (signed-in account). */
 export interface AuthMe {
+  kind?: "user";
   user: AuthUser;
   /** This user has to choose a new password before anything else works. */
   mustChangePassword: boolean;
@@ -55,6 +60,88 @@ export interface AdminUser extends AuthUser {
   storageQuotaBytes: number | null;
   maxProjects: number | null;
 }
+
+/** `GET /api/auth/me` for a share-link guest. */
+export interface GuestMe {
+  kind: "guest";
+  project: { id: string; name: string };
+  role: MemberRole;
+  linkId: string;
+  /** Display name, icon and colour of this guest (stable for the session). */
+  name: string;
+  icon: string;
+  color: string;
+  authorId: string;
+  /** Put this into the `author` of messages you write yourself (REST does it for you): it is what makes a guest comment editable by its author. */
+  sessionId: string;
+  allowClone: boolean;
+  /** Sign in to keep working with an account (the link may require one for others). */
+  setupRequired: boolean;
+}
+
+export type SharePreset = "1h" | "1d" | "7d" | "30d" | "never";
+
+/** A share link as the owner sees it (the token itself is only returned on creation). */
+export interface ShareLinkInfo {
+  id: string;
+  label: string | null;
+  role: MemberRole;
+  requireAccount: boolean;
+  allowClone: boolean;
+  createdAt: number;
+  expiresAt: number | null;
+  maxUses: number | null;
+  useCount: number;
+  lastUsedAt: number | null;
+  revokedAt: number | null;
+  status: "active" | "expired" | "revoked" | "exhausted";
+  createdBy: { id: string; displayName: string } | null;
+  /** Guest sessions currently bound to the link. */
+  activeGuests: number;
+}
+
+/** `POST /api/shares/resolve` response. */
+export interface ShareResolveInfo {
+  project: { id: string; name: string; mainFile: string; fileCount: number; updatedAt: number };
+  role: MemberRole;
+  requireAccount: boolean;
+  allowClone: boolean;
+  label: string | null;
+  /** The caller is signed in with an account. */
+  signedIn: boolean;
+  /** The caller's account already has at least this role on the project (no grant needed). */
+  alreadyHasAccess: boolean;
+}
+
+export interface InviteInfo {
+  id: string;
+  kind: "user" | "admin";
+  note: string | null;
+  createdAt: number;
+  expiresAt: number;
+  createdBy: { id: string; displayName: string } | null;
+  usedBy: { id: string; username: string } | null;
+  usedAt: number | null;
+  project: { id: string; name: string } | null;
+  projectRole: MemberRole | null;
+  status: "active" | "used" | "expired";
+}
+
+/** `GET /api/invites/:token` (public). */
+export type InviteLookup =
+  | { valid: true; kind: "user" | "admin"; inviterName: string | null; project: { id: string; name: string } | null; projectRole: MemberRole | null; note: string | null; expiresAt: number }
+  | { valid: false; reason: "unknown" | "expired" | "used" | "closed" | "unavailable" };
+
+export interface AdminSettings {
+  registration: RegistrationMode;
+  usersCanInvite: boolean;
+  guestEditLinks: boolean;
+  guestExport: boolean;
+  maxLinksPerProject: number;
+}
+
+/** `GET /api/users/lookup?q=` */
+export type UserLookupResult = UserRef[];
 
 export interface AuthSessionInfo {
   /** Opaque, not secret; usable with `DELETE /api/auth/sessions/:id`. */
@@ -88,6 +175,8 @@ export interface UserRef {
 
 export interface ProjectMember extends UserRef {
   role: MemberRole;
+  /** May copy the project to their own account. */
+  allowClone: boolean;
   addedBy: string | null;
   createdAt: number;
 }

@@ -119,13 +119,16 @@ Everything is configured through environment variables; with Docker Compose put 
 | `PUBLIC_URL` | _(empty)_ | Public base URL, used for the "Connect AI agent" snippets and PDF links, e.g. `http://typst.lan:3000` |
 | `AUTH_MODE` | `accounts` | `accounts`: sign-in and per-project roles ([Accounts](#accounts)). `none`: no authentication at all, anyone who can reach the server can edit everything |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / _(empty)_ | First start only: the administrator account. Without a password it is `admin`/`admin` and must be changed at the first sign-in |
-| `REGISTRATION` | `closed` | `closed` / `invite` / `open`. Only `closed` (admins create accounts) is implemented so far |
+| `REGISTRATION` | `closed` | `closed` (admins create accounts) / `invite` (invite links) / `open` (anyone can register). Runtime-changeable by admins |
 | `ALLOWED_ORIGINS` | _(empty)_ | Extra browser origins (comma separated) allowed to call the API and open websockets, besides the page's own origin and `PUBLIC_URL` |
 | `COOKIE_SECURE` | `auto` | Session cookie `Secure` + `__Host-` prefix: `auto` (when the request is https), `true`, `false` |
 | `TRUST_PROXY` | `1` (compose files, behind a proxy) / `0` (bare, and plain `docker compose up`: the override publishes the port directly) | Number of reverse proxies in front of the app whose `X-Forwarded-*` headers are trusted. Use `0` if the container is reachable directly |
 | `SHOW_IPS` | `everyone` | Who sees other people's IP addresses: `everyone` / `admins` / `none` |
 | `ALLOW_PRIVATE_FETCH` | `false` (`true` with `AUTH_MODE=none`) | Let the MCP `upload_asset` URL fetch reach private/LAN addresses (loopback and metadata addresses are always blocked) |
-| `ALLOW_GUEST_EDIT_LINKS` | `true` | Reserved for share links (a later release) |
+| `ALLOW_GUEST_EDIT_LINKS` | `true` | Guests of a share link may get the editor role (otherwise editor links need `requireAccount`) |
+| `GUEST_EXPORT` | `true` | Guests of a share link may export (PDF/PNG/SVG/ZIP) |
+| `USERS_CAN_INVITE` | `false` | Non-admin users may create invite links (with `REGISTRATION=invite` or `open`) |
+| `MAX_LINKS_PER_PROJECT` | `20` | Active share links per project |
 | `APP_MEM_LIMIT` | `2g` | Memory limit of the app container |
 | `MINIO_ROOT_USER` | `typstcollab` | MinIO root user (also used as the app's S3 access key by default). **Change it.** |
 | `MINIO_ROOT_PASSWORD` | `change-me-minio-secret` | MinIO root password (min. 8 chars). **Change it before first start.** |
@@ -290,6 +293,7 @@ By default (`AUTH_MODE=accounts`) users sign in; every project has an owner and 
 * **Accounts** are created by admins (`POST /api/admin/users`, or `docker compose exec app bun run admin create-user <name> [--admin]`; a temporary password is printed and must be changed at first sign-in). Passwords: 10+ characters, stored as argon2id hashes; sessions are server-side, 30 days sliding, `HttpOnly` + `SameSite=Lax` cookies; failed sign-ins are rate limited with lockout.
 * **Lost password:** `docker compose exec app bun run admin reset-password <username>` prints a one-time temporary password. `list-users` lists accounts.
 * **Behind a proxy:** keep `TRUST_PROXY=1` (default in the compose files) and set `PUBLIC_URL`; the proxy must pass websockets and `X-Forwarded-For`/`-Proto`/`-Host`. Mutating requests and websocket upgrades from other origins are refused (`ALLOWED_ORIGINS` for exceptions).
+* **Sharing:** owners create share links (`/s/<token>`: viewer, commenter or editor, optional expiry, max uses, "require account", "allow copy") and add members by username; guests get exactly the link's role and never more. Invite links (`/invite/<token>`) create accounts without e-mail; admins control registration, who may invite, guest edit links and guest export in the admin settings. "Copy to my account" clones a project (files and assets only) for owners/admins and for members the owner allowed. See the API appendix in [`docs/AUTH.md`](docs/AUTH.md).
 * **MCP** needs an account session for now (API tokens for agents follow); in `none` mode it stays open.
 * The web UI does not have the sign-in screens yet: until it does, use `AUTH_MODE=none` for the browser (the dev script sets it by default).
 

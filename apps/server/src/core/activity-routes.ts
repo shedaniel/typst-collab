@@ -50,15 +50,20 @@ export function mountActivity(app: Hono, store: ProjectStore, opts: { heartbeatM
         send(`: ${" ".repeat(2048)}\nretry: 3000\n\n`);
         send(`event: ready\ndata: {}\n\n`);
         const unsub = store.subscribeActivity(id, (e: ActivityEvent) => send(`id: ${e.id}\nevent: activity\ndata: ${JSON.stringify(redact(e))}\n\n`));
+        // long-lived stream: stop it when the session was revoked / the user disabled / the link revoked / access to the project was removed
+        const stillAllowed = () => !(auth && auth.mode === "accounts" && !auth.authorize(auth.refresh(principal), "project:read", { projectId: id }).ok);
+        // the page learns why it was cut off: `event: session-ended` with {reason: revoked|expired|disabled|access-lost}, then the stream closes
+        const end = () => { send(`event: session-ended\ndata: ${JSON.stringify({ reason: auth!.endReason(principal) })}\n\n`); cleanup(); };
+        const offAccess = auth?.onAccessChanged(() => { if (!stillAllowed()) end(); });
         const hb = setInterval(() => {
-          // long-lived stream: stop it when the session was revoked / the user disabled / access to the project was removed
-          if (auth && auth.mode === "accounts" && !auth.authorize(auth.refresh(principal), "project:read", { projectId: id }).ok) { cleanup(); return; }
+          if (!stillAllowed()) { end(); return; }
           send(`: hb ${Date.now()}\n\n`);
         }, opts.heartbeatMs ?? HEARTBEAT_MS);
         cleanup = () => {
           if (closed) return;
           closed = true;
           clearInterval(hb);
+          offAccess?.();
           unsub();
           signal.removeEventListener("abort", cleanup);
           try { ctrl.close(); } catch { /* already closed */ }

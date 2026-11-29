@@ -2,10 +2,11 @@ import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { MAX_ASSET_BYTES, MAX_TEXT_BYTES, randomIdentity, type ProjectSummary, type SessionInfo } from "@typst-collab/shared";
 import { authOf } from "../auth";
+import { assertCanCreateProject } from "../auth/limits";
 import type { AppContext } from "../context";
 import type { ProjectStoreImpl } from "./store";
 import { json, serverOf } from "./http";
-import { AssetBlobMissingError, NotFoundError, TooLargeError, ValidationError } from "./errors";
+import { AppError, AssetBlobMissingError, NotFoundError, TooLargeError, ValidationError } from "./errors";
 import { parseZip, exportZip } from "./zip";
 import pkg from "../../package.json";
 import { readFileSync } from "node:fs";
@@ -121,10 +122,12 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
   app.get("/api/templates", (c) => c.json(store.listTemplates()));
   app.post("/api/projects", async (c) => {
     const body = await json(c, z.object({ name: z.string(), templateId: z.string().optional() }));
+    assertCanCreateProject(auth, c.get("principal"), { kind: "create" });
     return c.json(view(c, await store.createProject({ name: body.name, templateId: body.templateId, creator: who(c), ownerId: ownerOf(c) })), 201);
   });
 
   app.post("/api/projects/import", async (c) => {
+    assertCanCreateProject(auth, c.get("principal"), { kind: "import" });
     const type = c.req.header("content-type") ?? "";
     let zip: Uint8Array, name: string | undefined;
     if (type.startsWith("multipart/form-data")) {
@@ -167,6 +170,24 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
     const p = await store.getProject(c.req.param("id"));
     if (!p) throw new NotFoundError("Project not found");
     return c.json(view(c, p));
+  });
+  /** "Copy to my account" (files + assets + main file; no versions, comments, authorship). Owner/admin, or a member whose grant/link allows cloning; guests need an account. */
+  app.post(`${P}/clone`, async (c) => {
+    const id = c.req.param("id");
+    const p = c.get("principal");
+    const source = await store.getProject(id);
+    if (!source) throw new NotFoundError("Project not found");
+    if (accounts) {
+      if (p.kind !== "user") throw new AppError(403, "account_required", "Sign in or register to copy this project to your account.");
+      const allowed = auth.roleOf(p, id)?.role === "owner" || auth.access.memberAllowClone(id, p.userId!);
+      if (!allowed) throw new AppError(403, "clone_not_allowed", "The owner has not allowed copying this project.");
+    }
+    const raw = await c.req.json().catch(() => ({}));
+    const { name } = z.object({ name: z.string().max(120).optional() }).catch({}).parse(raw);
+    assertCanCreateProject(auth, p, { kind: "clone", fileCount: source.fileCount });
+    const { project, skipped } = await core.cloneProject(id, { name: name?.trim() || `${source.name} (copy)`, ownerId: ownerOf(c), creator: who(c) });
+    auth.audit.log({ kind: "project_clone", actorUserId: p.userId, ip: auth.clientIp(c.req.raw, serverOf(c)), target: id, detail: { to: project.id, skipped: skipped.length } });
+    return c.json({ ...view(c, project), skipped }, 201);
   });
   app.patch(P, async (c) => {
     const id = c.req.param("id");

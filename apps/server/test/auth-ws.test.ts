@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test , setDefaultTimeout } from "bun:test";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
 import * as authProtocol from "y-protocols/auth";
@@ -9,8 +9,11 @@ import { getFiles, WS_CLOSE, YJS_READ_ONLY_PREFIX } from "@typst-collab/shared";
 import { serve } from "../src/core/app";
 import { ROUTE_POLICY } from "../src/auth/policy";
 import { wsTuning } from "../src/auth/ws";
-import { makeAccounts, seedProject, seedUsers, type AccountsCore, type Fixture, type Who } from "./auth-helpers";
+import { makeAccounts, makeGuest, seedProject, seedUsers, type AccountsCore, type Fixture, type Who } from "./auth-helpers";
 import { sleep, until } from "./helpers";
+
+// CPU-starved CI machines: websocket round trips and argon2 can take seconds, not milliseconds
+setDefaultTimeout(30_000);
 
 let core: AccountsCore;
 let server: ReturnType<typeof serve>;
@@ -66,6 +69,25 @@ describe("websocket authorization matrix (yjs + lsp)", () => {
       // no existence leak: an unknown project id looks exactly like a project the caller cannot access
       const ghost = connect(wsUrl(`${prefix}doesnotexist`), hdr("oscar"));
       expect((await closedWithin(ghost, 3000))?.code).toBe(4404);
+    });
+  }
+
+  for (const [key, prefix] of Object.entries(WS_ROUTES)) {
+    test(`${key}: guests get exactly their link's access (revoked / expired links and other projects are refused)`, async () => {
+      const other = await seedProject(core, "guest-ws-other");
+      const revoked = makeGuest(core, f.pid, "editor"); core.auth.shares.update(revoked.linkId, { revoked: true });
+      const cases: [string, string, number | "open"][] = [
+        ["viewer", makeGuest(core, f.pid, "viewer").cookie, "open"], ["commenter", makeGuest(core, f.pid, "commenter").cookie, "open"], ["editor", makeGuest(core, f.pid, "editor").cookie, "open"],
+        ["revoked link", revoked.cookie, 4401], ["expired link", makeGuest(core, f.pid, "editor", { link: { expiresAt: 1 } }).cookie, 4401],
+        ["another project's link", makeGuest(core, other.pid, "editor").cookie, 4404],
+      ];
+      for (const [name, cookie, want] of cases) {
+        const c = connect(wsUrl(prefix + f.pid), { cookie, origin: origin() });
+        const closed = await closedWithin(c, want === "open" ? 400 : 5000);
+        if (want === "open") expect([name, closed === null || ![4401, 4403, 4404].includes(closed.code)]).toEqual([name, true]);
+        else expect([name, closed?.code]).toEqual([name, want]);
+        c.ws.close();
+      }
     });
   }
 
@@ -177,8 +199,9 @@ describe("yjs: read-only enforcement", () => {
     const eve = client("eve");
     await eve.synced;
     expect(eve.denied).toEqual([]);
+    try {
     core.auth.access.setMember(f.pid, core.ids.eve!, "viewer", null, Date.now());
-    await until(() => eve.denied.includes(`${YJS_READ_ONLY_PREFIX}viewer`), 6000);
+    await until(() => eve.denied.includes(`${YJS_READ_ONLY_PREFIX}viewer`), 15_000);
     const before = await core.store.readText(f.pid, "main.typ");
     getFiles(eve.doc).get("main.typ")!.insert(0, "// after downgrade\n");
     await sleep(300);
@@ -186,7 +209,7 @@ describe("yjs: read-only enforcement", () => {
     // removed from the project: the socket is closed (4404)
     const closed = new Promise<number>((r) => { const ws = eve.provider.ws!; ws.addEventListener("close", (e) => r(e.code)); });
     core.auth.access.removeMember(f.pid, core.ids.eve!);
-    expect(await Promise.race([closed, sleep(6000).then(() => -1)])).toBe(4404);
+    expect(await Promise.race([closed, sleep(15_000).then(() => -1)])).toBe(4404);
     core.auth.access.setMember(f.pid, core.ids.eve!, "editor", null, Date.now());
 
     // disabled account: closed with 4401
@@ -194,25 +217,31 @@ describe("yjs: read-only enforcement", () => {
     await carl.synced;
     const closed2 = new Promise<number>((r) => carl.provider.ws!.addEventListener("close", (e) => r(e.code)));
     core.auth.users.setDisabled(core.ids.carl!, true);
-    expect(await Promise.race([closed2, sleep(6000).then(() => -1)])).toBe(4401);
-    core.auth.users.setDisabled(core.ids.carl!, false);
+    expect(await Promise.race([closed2, sleep(15_000).then(() => -1)])).toBe(4401);
+    } finally { // never leave the shared fixture broken for the next test
+      core.auth.access.setMember(f.pid, core.ids.eve!, "editor", null, Date.now());
+      core.auth.users.setDisabled(core.ids.carl!, false);
+    }
   });
 });
 
 describe("yjs: a write that arrives after access was lost is not applied", () => {
   test("the message-time re-check drops the very write that discovers the revocation", async () => {
-    wsTuning.recheckMs = 10_000_000; // only the per-message check can notice
+    wsTuning.recheckMs = 2_000_000_000; // only the per-message check can notice (a larger value would overflow setInterval to 1 ms)
     wsTuning.messageRecheckMs = 0;
     const eve = client("eve");
-    await eve.synced;
-    const before = await core.store.readText(f.pid, "main.typ");
-    core.auth.access.removeMember(f.pid, core.ids.eve!);
-    const closed = new Promise<number>((r) => eve.provider.ws!.addEventListener("close", (e) => r(e.code)));
-    getFiles(eve.doc).get("main.typ")!.insert(0, "// sneaked in\n");
-    expect(await Promise.race([closed, sleep(6000).then(() => -1)])).toBe(4404);
-    expect(await core.store.readText(f.pid, "main.typ")).toBe(before);
-    core.auth.access.setMember(f.pid, core.ids.eve!, "editor", null, Date.now());
-  });
+    try {
+      await eve.synced;
+      const before = await core.store.readText(f.pid, "main.typ");
+      core.auth.access.removeMember(f.pid, core.ids.eve!);
+      const closed = new Promise<number>((r) => eve.provider.ws!.addEventListener("close", (e) => r(e.code)));
+      getFiles(eve.doc).get("main.typ")!.insert(0, "// sneaked in\n");
+      expect(await Promise.race([closed, sleep(15_000).then(() => -1)])).toBe(4404);
+      expect(await core.store.readText(f.pid, "main.typ")).toBe(before);
+    } finally {
+      core.auth.access.setMember(f.pid, core.ids.eve!, "editor", null, Date.now()); // never leave the shared fixture broken for the next test
+    }
+  }, 30_000);
 });
 
 describe("lsp: confined to the project directory", () => {

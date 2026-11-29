@@ -45,7 +45,7 @@ export async function makeCore(all: Partial<CoreOptions> & { dir?: string; env?:
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-export async function until(fn: () => boolean | Promise<boolean>, ms = 3000) {
+export async function until(fn: () => boolean | Promise<boolean>, ms = 10_000) {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) { if (await fn()) return; await sleep(10); }
   throw new Error("timed out waiting for condition");

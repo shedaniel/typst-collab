@@ -4,7 +4,7 @@ import * as Y from "yjs";
 import {
   DEFAULT_MAIN_FILE, MAX_ASSET_BYTES, MAX_TEXT_BYTES, TEXT_EXTENSIONS, getAssets, getDirs, getFiles, getMainFile, getMeta, getThreads,
   guessMime, isTextPath, isTypstPath, normalizePath, readThread, resolveAnchor,
-  createThread as createThreadIn, addThreadMessage, setThreadResolved, acceptSuggestion as acceptSuggestionIn, captureThreadRanges, retargetThreads,
+  createThread as createThreadIn, addThreadMessage, editThreadMessage as editThreadMessageIn, deleteThread as deleteThreadIn, setThreadResolved, acceptSuggestion as acceptSuggestionIn, captureThreadRanges, retargetThreads,
   isAnchorLost, setThreadAnchor, revertChanges,
   type AgentChange, type AgentSessionSummary,
   type ActivityEvent, type AssetMeta, type ClientIdentity, type CommentThread, type ProjectSummary, type SuggestionPayload, type TemplateSummary,
@@ -251,6 +251,39 @@ export class ProjectStoreImpl implements ProjectStore {
     this.docs.flushMeta();
     this.activity.record({ projectId: id, kind: "create", actor: input.creator ?? null, detail: `created the project${input.templateId && input.templateId !== "blank" ? ` from template “${tpl.summary.name}”` : ""}`, at: now });
     return this.repo.get(id)!;
+  }
+
+  /**
+   * "Copy to my account": a new project with the current files, assets (re-uploaded under the new project's content-addressed keys, so
+   * blob GC of either project stays independent), empty directories and main file. Versions, comments, authorship, activity and agent
+   * logs are NOT copied. Assets whose blob is missing in storage are skipped and reported.
+   */
+  async cloneProject(sourceId: string, input: { name: string; ownerId?: string | null; creator?: ClientIdentity }): Promise<{ project: ProjectSummary; skipped: string[] }> {
+    this.requireProject(sourceId);
+    const all = await this.readAll(sourceId);
+    const dirs = (await this.tree(sourceId)).filter((e) => e.type === "dir").map((e) => e.path);
+    const project = await this.createProject({ name: input.name, templateId: "blank", creator: input.creator, ownerId: input.ownerId });
+    const skipped: string[] = [];
+    try {
+      await this.withoutActivity(project.id, async () => {
+        for (const [path, text] of Object.entries(all.files)) await this.writeText(project.id, path, text, input.creator);
+        if (!(project.mainFile in all.files)) await this.remove(project.id, project.mainFile, input.creator); // the blank template's main.typ
+        for (const d of dirs) await this.createDir(project.id, d).catch(() => {});
+        const assets = Object.entries(all.assets);
+        for (let i = 0; i < assets.length; i += 4) {
+          await Promise.all(assets.slice(i, i + 4).map(async ([path, meta]) => {
+            const bytes = await this.getAssetBytes(sourceId, path);
+            if (!bytes) { skipped.push(path); return; }
+            await this.putAsset(project.id, path, bytes, meta.mime, input.creator);
+          }));
+        }
+      });
+      if (all.mainFile in all.files) await this.setMainFile(project.id, all.mainFile);
+    } catch (e) {
+      await this.deleteProject(project.id).catch(() => {});
+      throw e;
+    }
+    return { project: (await this.getProject(project.id))!, skipped };
   }
 
   async renameProject(id: string, name: string) {
@@ -690,6 +723,36 @@ export class ProjectStoreImpl implements ProjectStore {
       const m = this.thread(l, threadId);
       this.docs.transact(l, "server", actor, () => addThreadMessage(l.doc, threadId, actor, body));
       return this.threadInfo(l, readThread(threadId, m));
+    });
+  }
+
+  /** Replace the text of one message of a thread (sets `editedAt`). Authorization (own message only) is the caller's job. */
+  async editThreadMessage(projectId: string, threadId: string, messageId: string, text: string, actor: ClientIdentity): Promise<ThreadInfo> {
+    const body = this.commentText(text, true)!;
+    return this.with(projectId, (l) => {
+      const m = this.thread(l, threadId);
+      if (!this.docs.transact(l, "server", actor, () => editThreadMessageIn(l.doc, threadId, messageId, body))) throw new NotFoundError(`Message ${messageId} not found`);
+      return this.threadInfo(l, readThread(threadId, m));
+    });
+  }
+
+  /** Remove one reply of a thread (never the root message: delete the thread instead). */
+  async deleteThreadMessage(projectId: string, threadId: string, messageId: string, actor: ClientIdentity): Promise<ThreadInfo> {
+    return this.with(projectId, (l) => {
+      const m = this.thread(l, threadId);
+      const msgs = m.get("messages") as Y.Array<{ id: string }> | undefined;
+      const i = msgs?.toArray().findIndex((x) => x.id === messageId) ?? -1;
+      if (!msgs || i < 0) throw new NotFoundError(`Message ${messageId} not found`);
+      this.docs.transact(l, "server", actor, () => msgs.delete(i, 1));
+      return this.threadInfo(l, readThread(threadId, m));
+    });
+  }
+
+  /** Remove a whole thread with its messages. */
+  async deleteThread(projectId: string, threadId: string, actor: ClientIdentity): Promise<void> {
+    this.with(projectId, (l) => {
+      this.thread(l, threadId);
+      this.docs.transact(l, "server", actor, () => deleteThreadIn(l.doc, threadId));
     });
   }
 

@@ -19,6 +19,7 @@ export interface AuthorizeDeps {
 const deny = (status: 401 | 403 | 404, code: string, message: string): Decision => ({ ok: false, status, code, message });
 
 export const UNAUTHENTICATED = deny(401, "unauthenticated", "Sign in to continue.");
+export const GUEST_FORBIDDEN = deny(403, "guest_forbidden", "Sign in with an account to do that.");
 
 /**
  * THE decision point. Every REST route, websocket, SSE stream and MCP call goes through here (directly or via the route guard);
@@ -27,14 +28,18 @@ export const UNAUTHENTICATED = deny(401, "unauthenticated", "Sign in to continue
  * Order: mode -> restriction (setup / forced password change) -> authentication -> project role.
  * A project the caller has no role on is reported as 404 (its existence is not revealed); an insufficient role is 403.
  */
-export function authorize(deps: AuthorizeDeps, principal: Principal, action: Action, resource: Resource = {}, opts: { allowRestricted?: boolean } = {}): Decision {
+export function authorize(deps: AuthorizeDeps, principal: Principal, action: Action, resource: Resource = {}, opts: { allowRestricted?: boolean; allowGuest?: boolean } = {}): Decision {
   if (deps.mode === "none") return { ok: true, role: "owner" };
   if (principal.restricted && !opts.allowRestricted) {
     return principal.restricted === "setup_required"
       ? deny(403, "setup_required", "This instance is not set up yet: sign in as the administrator and choose a new password.")
       : deny(403, "password_change_required", "You must choose a new password before continuing.");
   }
-  if (principal.kind !== "user") return UNAUTHENTICATED;
+  if (principal.kind === "guest") {
+    // share-link guests: exactly the link's role on its project; no account-level actions unless a route opts in
+    if (action === "authenticated") return opts.allowGuest ? { ok: true } : GUEST_FORBIDDEN;
+    if (action === "project:create" || action === "admin") return GUEST_FORBIDDEN;
+  } else if (principal.kind !== "user") return UNAUTHENTICATED;
   switch (action) {
     case "authenticated":
     case "project:create":

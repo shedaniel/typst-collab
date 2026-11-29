@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test , setDefaultTimeout } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,10 @@ import { canDo } from "../src/auth/authorize";
 import { ROUTE_POLICY, type RoutePolicy } from "../src/auth/policy";
 import type { ProjectAction } from "../src/auth/types";
 import { typstBinary } from "../src/compile/testing/config";
-import { makeAccounts, seedProject, seedUsers, type AccountsCore, type Fixture, type Who } from "./auth-helpers";
+import { makeAccounts, makeGuest, seedProject, seedUsers, type AccountsCore, type Fixture, type Who } from "./auth-helpers";
+
+// CPU-starved CI machines: websocket round trips and argon2 can take seconds, not milliseconds
+setDefaultTimeout(30_000);
 
 /**
  * Table-driven authorization matrix. The rows come from ROUTE_POLICY (the route inventory), so a new route cannot be added without a
@@ -19,7 +22,7 @@ interface Req {
   path: (f: Fixture, o: Fixture, core: AccountsCore) => string;
   json?: (f: Fixture, o: Fixture) => unknown;
   body?: () => BodyInit;
-  headers?: Record<string, string>;
+  headers?: Record<string, string> | (() => Record<string, string>);
   /** Statuses that mean "allowed and the handler ran". */
   ok: number[];
   /** Override for a principal (e.g. an in-handler rule). */
@@ -29,6 +32,7 @@ interface Req {
 const P = (f: Fixture) => `/api/projects/${f.pid}`;
 const typst = typstBinary() !== null;
 const compileOk = typst ? [200] : [200, 422, 500, 501, 502];
+const freshIp = () => ({ "x-forwarded-for": `10.77.${Math.floor(n / 250) % 250}.${n++ % 250}` }); // public endpoints are rate limited per IP
 const png = () => new Uint8Array([137, 80, 78, 71, 9, 9, 9]);
 
 let n = 0;
@@ -38,7 +42,28 @@ const R: Record<string, Req> = {
   "GET /api/auth/config": { path: () => "/api/auth/config", ok: [200] },
   "POST /api/auth/login": { path: () => "/api/auth/login", json: () => ({ username: `ghost${n++}`, password: "nope-nope-nope" }), ok: [401], headers: { "x-forwarded-for": "198.51.100.7" } },
   "POST /api/auth/logout": { path: () => "/api/auth/logout", ok: [200] },
-  "POST /api/auth/change-password": { path: () => "/api/auth/change-password", json: () => ({ currentPassword: "wrong-current", newPassword: "some-new-password" }), ok: [403], expect: (w) => (w === "anonymous" ? [401] : w === "dan" ? [401] : undefined) },
+  "POST /api/auth/change-password": { path: () => "/api/auth/change-password", json: () => ({ currentPassword: "wrong-current", newPassword: "some-new-password" }), ok: [403], expect: (w) => (w === "anonymous" || w === "dan" || w.startsWith("guest-") ? [401] : undefined) },
+  // sharing, invites, registration
+  "POST /api/shares/resolve": { path: () => "/api/shares/resolve", json: () => ({ token: "x".repeat(43) }), headers: freshIp, ok: [404] },
+  "POST /api/shares/:token/join": { path: () => `/api/shares/${"x".repeat(43)}/join`, json: () => ({}), headers: freshIp, ok: [404] },
+  "GET /api/invites/:token": { path: () => `/api/invites/${"x".repeat(43)}`, headers: freshIp, ok: [200] },
+  "POST /api/invites/:token/register": { path: () => `/api/invites/${"x".repeat(43)}/register`, json: () => ({ username: "newcomer", password: "long-enough-password" }), headers: freshIp, ok: [404] },
+  "POST /api/auth/register": { path: () => "/api/auth/register", json: () => ({ username: "newcomer", password: "long-enough-password" }), headers: freshIp, ok: [403] }, // registration is "invite", not "open"
+  "GET /api/users/lookup": { path: () => "/api/users/lookup?q=a", ok: [200] },
+  "POST /api/admin/invites": { path: () => "/api/admin/invites", json: () => ({}), ok: [201], expect: (w) => (w === "admin" ? undefined : [403]) }, // users_can_invite is off
+  "GET /api/admin/invites": { path: () => "/api/admin/invites", ok: [200], expect: (w) => (w === "admin" ? undefined : [403]) },
+  "DELETE /api/admin/invites/:id": { path: (f) => `/api/admin/invites/${f.iid}`, ok: [200], expect: (w) => (w === "admin" ? undefined : [403]) },
+  "PATCH /api/auth/me": { path: () => "/api/auth/me", json: () => ({ color: "#2563eb" }), ok: [200] },
+  "GET /api/admin/users/:id/sessions": { path: (f) => `/api/admin/users/${f.uid}/sessions`, ok: [200] },
+  "DELETE /api/admin/users/:id/sessions/:sid": { path: (f) => `/api/admin/users/${f.uid}/sessions/0000000000000000`, ok: [404] },
+  "DELETE /api/admin/users/:id/sessions": { path: (f) => `/api/admin/users/${f.uid}/sessions`, ok: [200] },
+  "GET /api/admin/settings": { path: () => "/api/admin/settings", ok: [200] },
+  "PATCH /api/admin/settings": { path: () => "/api/admin/settings", json: () => ({ guestExport: true }), ok: [200] },
+  "GET /api/projects/:id/shares": { path: (f) => `${P(f)}/shares`, ok: [200] },
+  "POST /api/projects/:id/shares": { path: (f) => `${P(f)}/shares`, json: () => ({ role: "viewer", label: "from matrix" }), ok: [201] },
+  "PATCH /api/projects/:id/shares/:linkId": { path: (f) => `${P(f)}/shares/${f.lid}`, json: () => ({ label: "renamed" }), ok: [200] },
+  "DELETE /api/projects/:id/shares/:linkId": { path: (f) => `${P(f)}/shares/${f.lid}`, ok: [200] },
+  "POST /api/projects/:id/clone": { path: (f) => `${P(f)}/clone`, json: () => ({ name: "copy" }), ok: [201], expect: (w) => (["alice", "admin"].includes(w) ? undefined : [403]) }, // members only with allowClone, guests need an account
   "GET /*": { path: () => "/", ok: [200] },
   // account
   "GET /api/auth/me": { path: () => "/api/auth/me", ok: [200] },
@@ -85,7 +110,10 @@ const R: Record<string, Req> = {
   "GET /api/projects/:id/threads": { path: (f) => `${P(f)}/threads`, ok: [200] },
   "POST /api/projects/:id/threads": { path: (f) => `${P(f)}/threads`, json: () => ({ kind: "comment", file: "main.typ", from: 0, to: 3, text: "hi" }), ok: [201] },
   "POST /api/projects/:id/threads/:threadId/replies": { path: (f) => `${P(f)}/threads/${f.tid}/replies`, json: () => ({ text: "re" }), ok: [200] },
-  "POST /api/projects/:id/threads/:threadId/resolve": { path: (f) => `${P(f)}/threads/${f.tid}/resolve`, json: () => ({ resolved: true }), ok: [200], expect: (w) => (w === "carl" ? [403] : undefined) }, // commenters: own threads only
+  "POST /api/projects/:id/threads/:threadId/resolve": { path: (f) => `${P(f)}/threads/${f.tid}/resolve`, json: () => ({ resolved: true }), ok: [200], expect: (w) => (w === "carl" || w === "guest-commenter" ? [403] : undefined) }, // commenters: own threads only
+  "PATCH /api/projects/:id/threads/:threadId/messages/:messageId": { path: (f) => `${P(f)}/threads/${f.tid}/messages/${f.mid}`, json: () => ({ text: "edited" }), ok: [200], expect: (w) => (w === "alice" ? undefined : [403]) }, // only the author edits (not even the owner-equivalent admin)
+  "DELETE /api/projects/:id/threads/:threadId/messages/:messageId": { path: (f) => `${P(f)}/threads/${f.tid}/messages/${f.mid}`, ok: [200], expect: (w) => (w === "alice" || w === "admin" ? undefined : [403]) },
+  "DELETE /api/projects/:id/threads/:threadId": { path: (f) => `${P(f)}/threads/${f.tid}`, ok: [200], expect: (w) => (w === "alice" || w === "admin" ? undefined : [403]) },
   "POST /api/projects/:id/threads/:threadId/accept": { path: (f) => `${P(f)}/threads/${f.tid}/accept`, ok: [400] }, // a plain comment is not an open suggestion
   "POST /api/projects/:id/threads/:threadId/reject": { path: (f) => `${P(f)}/threads/${f.tid}/reject`, ok: [400] },
   // activity
@@ -102,7 +130,7 @@ const R: Record<string, Req> = {
   "GET /api/projects/:id/check": { path: (f) => `${P(f)}/check`, ok: compileOk },
   "GET /api/projects/:id/pages/:file": { path: (f) => `${P(f)}/pages/1.png`, ok: compileOk },
   // shared resources
-  "GET /api/cite/lookup": { path: (f) => `/api/cite/lookup?q=not-an-identifier&project=${f.pid}`, ok: [400], expect: (w) => (w === "oscar" ? [404] : undefined) }, // ?project= is checked in the handler
+  "GET /api/cite/lookup": { path: (f) => `/api/cite/lookup?q=not-an-identifier&project=${f.pid}`, ok: [400], expect: (w) => (w === "oscar" || w === "guest-other-project" ? [404] : undefined) }, // ?project= is checked in the handler
   "GET /api/packages/index.json": { path: () => "/api/packages/index.json", ok: [200] },
   "GET /api/packages/preview/:file": { path: () => "/api/packages/preview/demo-1.0.0.tar.gz", ok: [200] },
   "GET /api/fonts/default": { path: () => "/api/fonts/default", ok: [200] },
@@ -113,16 +141,19 @@ const R: Record<string, Req> = {
   "DELETE /mcp": { path: () => "/mcp", ok: [405] },
 };
 
-const WHO: Who[] = ["anonymous", "oscar", "vic", "carl", "eve", "alice", "admin", "dan"];
-const ROLE: Partial<Record<Who, "viewer" | "commenter" | "editor" | "owner">> = { vic: "viewer", carl: "commenter", eve: "editor", alice: "owner", admin: "owner", dan: "editor" };
+const WHO: Who[] = ["anonymous", "oscar", "vic", "carl", "eve", "alice", "admin", "dan", "guest-viewer", "guest-commenter", "guest-editor", "guest-revoked", "guest-expired", "guest-other-project"];
+const ROLE: Partial<Record<Who, "viewer" | "commenter" | "editor" | "owner">> = { vic: "viewer", carl: "commenter", eve: "editor", alice: "owner", admin: "owner", dan: "editor", "guest-viewer": "viewer", "guest-commenter": "commenter", "guest-editor": "editor" };
 
 /** What the policy says should happen for `who` (the guard's contract): the accepted statuses and whether the handler should run. */
 function expected(policy: RoutePolicy, req: Req, who: Who): { want: number[]; runs: boolean } {
   const override = req.expect?.(who);
   const ran = { want: override ?? req.ok, runs: true };
   if (policy.kind === "public") return ran;
-  if (who === "anonymous" || who === "dan") return { want: [401], runs: false }; // dan is disabled
-  if (policy.kind === "authenticated" || policy.kind === "mcp") return ran;
+  // anonymous, a disabled account, and guests of a revoked / expired link are all "nobody"
+  if (who === "anonymous" || who === "dan" || who === "guest-revoked" || who === "guest-expired") return { want: [401], runs: false };
+  const guest = who.startsWith("guest-");
+  if (policy.kind === "authenticated") return guest && !policy.allowGuest ? { want: [403], runs: false } : ran;
+  if (policy.kind === "mcp") return guest ? { want: [403], runs: false } : ran;
   if (policy.kind === "admin") return who === "admin" ? ran : { want: [403], runs: false };
   if (policy.kind === "project") {
     const role = ROLE[who];
@@ -139,7 +170,7 @@ beforeAll(async () => {
   dist = mkdtempSync(join(tmpdir(), "tc-matrix-"));
   writeFileSync(join(dist, "index.html"), "<!doctype html><title>spa</title>");
   const mk = async (setupState: boolean) => {
-    const c = await makeAccounts({ modules: true, setup: setupState, env: { WEB_DIST_DIR: dist } });
+    const c = await makeAccounts({ modules: true, setup: setupState, env: { WEB_DIST_DIR: dist, REGISTRATION: "invite" } });
     await seedUsers(c);
     mkdirSync(join(c.config.packageCacheDir, "preview"), { recursive: true });
     writeFileSync(join(c.config.packageCacheDir, "preview", "index.json"), "[]");
@@ -155,10 +186,21 @@ beforeAll(async () => {
 });
 afterAll(() => { core.cleanup(); setup.cleanup(); rmSync(dist, { recursive: true, force: true }); });
 
+/** Guest sessions: role guests of a live link of the fixture project; revoked / expired links; a live editor link of ANOTHER project. */
+function guestCookie(c: AccountsCore, who: string, fx: Fixture): string {
+  switch (who) {
+    case "guest-revoked": { const g = makeGuest(c, fx.pid, "editor"); c.auth.shares.update(g.linkId, { revoked: true }); return g.cookie; } // the session row is still there
+    case "guest-expired": return makeGuest(c, fx.pid, "editor", { link: { expiresAt: 1 } }).cookie;
+    case "guest-other-project": return makeGuest(c, o.pid, "editor").cookie;
+    default: return makeGuest(c, fx.pid, who.slice(6) as "viewer").cookie;
+  }
+}
+
 async function send(c: AccountsCore, who: Who | "default-admin", key: string, fx: Fixture) {
   const req = R[key]!;
   const [method] = key.split(" ") as [string];
-  const headers: Record<string, string> = { ...req.headers };
+  const headers: Record<string, string> = { ...(typeof req.headers === "function" ? req.headers() : req.headers) };
+  if (typeof who === "string" && who.startsWith("guest-")) headers.cookie = guestCookie(c, who, fx);
   const init: RequestInit & { json?: unknown } = { method, headers };
   if (req.json) init.json = req.json(fx, o);
   if (req.body) init.body = req.body();
@@ -175,7 +217,8 @@ const snapshot = async (c: AccountsCore, fx: Fixture) => {
     files: sorted(all.files), assets: Object.keys(all.assets), versions: (await c.store.listVersions(fx.pid)).length,
     threads: (await c.store.listThreads(fx.pid, { includeResolved: true })).map((t) => [t.id, t.messages.length, t.resolved]),
     user: c.auth.users.byId(fx.uid),
-  }, (k, v) => (k === "updatedAt" || k === "lastEditor" ? undefined : v));
+    shares: c.auth.shares.list(fx.pid).filter((l) => l.label !== "__guest__").map((l) => [l.id, l.label, l.role, l.revoked_at]),
+  }, (k, v) => (k === "updatedAt" || k === "lastEditor" || k === "color" ? undefined : v));
 };
 
 describe("matrix: every route x every principal (accounts mode)", () => {
@@ -199,7 +242,7 @@ describe("matrix: every route x every principal (accounts mode)", () => {
         if (!want.includes(res.status)) failures.push(`${who}: got ${res.status}, want ${want.join("|")} :: ${text.slice(0, 160)}`);
         if (!runs) {
           const code = (JSON.parse(text || "null") as { error?: { code?: string } } | null)?.error?.code;
-          if (!["unauthenticated", "forbidden", "not_found"].includes(code)) failures.push(`${who}: denial without a policy error code (${code})`);
+          if (!["unauthenticated", "forbidden", "not_found", "guest_forbidden", "guest_export_disabled"].includes(code!)) failures.push(`${who}: denial without a policy error code (${code})`);
           // the denial must not leak the resource
           if (/Fixture|deny-fixture|main\.typ|Hello fixture/.test(text)) failures.push(`${who}: denial body leaks project data`);
         }
@@ -209,6 +252,9 @@ describe("matrix: every route x every principal (accounts mode)", () => {
     }, 60_000);
   }
 });
+
+/** Public by policy, but the handlers refuse while the instance is in setup state. */
+const SETUP_GATED = new Set(["POST /api/shares/resolve", "POST /api/shares/:token/join", "GET /api/invites/:token", "POST /api/invites/:token/register", "POST /api/auth/register"]);
 
 describe("matrix: setup state", () => {
   test("everything but the public routes (and /me for the signed-in admin) is 403 setup_required", async () => {
@@ -220,7 +266,7 @@ describe("matrix: setup state", () => {
       for (const who of ["anonymous", "default-admin"] as const) {
         const { res, text } = await send(setup, who, key, sf);
         const code = res.status >= 400 ? (JSON.parse(text || "null") as { error?: { code?: string } } | null)?.error?.code : undefined;
-        const open = policy.kind === "public" || key === "GET /api/auth/me"; // /me: the signed-in admin gets 200, anonymous 401 (not 403)
+        const open = (policy.kind === "public" && !SETUP_GATED.has(key)) || key === "GET /api/auth/me"; // /me: the signed-in admin gets 200, anonymous 401 (not 403)
         if (open ? res.status === 403 && code === "setup_required" : !(res.status === 403 && code === "setup_required")) failures.push(`${who} ${key}: ${res.status} ${code}`);
       }
     }

@@ -3,6 +3,15 @@ import type { MemberRole, ProjectMember, ProjectMembers, ProjectRole } from "@ty
 import { toUserRef, type UserRow } from "./users";
 import type { Principal } from "./types";
 
+/** Did `p` start the thread (author stamped by the server: `authorId`, or the account id of older threads)? */
+export function sameAuthor(author: { userId?: string; authorId?: string; sessionId?: string; guest?: boolean }, p: Principal): boolean {
+  // guests: bound to the guest SESSION (a display name is not an identity: a second guest may pick the same name, and renaming must not orphan comments)
+  if (p.kind === "guest") return !!author.sessionId && author.sessionId === p.identity.sessionId;
+  if (author.guest) return false;
+  if (author.authorId && p.identity.authorId) return author.authorId === p.identity.authorId;
+  return !!author.userId && author.userId === p.userId;
+}
+
 export interface RoleInfo { role: ProjectRole; viaAdmin: boolean }
 
 /** Ownership and membership (`projects.owner_id`, `project_members`) and the role resolver. */
@@ -24,6 +33,7 @@ export class ProjectAccessRepo {
    * every project (`viaAdmin` when they are neither owner nor member). Guests and tokens do not resolve yet (P2/P4): no access.
    */
   projectRole(p: Principal, projectId: string): RoleInfo | null {
+    if (p.kind === "guest") return p.linkProjectId === projectId && p.linkRole ? { role: p.linkRole, viaAdmin: false } : null; // exactly the link's role
     if (p.kind !== "user" || !p.userId) return null;
     const owner = this.ownerOf(projectId);
     if (owner === undefined) return p.isAdmin ? { role: "owner", viaAdmin: true } : null;
@@ -36,6 +46,10 @@ export class ProjectAccessRepo {
   /** Roles on every project the user can see (admins: all, as owner-equivalent). */
   accessible(p: Principal): Map<string, RoleInfo & { ownerId: string | null }> {
     const out = new Map<string, RoleInfo & { ownerId: string | null }>();
+    if (p.kind === "guest") {
+      if (p.linkProjectId && p.linkRole) out.set(p.linkProjectId, { role: p.linkRole, viaAdmin: false, ownerId: this.ownerOf(p.linkProjectId) ?? null });
+      return out;
+    }
     if (p.kind !== "user" || !p.userId) return out;
     const members = new Map(this.db.query<{ project_id: string; role: MemberRole }, [string]>("SELECT project_id, role FROM project_members WHERE user_id = ?").all(p.userId).map((r) => [r.project_id, r.role]));
     for (const r of this.db.query<{ id: string; owner_id: string | null }, []>("SELECT id, owner_id FROM projects").all()) {
@@ -50,18 +64,22 @@ export class ProjectAccessRepo {
     const ownerId = this.ownerOf(projectId);
     const user = (id: string) => this.db.query<UserRow, [string]>("SELECT * FROM users WHERE id = ?").get(id);
     const owner = ownerId ? user(ownerId) : null;
-    const rows = this.db.query<UserRow & { m_role: MemberRole; added_by: string | null; m_created: number }, [string]>(
-      "SELECT u.*, m.role AS m_role, m.added_by AS added_by, m.created_at AS m_created FROM project_members m JOIN users u ON u.id = m.user_id WHERE m.project_id = ? ORDER BY m.created_at, u.username",
+    const rows = this.db.query<UserRow & { m_role: MemberRole; added_by: string | null; m_created: number; m_clone: number }, [string]>(
+      "SELECT u.*, m.role AS m_role, m.added_by AS added_by, m.created_at AS m_created, m.allow_clone AS m_clone FROM project_members m JOIN users u ON u.id = m.user_id WHERE m.project_id = ? ORDER BY m.created_at, u.username",
     ).all(projectId);
     return {
       owner: owner ? toUserRef(owner) : null,
-      members: rows.map((r): ProjectMember => ({ ...toUserRef(r), role: r.m_role, addedBy: r.added_by, createdAt: r.m_created })),
+      members: rows.map((r): ProjectMember => ({ ...toUserRef(r), role: r.m_role, allowClone: r.m_clone === 1, addedBy: r.added_by, createdAt: r.m_created })),
     };
   }
 
-  setMember(projectId: string, userId: string, role: MemberRole, addedBy: string | null, now: number) {
-    this.db.query("INSERT INTO project_members (project_id, user_id, role, added_by, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(project_id, user_id) DO UPDATE SET role = excluded.role")
-      .run(projectId, userId, role, addedBy, now);
+  /** `allowClone` undefined keeps the stored flag (new rows: false). */
+  setMember(projectId: string, userId: string, role: MemberRole, addedBy: string | null, now: number, allowClone?: boolean) {
+    this.db.query("INSERT INTO project_members (project_id, user_id, role, added_by, created_at, allow_clone) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(project_id, user_id) DO UPDATE SET role = excluded.role, allow_clone = CASE WHEN ? THEN excluded.allow_clone ELSE allow_clone END")
+      .run(projectId, userId, role, addedBy, now, allowClone ? 1 : 0, allowClone === undefined ? 0 : 1);
+  }
+  memberAllowClone(projectId: string, userId: string): boolean {
+    return this.db.query<{ allow_clone: number }, [string, string]>("SELECT allow_clone FROM project_members WHERE project_id = ? AND user_id = ?").get(projectId, userId)?.allow_clone === 1;
   }
   removeMember(projectId: string, userId: string): boolean {
     return this.db.query("DELETE FROM project_members WHERE project_id = ? AND user_id = ?").run(projectId, userId).changes > 0;

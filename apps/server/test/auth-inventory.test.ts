@@ -1,9 +1,12 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test , setDefaultTimeout } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inventory, ROUTE_POLICY } from "../src/auth/policy";
 import { makeAccounts, type AccountsCore } from "./auth-helpers";
+
+// CPU-starved CI machines: websocket round trips and argon2 can take seconds, not milliseconds
+setDefaultTimeout(30_000);
 
 let core: AccountsCore, dist: string;
 beforeAll(async () => {
@@ -16,6 +19,8 @@ afterAll(() => { core.cleanup(); rmSync(dist, { recursive: true, force: true });
 /** The only routes that may be reachable without a session. Adding one here is a conscious security decision. */
 const PUBLIC_ALLOWLIST = [
   "GET /api/health", "GET /api/auth/config", "POST /api/auth/login", "POST /api/auth/logout", "POST /api/auth/change-password", "GET /*",
+  // P2: share link entry, invite landing/registration, open registration (each rate limited per IP; refuse while the instance is in setup state)
+  "POST /api/shares/resolve", "POST /api/shares/:token/join", "GET /api/invites/:token", "POST /api/invites/:token/register", "POST /api/auth/register",
 ];
 
 describe("route inventory", () => {

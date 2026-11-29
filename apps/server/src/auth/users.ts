@@ -45,6 +45,11 @@ export class UsersRepo {
   enabledAdmins = () => this.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND disabled = 0").get()!.n;
   setRole(id: string, role: InstanceRole) { this.db.query("UPDATE users SET role = ? WHERE id = ?").run(role, id); }
   setDisplayName(id: string, name: string) { this.db.query("UPDATE users SET display_name = ? WHERE id = ?").run(name, id); }
+  setProfile(id: string, p: { displayName?: string; icon?: string; color?: string }) {
+    if (p.displayName !== undefined) this.db.query("UPDATE users SET display_name = ? WHERE id = ?").run(p.displayName, id);
+    if (p.icon !== undefined) this.db.query("UPDATE users SET icon = ? WHERE id = ?").run(p.icon, id);
+    if (p.color !== undefined) this.db.query("UPDATE users SET color = ? WHERE id = ?").run(p.color, id);
+  }
   setLimits(id: string, l: { storageQuotaBytes?: number | null; maxProjects?: number | null }) {
     if (l.storageQuotaBytes !== undefined) this.db.query("UPDATE users SET storage_quota_bytes = ? WHERE id = ?").run(l.storageQuotaBytes, id);
     if (l.maxProjects !== undefined) this.db.query("UPDATE users SET max_projects = ? WHERE id = ?").run(l.maxProjects, id);
@@ -56,6 +61,14 @@ export class UsersRepo {
       this.db.query("DELETE FROM project_members WHERE user_id = ? AND project_id IN (SELECT id FROM projects WHERE owner_id = ?)").run(to, from);
       return this.db.query("UPDATE projects SET owner_id = ? WHERE owner_id = ?").run(to, from).changes;
     })();
+  }
+
+  /** Prefix search (username, display name or a word of it) over enabled accounts, for the "add people" box. */
+  search(q: string, exceptId: string | null, limit = 10): UserRow[] {
+    const esc = q.toLowerCase().replace(/[\\%_]/g, (m) => `\\${m}`);
+    return this.db.query<UserRow, [string | null, string, string, string, string, number]>(
+      "SELECT * FROM users WHERE disabled = 0 AND (? IS NULL OR id != ?) AND (lower(username) LIKE ? ESCAPE '\\' OR lower(display_name) LIKE ? ESCAPE '\\' OR lower(display_name) LIKE ? ESCAPE '\\') ORDER BY username LIMIT ?",
+    ).all(exceptId, exceptId ?? "", `${esc}%`, `${esc}%`, `% ${esc}%`, limit) as UserRow[];
   }
 
   /** The earliest-created enabled admin (owner of ownerless projects). */

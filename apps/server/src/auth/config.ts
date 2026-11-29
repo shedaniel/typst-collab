@@ -8,6 +8,13 @@ const oneOf = <T extends string>(name: string, v: string | undefined, allowed: r
   return x;
 };
 
+const posInt = (name: string, v: string | undefined, d: number) => {
+  if (v === undefined || v === "") return d;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > 10_000) throw new Error(`Invalid ${name}: ${v}`);
+  return n;
+};
+
 export const USERNAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$/;
 
 export function loadAuthConfig(env: Record<string, string | undefined>): AuthConfig {
@@ -30,6 +37,9 @@ export function loadAuthConfig(env: Record<string, string | undefined>): AuthCon
     showIps: oneOf("SHOW_IPS", env.SHOW_IPS, ["everyone", "admins", "none"] as const, "everyone"),
     allowPrivateFetch: bool(env.ALLOW_PRIVATE_FETCH, mode === "none"),
     allowGuestEditLinks: bool(env.ALLOW_GUEST_EDIT_LINKS, true),
+    guestExport: bool(env.GUEST_EXPORT, true),
+    usersCanInvite: bool(env.USERS_CAN_INVITE, false),
+    maxLinksPerProject: posInt("MAX_LINKS_PER_PROJECT", env.MAX_LINKS_PER_PROJECT, 20),
     hashCost: { memoryCost: 19456, timeCost: 2 },
   };
 }

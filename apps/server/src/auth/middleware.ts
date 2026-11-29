@@ -117,6 +117,7 @@ export function routeGuard(auth: AuthService): MiddlewareHandler {
         return next(); // decided in the upgrade handler (close codes 4401/4403/4404)
       case "mcp": {
         if (principal.restricted) return deny(c, auth.authorize(principal, "authenticated"));
+        if (principal.kind === "guest") return err(c, 403, "guest_forbidden", "MCP is not available to share-link guests.");
         if (principal.kind !== "user") {
           c.header("www-authenticate", 'Bearer realm="typst-collab"');
           return err(c, 401, "unauthenticated", "MCP needs an authenticated account. API tokens (Authorization: Bearer tcp_...) arrive in a later release; until then only a browser session cookie is accepted.");
@@ -128,13 +129,15 @@ export function routeGuard(auth: AuthService): MiddlewareHandler {
         return d.ok ? next() : deny(c, d);
       }
       case "authenticated": {
-        const d = auth.authorize(principal, "authenticated", {}, { allowRestricted: policy.allowRestricted });
+        const d = auth.authorize(principal, "authenticated", {}, { allowRestricted: policy.allowRestricted, allowGuest: policy.allowGuest });
         return d.ok ? next() : deny(c, d);
       }
       case "project": {
         const projectId = pathParam(route.path, c.req.path, policy.param ?? "id");
         const d = auth.authorize(principal, policy.action, { projectId });
-        return d.ok ? next() : deny(c, d);
+        if (!d.ok) return deny(c, d);
+        if (policy.export && principal.kind === "guest" && !auth.guestExport()) return err(c, 403, "guest_export_disabled", "Exporting is disabled for guests on this server.");
+        return next();
       }
     }
   };

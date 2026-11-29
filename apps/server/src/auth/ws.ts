@@ -36,11 +36,13 @@ export const wsTuning = { recheckMs: 10_000, messageRecheckMs: 2_000, noticeEver
 export function watchAccess(auth: AuthService, initial: Extract<WsAccess, { ok: true }>, projectId: string, onChange: (a: WsAccess) => void, everyMs = wsTuning.recheckMs): () => void {
   if (auth.mode === "none") return () => {};
   let last = initial;
-  const t = setInterval(() => {
+  const check = () => {
     const next = wsAccessFor(auth, auth.refresh(last.principal), projectId);
     if (!next.ok || next.role !== last.role) onChange(next);
     if (next.ok) last = next;
-  }, everyMs);
+  };
+  const t = setInterval(check, Math.min(everyMs, 2_000_000_000)); // (larger delays overflow to 1 ms)
   t.unref?.();
-  return () => clearInterval(t);
+  const off = auth.onAccessChanged(check); // link revoked, member removed, user disabled ...: re-check right away
+  return () => { clearInterval(t); off(); };
 }

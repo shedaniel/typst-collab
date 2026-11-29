@@ -69,6 +69,9 @@ services:
       SHOW_IPS: "${SHOW_IPS:-everyone}"
       ALLOW_PRIVATE_FETCH: "${ALLOW_PRIVATE_FETCH:-}"
       ALLOW_GUEST_EDIT_LINKS: "${ALLOW_GUEST_EDIT_LINKS:-true}"
+      GUEST_EXPORT: "${GUEST_EXPORT:-true}"
+      USERS_CAN_INVITE: "${USERS_CAN_INVITE:-false}"
+      MAX_LINKS_PER_PROJECT: "${MAX_LINKS_PER_PROJECT:-20}"
     volumes:
       - app-data:/data
     depends_on:

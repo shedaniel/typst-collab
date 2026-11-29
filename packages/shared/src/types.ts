@@ -88,6 +88,12 @@ export interface ClientIdentity {
   kind?: "human" | "agent";
   /** Account id (`accounts` mode only; stamped by the server, never trust a client-supplied value). */
   userId?: string;
+  /** Stable author id stamped by the server in accounts mode: `u:<userId>` or, for share-link guests, `g:<linkId>:<name>`. */
+  authorId?: string;
+  /** Share-link guest (no account). */
+  guest?: boolean;
+  /** Guests only: id of the guest session that wrote this (non-secret). "Is this my comment?" for guests compares this, never the display name. */
+  sessionId?: string;
 }
 
 /** GET /api/session response – server proposes a fresh random identity and reports caller IP. */

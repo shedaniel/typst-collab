@@ -25,7 +25,7 @@ export const mount: Mount = (app, ctx) => {
       return {
         onOpen(_event, ws) {
           if (!access.ok) { ws.close(access.code, access.reason); return; }
-          stopWatch = watchAccess(auth, access, projectId, (next) => { if (!next.ok) { bridge?.close(); ws.close(next.code, next.reason); } });
+          stopWatch = watchAccess(auth, access, projectId, (next) => { if (!next.ok) { bridge?.close(); ws.close(next.code, auth.endReason(access.principal)); } });
           const raw = ws.raw as ServerWebSocket<unknown>;
           bridge = new LspBridge(ctx, projectId, {
             send: (text) => void ws.send(text),

@@ -7,7 +7,8 @@ import type { ProjectAction } from "./types";
  * exists, and the guard (`middleware.ts`) refuses to serve a matched route without an entry (accounts mode: 500 `route_unguarded`).
  *
  *  - `public`        no session needed (the handler may still look at the session itself). Keep this list tiny.
- *  - `authenticated` any signed-in account; per-resource checks, if any, happen inside the handler (noted).
+ *  - `authenticated` any signed-in account (share-link guests only with `allowGuest`); per-resource checks, if any, happen inside the handler (noted).
+ *  - `project`       `export: true` routes are additionally closed to guests when the admin setting `guest_export` is off.
  *  - `project`       needs `action` on the project named by the `param` path segment (default `:id`).
  *  - `ws`            websocket: authorised inside the upgrade handler (`AuthService`/`wsAccess`), which closes with 4401/4403/4404.
  *  - `admin`         instance administrators only (`/api/admin/*`).
@@ -15,15 +16,17 @@ import type { ProjectAction } from "./types";
  */
 export type RoutePolicy =
   | { kind: "public"; why: string }
-  | { kind: "authenticated"; allowRestricted?: boolean; note?: string }
-  | { kind: "project"; action: ProjectAction; param?: string; note?: string }
+  | { kind: "authenticated"; allowRestricted?: boolean; allowGuest?: boolean; note?: string }
+  | { kind: "project"; action: ProjectAction; param?: string; note?: string; export?: boolean }
   | { kind: "ws"; action: "project:read"; param: string }
   | { kind: "admin" }
   | { kind: "mcp" };
 
 const pub = (why: string): RoutePolicy => ({ kind: "public", why });
-const authed = (note?: string, allowRestricted = false): RoutePolicy => ({ kind: "authenticated", note, allowRestricted });
+const authed = (note?: string, allowRestricted = false, allowGuest = false): RoutePolicy => ({ kind: "authenticated", note, allowRestricted, allowGuest });
+const guestOk = (note?: string) => authed(note, false, true);
 const proj = (action: ProjectAction, note?: string): RoutePolicy => ({ kind: "project", action, note });
+const exp: RoutePolicy = { kind: "project", action: "project:read", export: true };
 const read = proj("project:read"), comment = proj("project:comment"), edit = proj("project:edit"), manage = proj("project:manage");
 
 const P = "/api/projects/:id";
@@ -38,12 +41,29 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
   "GET /*": pub("SPA static files and client-side routes; /api, /ws, /mcp paths get a JSON 404 here"),
 
   // ---- account
-  "GET /api/auth/me": authed("allowed in setup state so the SPA can show the forced password screen", true),
+  "GET /api/auth/me": authed("allowed in setup state so the SPA can show the forced password screen; guests get their link info", true, true),
   "GET /api/auth/sessions": authed(),
   "DELETE /api/auth/sessions/:id": authed("only the caller's own sessions"),
   "POST /api/auth/logout-all": authed(),
-  "GET /api/session": authed("random identity (none) / the account identity (accounts)"),
-  "GET /api/config": authed("publicUrl / mcpUrl / versions"),
+  "GET /api/session": guestOk("random identity (none) / the account or guest identity (accounts)"),
+  "GET /api/config": guestOk("publicUrl / mcpUrl / versions"),
+
+  // ---- sharing, invites, registration (P2)
+  "POST /api/shares/resolve": pub("share link entry page: resolve a token (rate limited per IP, Origin checked)"),
+  "POST /api/shares/:token/join": pub("share link entry: guest session or account grant (rate limited per IP)"),
+  "GET /api/invites/:token": pub("invite landing page info (rate limited per IP)"),
+  "POST /api/invites/:token/register": pub("create an account from an invite (rate limited per IP)"),
+  "POST /api/auth/register": pub("open registration (only when REGISTRATION=open; rate limited per IP)"),
+  "GET /api/users/lookup": authed("prefix search for the Share dialog; rate limited per user"),
+  "POST /api/admin/invites": authed("admins; other accounts only when users_can_invite (checked in the handler)"),
+  "GET /api/admin/invites": authed("admins: all invites; accounts with users_can_invite: their own (checked in the handler)"),
+  "DELETE /api/admin/invites/:id": authed("admins any invite; accounts only their own (checked in the handler)"),
+  "GET /api/admin/users/:id/sessions": { kind: "admin" },
+  "DELETE /api/admin/users/:id/sessions": { kind: "admin" },
+  "DELETE /api/admin/users/:id/sessions/:sid": { kind: "admin" },
+  "PATCH /api/auth/me": guestOk("own display name / icon / colour (accounts and guests)"),
+  "GET /api/admin/settings": { kind: "admin" },
+  "PATCH /api/admin/settings": { kind: "admin" },
 
   // ---- admin
   "GET /api/admin/users": { kind: "admin" },
@@ -62,6 +82,11 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
   [`DELETE ${P}`]: proj("project:delete"),
   [`GET ${P}/access`]: read,
   [`POST ${P}/transfer`]: proj("project:transfer"),
+  [`POST ${P}/clone`]: proj("project:read", "'Copy to my account': owner/admin, or a member whose grant/link allows cloning (checked in the handler); guests need an account"),
+  [`GET ${P}/shares`]: manage,
+  [`POST ${P}/shares`]: manage,
+  [`PATCH ${P}/shares/:linkId`]: manage,
+  [`DELETE ${P}/shares/:linkId`]: manage,
   [`GET ${P}/members`]: manage,
   [`PUT ${P}/members`]: manage,
   [`DELETE ${P}/members/:userId`]: manage,
@@ -80,13 +105,16 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
   [`POST ${P}/versions`]: edit,
   [`GET ${P}/versions/:vid`]: read,
   [`POST ${P}/versions/:vid/restore`]: edit,
-  [`GET ${P}/export.zip`]: read,
+  [`GET ${P}/export.zip`]: exp,
 
   // ---- comments / suggestions (REST for roles that cannot write the Y.Doc)
   [`GET ${P}/threads`]: read,
   [`POST ${P}/threads`]: comment,
   [`POST ${P}/threads/:threadId/replies`]: comment,
   [`POST ${P}/threads/:threadId/resolve`]: comment,
+  [`PATCH ${P}/threads/:threadId/messages/:messageId`]: proj("project:comment", "your own message only (checked in the handler)"),
+  [`DELETE ${P}/threads/:threadId/messages/:messageId`]: proj("project:comment", "own message; owners/admins any (checked in the handler)"),
+  [`DELETE ${P}/threads/:threadId`]: proj("project:comment", "own thread without foreign replies; owners/admins any (checked in the handler)"),
   [`POST ${P}/threads/:threadId/accept`]: edit,
   [`POST ${P}/threads/:threadId/reject`]: edit,
 
@@ -97,20 +125,20 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
   [`GET ${P}/agent-sessions/:sessionId/changes`]: read,
 
   // ---- compile module
-  [`POST ${P}/compile`]: read,
-  [`GET ${P}/export.pdf`]: read,
+  [`POST ${P}/compile`]: exp,
+  [`GET ${P}/export.pdf`]: exp,
   [`GET ${P}/export-options`]: read,
-  [`GET ${P}/export.png.zip`]: read,
-  [`GET ${P}/export.svg.zip`]: read,
+  [`GET ${P}/export.png.zip`]: exp,
+  [`GET ${P}/export.svg.zip`]: exp,
   [`GET ${P}/check`]: read,
   [`GET ${P}/pages/:file`]: read,
 
   // ---- shared resources
-  "GET /api/cite/lookup": authed("`?project=` additionally needs project:read (checked in the handler)"),
-  "GET /api/packages/index.json": authed(),
-  "GET /api/packages/preview/:file": authed(),
-  "GET /api/fonts/default": authed(),
-  "GET /api/fonts/files/:file": authed(),
+  "GET /api/cite/lookup": guestOk("`?project=` additionally needs project:read (checked in the handler)"),
+  "GET /api/packages/index.json": guestOk(),
+  "GET /api/packages/preview/:file": guestOk(),
+  "GET /api/fonts/default": guestOk(),
+  "GET /api/fonts/files/:file": guestOk(),
 
   // ---- websockets and MCP
   "GET /ws/yjs/:projectId": { kind: "ws", action: "project:read", param: "projectId" },

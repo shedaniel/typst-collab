@@ -1,5 +1,6 @@
 import type { AppContext, CompileService, ProjectStore } from "../context";
 import { AppError, NotFoundError } from "../core/errors";
+import { sameAuthor } from "./roles";
 import type { AuthService } from "./service";
 import type { Action, Principal } from "./types";
 
@@ -56,7 +57,7 @@ async function commenterResolve(principal: Principal, store: ProjectStore, fn: (
   const [projectId, threadId] = args as [string, string];
   const t = (await store.listThreads(projectId, { includeResolved: true })).find((x) => x.id === threadId);
   if (!t) throw new NotFoundError("Thread not found");
-  if (t.author.userId !== principal.userId) throw new AppError(403, "forbidden", "You can only resolve threads you started.");
+  if (!sameAuthor(t.author, principal)) throw new AppError(403, "forbidden", "You can only resolve threads you started.");
   return fn.apply(store, args);
 }
 

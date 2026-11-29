@@ -18,10 +18,17 @@ export interface AuthConfig {
   /** MCP `upload_asset` URL fetch may reach private/LAN ranges. Loopback, link-local and metadata stay blocked always. */
   allowPrivateFetch: boolean;
   allowGuestEditLinks: boolean;
+  /** Guests of share links may export (env GUEST_EXPORT, default true). Admin setting `guest_export` overrides. */
+  guestExport: boolean;
+  /** Users (not only admins) may create invites (env USERS_CAN_INVITE, default false). Admin setting overrides. */
+  usersCanInvite: boolean;
+  /** Active share links per project (env MAX_LINKS_PER_PROJECT, default 20). */
+  maxLinksPerProject: number;
   /** argon2id cost (OWASP: 19 MiB, t=2). Lowered by tests only. */
   hashCost: { memoryCost: number; timeCost: number };
 }
 
+export type { MemberRole } from "@typst-collab/shared";
 export type PrincipalKind = "anonymous" | "anonymous-none" | "user" | "guest" | "token";
 
 /** Why an authenticated (or anonymous) caller may do nothing but fix their account. */
@@ -29,7 +36,7 @@ export type Restriction = "setup_required" | "password_change_required";
 
 /** Who is calling. Resolved once per request (`AuthService.principalOf`) / websocket upgrade. */
 export interface Principal {
-  /** `anonymous-none` = AUTH_MODE=none (synthetic full rights); `anonymous` = no/invalid session in accounts mode. `guest`/`token` arrive with P2/P4 and never resolve yet. */
+  /** `anonymous-none` = AUTH_MODE=none (synthetic full rights); `anonymous` = no/invalid session in accounts mode. `guest` = share-link session (P2); `token` arrives with P4 and never resolves yet. */
   kind: PrincipalKind;
   userId?: string;
   username?: string;
@@ -45,6 +52,12 @@ export interface Principal {
   /** `sessions.id_hash` of the session that authenticated this principal (re-validation of long-lived connections). */
   sessionKey?: string;
   restricted?: Restriction;
+  /** Share-link guests: the link, its project and the role it grants. */
+  linkId?: string;
+  linkProjectId?: string;
+  linkRole?: import("@typst-collab/shared").MemberRole;
+  /** Guest: the link allows copying the project (to an account). */
+  allowClone?: boolean;
 }
 
 export type ProjectAction = "project:read" | "project:comment" | "project:edit" | "project:manage" | "project:delete" | "project:transfer";

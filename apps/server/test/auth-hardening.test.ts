@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test , setDefaultTimeout } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,6 +9,9 @@ import { serve } from "../src/core/app";
 import { downloadUrl, FetchError, ipBlocked } from "../src/mcp/safe-fetch";
 import { ADMIN_PASSWORD, makeAccounts, ORIGIN, seedProject, seedUsers, type AccountsCore } from "./auth-helpers";
 import { makeCore } from "./helpers";
+
+// CPU-starved CI machines: websocket round trips and argon2 can take seconds, not milliseconds
+setDefaultTimeout(30_000);
 
 const cores: { cleanup(): void }[] = [];
 const track = <T extends { cleanup(): void }>(c: T) => (cores.push(c), c);

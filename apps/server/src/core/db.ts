@@ -180,6 +180,19 @@ const MIGRATIONS: string[] = [
     locked_until INTEGER NOT NULL DEFAULT 0
   );
   `,
+  // 5: guests (share-link sessions) and clone permission
+  `
+  ALTER TABLE sessions ADD COLUMN guest_icon TEXT;
+  ALTER TABLE sessions ADD COLUMN guest_color TEXT;
+  CREATE INDEX sessions_link ON sessions(guest_link_id);
+  ALTER TABLE share_links ADD COLUMN last_used_at INTEGER;
+  ALTER TABLE project_members ADD COLUMN allow_clone INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX invites_created_by ON invites(created_by);
+  `,
+  // 6: invite creation time
+  `
+  ALTER TABLE invites ADD COLUMN created_at INTEGER;
+  `,
 ];
 
 export function openDb(path: string): Database {

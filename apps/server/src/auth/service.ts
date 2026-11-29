@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import type { AuthConfigInfo, AuthMe, ClientIdentity, ProjectAuthFields, ProjectSummary } from "@typst-collab/shared";
+import { AVATAR_ICONS, IDENTITY_COLORS, type AdminSettings, type AuthConfigInfo, type AuthMe, type ClientIdentity, type MemberRole, type ProjectAuthFields, type ProjectSummary, type RegistrationMode } from "@typst-collab/shared";
 import { AppError, ValidationError } from "../core/errors";
 import { identityFromRequest as legacyIdentity } from "../core/identity";
 import { log } from "../core/log";
@@ -10,7 +10,10 @@ import { AttemptLimiter } from "./limiter";
 import { checkPassword, Passwords } from "./passwords";
 import { clientIp, cookieSecure } from "./request";
 import { ProjectAccessRepo, type RoleInfo } from "./roles";
-import { SessionsRepo, SESSION_TTL_MS } from "./sessions";
+import { RateWindow } from "./ratelimit";
+import { SessionsRepo, SESSION_TTL_MS, shortId, type ResolvedSession } from "./sessions";
+import { InvitesRepo } from "./invites";
+import { SharesRepo } from "./shares";
 import { hashToken } from "./tokens";
 import { Settings } from "./settings";
 import type { Action, AuthConfig, Decision, Principal, Resource } from "./types";
@@ -46,6 +49,11 @@ export class AuthService {
   readonly access: ProjectAccessRepo;
   readonly settings: Settings;
   readonly passwords: Passwords;
+  readonly shares: SharesRepo;
+  readonly invites: InvitesRepo;
+  /** In-memory windows for cheap public endpoints (link resolve, register, lookup). */
+  readonly rates: RateWindow;
+  private accessListeners = new Set<() => void>();
   private principals = new WeakMap<Request, Principal>();
   private cookies = new WeakMap<Request, PendingCookie>();
 
@@ -62,7 +70,27 @@ export class AuthService {
     this.access = new ProjectAccessRepo(o.db);
     this.settings = new Settings(o.db);
     this.passwords = new Passwords(o.config.hashCost);
+    this.shares = new SharesRepo(o.db, this.now);
+    this.invites = new InvitesRepo(o.db, this.now);
+    this.rates = new RateWindow(this.now);
   }
+
+  // ------------------------------------------------------------------ live settings (admin settings override the env defaults)
+
+  private setting<T>(key: string, fallback: T): T { const v = this.settings.get<T>(key); return v === undefined ? fallback : v; }
+  registration = (): RegistrationMode => this.setting("registration", this.config.registration);
+  usersCanInvite = () => this.setting("users_can_invite", this.config.usersCanInvite);
+  guestEditLinks = () => this.setting("guest_edit_links", this.config.allowGuestEditLinks);
+  guestExport = () => this.setting("guest_export", this.config.guestExport);
+  maxLinksPerProject = () => this.config.maxLinksPerProject;
+
+  adminSettings(): AdminSettings {
+    return { registration: this.registration(), usersCanInvite: this.usersCanInvite(), guestEditLinks: this.guestEditLinks(), guestExport: this.guestExport(), maxLinksPerProject: this.maxLinksPerProject() };
+  }
+
+  /** Subscribe to "someone's access may have changed" (link revoked, member removed, user disabled, session ended): long-lived connections re-check at once. */
+  onAccessChanged(fn: () => void): () => void { this.accessListeners.add(fn); return () => this.accessListeners.delete(fn); }
+  notifyAccessChanged() { for (const fn of [...this.accessListeners]) { try { fn(); } catch { /* listener failed */ } } }
 
   // ------------------------------------------------------------------ startup
 
@@ -125,9 +153,11 @@ export class AuthService {
     const accounts = this.mode === "accounts";
     return {
       mode: this.mode,
-      registration: this.config.registration,
+      registration: accounts ? this.registration() : "closed",
       setupRequired: this.setupRequired(),
-      guestEditLinks: accounts && this.config.allowGuestEditLinks,
+      guestEditLinks: accounts && this.guestEditLinks(),
+      guestExport: accounts && this.guestExport(),
+      usersCanInvite: accounts && this.registration() !== "closed" && this.usersCanInvite(),
       showIps: this.config.showIps,
       version: this.version,
     };
@@ -141,7 +171,7 @@ export class AuthService {
   private ipForIdentity = (ip: string | undefined) => (this.config.showIps === "everyone" ? ip : undefined);
 
   private userPrincipal(u: UserRow, ip: string | undefined, sessionKey: string): Principal {
-    const identity: ClientIdentity = { name: u.display_name, icon: u.icon, color: u.color, kind: "human", userId: u.id, ...(this.ipForIdentity(ip) ? { ip: this.ipForIdentity(ip) } : {}) };
+    const identity: ClientIdentity = { name: u.display_name, icon: u.icon, color: u.color, kind: "human", userId: u.id, authorId: `u:${u.id}`, ...(this.ipForIdentity(ip) ? { ip: this.ipForIdentity(ip) } : {}) };
     const restricted = this.setupRequired() ? "setup_required" : u.must_change_password ? "password_change_required" : undefined;
     return { kind: "user", userId: u.id, username: u.username, role: u.role, isAdmin: u.role === "admin", name: u.display_name, ip, identity, sessionKey, ...(restricted ? { restricted } : {}) };
   }
@@ -165,9 +195,9 @@ export class AuthService {
     } else {
       const token = readSessionCookie(req.headers.get("cookie"));
       const s = token ? this.sessions.resolve(token) : null;
-      const user = s ? this.users.byId(s.userId) : null;
-      if (s && user && !user.disabled) {
-        p = this.userPrincipal(user, ip, s.idHash);
+      const found = s ? this.principalFromSession(s, ip) : null;
+      if (s && found) {
+        p = found;
         if (s.refreshCookie && token) this.cookies.set(req, { token, expiresAt: s.expiresAt });
       } else p = this.anonymous(ip);
     }
@@ -177,15 +207,57 @@ export class AuthService {
 
   pendingCookie(req: Request): PendingCookie | undefined { return this.cookies.get(req); }
 
-  /** Re-check a long-lived connection's principal against the database (session revoked? user disabled? role changed?). */
-  refresh(p: Principal, req?: Request): Principal {
+  private guestPrincipal(g: NonNullable<ResolvedSession["guest"]>, ip: string | undefined, sessionKey: string): Principal | null {
+    const link = this.shares.byId(g.linkId);
+    if (!link) return null;
+    // with guest edit links switched off, existing editor guests are capped at commenting
+    const role: MemberRole = link.role === "editor" && !this.guestEditLinks() ? "commenter" : link.role;
+    const identity: ClientIdentity = { name: g.name, icon: g.icon, color: g.color, kind: "human", guest: true, authorId: `g:${link.id}:${g.name}`, sessionId: shortId(sessionKey), ...(this.ipForIdentity(ip) ? { ip: this.ipForIdentity(ip) } : {}) };
+    return {
+      kind: "guest", role: null, isAdmin: false, name: g.name, ip, identity, sessionKey, linkId: link.id, linkProjectId: link.project_id, linkRole: role, allowClone: link.allow_clone === 1,
+      ...(this.setupRequired() ? { restricted: "setup_required" as const } : {}),
+    };
+  }
+
+  private principalFromSession(s: ResolvedSession, ip: string | undefined): Principal | null {
+    if (s.userId) {
+      const user = this.users.byId(s.userId);
+      return user && !user.disabled ? this.userPrincipal(user, ip, s.idHash) : null;
+    }
+    return s.guest ? this.guestPrincipal(s.guest, ip, s.idHash) : null;
+  }
+
+  /** Re-check a long-lived connection's principal against the database (session revoked? user disabled? link revoked? role changed?). */
+  refresh(p: Principal): Principal {
     if (this.mode === "none") return p;
-    if (p.kind !== "user" || !p.sessionKey) return this.setupRequired() ? { ...p, restricted: "setup_required" } : p;
+    if ((p.kind !== "user" && p.kind !== "guest") || !p.sessionKey) return this.setupRequired() ? { ...p, restricted: "setup_required" } : p;
     const s = this.sessions.resolveHash(p.sessionKey, false);
-    const user = s ? this.users.byId(s.userId) : null;
-    if (!s || !user || user.disabled) return this.anonymous(p.ip);
-    void req;
-    return this.userPrincipal(user, p.ip, s.idHash);
+    return (s && this.principalFromSession(s, p.ip)) || this.anonymous(p.ip);
+  }
+
+  /** Why a long-lived connection of `p` has to end: for the `session-ended` SSE event and websocket close reasons. */
+  endReason(p: Principal): "revoked" | "expired" | "disabled" | "access-lost" {
+    if (!p.sessionKey) return "revoked";
+    if (p.userId && this.users.byId(p.userId)?.disabled) return "disabled"; // (disabling also deletes the sessions)
+    switch (this.sessions.endState(p.sessionKey)) {
+      case "missing": case "link-revoked": return "revoked";
+      case "expired": case "link-expired": return "expired";
+      case "user-disabled": return "disabled";
+      default: return "access-lost"; // still signed in, but the project is no longer accessible (member removed, link switched to account-only ...)
+    }
+  }
+
+  /** Change display name / icon / colour of the signed-in account or of the guest session. Returns the refreshed principal. */
+  updateProfile(p: Principal, patch: { displayName?: string; icon?: string; color?: string }): Principal {
+    if (p.kind === "user" && p.userId) {
+      this.users.setProfile(p.userId, patch);
+      this.audit.log({ kind: "profile_update", actorUserId: p.userId, ip: p.ip, detail: { ...patch } });
+    } else if (p.kind === "guest" && p.sessionKey) {
+      this.sessions.updateGuest(p.sessionKey, { name: patch.displayName ?? p.name, icon: patch.icon ?? p.identity.icon, color: patch.color ?? p.identity.color });
+    } else throw new AppError(401, "unauthenticated", "Sign in to continue.");
+    const next = this.refresh(p);
+    this.notifyAccessChanged(); // open sockets re-stamp their awareness
+    return next;
   }
 
   // ------------------------------------------------------------------ decisions
@@ -193,11 +265,11 @@ export class AuthService {
   roleOf = (p: Principal, projectId: string): RoleInfo | null => this.access.projectRole(p, projectId);
 
   /** The single decision point (see `authorize.ts`). */
-  authorize = (p: Principal, action: Action, resource: Resource = {}, opts: { allowRestricted?: boolean } = {}): Decision =>
+  authorize = (p: Principal, action: Action, resource: Resource = {}, opts: { allowRestricted?: boolean; allowGuest?: boolean } = {}): Decision =>
     authorize({ mode: this.mode, roleOf: this.roleOf }, p, action, resource, opts);
 
   /** Like `authorize`, throwing the matching HTTP error. Returns the project role on success. */
-  require(p: Principal, action: Action, projectId?: string, opts: { allowRestricted?: boolean } = {}): Decision & { ok: true } {
+  require(p: Principal, action: Action, projectId?: string, opts: { allowRestricted?: boolean; allowGuest?: boolean } = {}): Decision & { ok: true } {
     const d = this.authorize(p, action, projectId ? { projectId } : {}, opts);
     if (!d.ok) throw new AppError(d.status, d.code, d.message);
     return d;
@@ -271,7 +343,8 @@ export class AuthService {
     if (!token) return;
     const s = this.sessions.resolveHash(hashOf(token), false);
     this.sessions.deleteHash(hashOf(token));
-    if (s) this.audit.log({ kind: "logout", actorUserId: s.userId, ip });
+    if (s?.userId) this.audit.log({ kind: "logout", actorUserId: s.userId, ip });
+    this.notifyAccessChanged();
   }
 
   async changePassword(p: Principal, input: { currentPassword: unknown; newPassword: unknown }): Promise<UserRow> {
@@ -303,7 +376,7 @@ export class AuthService {
   me(p: Principal): AuthMe {
     const user = p.userId ? this.users.byId(p.userId) : null;
     if (!user) throw new AppError(401, "unauthenticated", "Sign in to continue.");
-    return { user: toAuthUser(user), mustChangePassword: user.must_change_password === 1, setupRequired: this.setupRequired() };
+    return { kind: "user", user: toAuthUser(user), mustChangePassword: user.must_change_password === 1, setupRequired: this.setupRequired() };
   }
 
   /** Admin CLI / admin API: set a temporary password, force a change, revoke sessions, clear lockouts. */
