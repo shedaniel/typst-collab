@@ -35,7 +35,8 @@ function computeBuildId(): string {
   return `${stamp}-${h.digest("hex").slice(0, 8)}`;
 }
 
-const backend = process.env.TYPST_COLLAB_BACKEND ?? "http://localhost:3000";
+/** Where /api, /ws and /mcp go. `VITE_API_TARGET` (or TYPST_COLLAB_BACKEND) points the dev server at another backend, e.g. one running in accounts mode. */
+const backend = process.env.VITE_API_TARGET ?? process.env.TYPST_COLLAB_BACKEND ?? "http://localhost:3000";
 
 export default defineConfig(({ command }) => {
   const buildId = command === "build" ? computeBuildId() : "dev";

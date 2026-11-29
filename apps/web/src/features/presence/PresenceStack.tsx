@@ -6,6 +6,7 @@ import { Avatar } from "~/ui/Avatar";
 import { Popover } from "~/ui/Popover";
 import { toast } from "~/lib/toasts";
 import { formatIp } from "~/lib/ip";
+import { isAccounts } from "~/lib/auth";
 import { useWorkspace } from "~/features/workspace/store";
 import type { Collaborator } from "~/features/collab/hooks";
 import "./presence.css";
@@ -51,7 +52,7 @@ function PersonAvatar({ person }: { person: Collaborator }) {
           ...(person.isSelf ? [] : [{ id: "follow", label: following ? "Stop following" : "Follow cursor", icon: following ? <EyeOff size={14} /> : <Eye size={14} />, onSelect: toggleFollow }]),
           { id: "file", label: person.file ? `Open ${basename(person.file)}` : "Not in a file", disabled: !person.file, onSelect: () => person.file && useWorkspace.getState().open(person.file, { pin: true }) },
           { separator: true },
-          { id: "ip", label: "Copy IP address", disabled: !person.user.ip, onSelect: () => person.user.ip && void navigator.clipboard?.writeText(person.user.ip) },
+          ...(person.user.ip || !isAccounts() ? [{ id: "ip", label: "Copy IP address", disabled: !person.user.ip, onSelect: () => person.user.ip && void navigator.clipboard?.writeText(person.user.ip) }] : []),
           { id: "name", label: "Copy name", onSelect: () => void navigator.clipboard?.writeText(person.user.name) },
         ]}
       />
@@ -71,9 +72,9 @@ export function PersonCard({ person }: { person: Collaborator }) {
         <Avatar identity={user} size={40} live />
         <div className="pcard__who">
           <div className="pcard__name">{user.name}{person.isSelf && <span className="badge badge--accent">You</span>}{user.kind === "agent" && <span className="badge">AI agent</span>}</div>
-          <button type="button" className="pcard__ip" onClick={copyIp} disabled={!user.ip} title="Copy IP address">
+          {(user.ip || !isAccounts()) && <button type="button" className="pcard__ip" onClick={copyIp} disabled={!user.ip} title="Copy IP address">
             <Globe size={12} aria-hidden="true" /><span className="tnum" title={ip.full || undefined}>{ip.text}{ip.hint && <em className="pcard__hint"> · {ip.hint}</em>}</span>{user.ip && <Copy size={11} aria-hidden="true" />}
-          </button>
+          </button>}
         </div>
       </div>
       <div className="pcard__file">

@@ -14,6 +14,8 @@ import { useCollaborators } from "~/features/collab/hooks";
 import { PresenceStack } from "~/features/presence/PresenceStack";
 import { useWorkspace } from "./store";
 import { ConnectionPill } from "./ConnectionPill";
+import { ReadOnlyChip } from "~/features/auth/WorkspaceAccess";
+import { noteReadOnly, useAccess, useCan } from "~/features/auth/access";
 import { ExportMenu } from "~/features/export/ExportMenu";
 import { SettingsPopover } from "./SettingsPopover";
 import { ActivityButton } from "~/features/activity/ActivityButton";
@@ -56,6 +58,7 @@ export function TopBar({ project, session, narrow, pane, onPane, onProjectRename
       <div className="topbar__right">
         <ReviewChip session={session} />
         <PresenceStack people={people} />
+        <ReadOnlyChip />
         <ConnectionPill session={session} />
         <span className="topbar__sep" />
         <Tip label="Version history"><button type="button" className="btn btn--ghost btn--sm" aria-label="Version history" onClick={() => setVersionsOpen(true)}><History size={15} /><span className="topbar__btn-label">Versions</span></button></Tip>
@@ -110,7 +113,7 @@ function ProjectName({ session, project, onRenamed }: { session: CollabSession; 
   }
   return (
     <Tip label="Rename project">
-      <button type="button" className="topbar__name" onClick={() => { cancelled.current = false; setDraft(name); setEditing(true); }}>{name}</button>
+      <button type="button" className="topbar__name" onClick={() => { if (!useAccess.getState().canManage) { noteReadOnly("rename the project"); return; } cancelled.current = false; setDraft(name); setEditing(true); }}>{name}</button>
     </Tip>
   );
 }

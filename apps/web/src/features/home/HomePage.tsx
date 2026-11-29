@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { FileUp, Info, Plus, Search } from "lucide-react";
 import type { ProjectSummary } from "@typst-collab/shared";
 import { Wordmark } from "~/app/Logo";
@@ -10,6 +10,8 @@ import { useAsync } from "~/lib/useAsync";
 import { toast } from "~/lib/toasts";
 import { Tip } from "~/ui/Tooltip";
 import { AboutDialog } from "~/features/about/AboutDialog";
+import { useAuth, isAdmin } from "~/lib/auth";
+import { splitProjects, type HomeProject, type HomeTab } from "~/features/auth/projectAuth";
 import { ProjectRow } from "./ProjectRow";
 import { NewProjectDialog } from "./NewProjectDialog";
 import { EmptyProjects } from "./EmptyProjects";
@@ -20,6 +22,11 @@ type Sort = "recent" | "name" | "created";
 export function HomePage() {
   const navigate = useNavigate();
   const projects = useAsync(() => api.projects(), []);
+  const accounts = useAuth((s) => s.mode === "accounts");
+  const me = useAuth((s) => s.me?.user);
+  const [params, setParams] = useSearchParams();
+  const admin = accounts && isAdmin();
+  const tab: HomeTab = (params.get("tab") === "shared" ? "shared" : params.get("tab") === "all" && admin ? "all" : "mine");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("recent");
   const [creating, setCreating] = useState(false);
@@ -41,12 +48,20 @@ export function HomePage() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // accounts mode: the three lists of the signed-in user (none mode: one list, as always)
+  const split = useMemo(() => (accounts && me ? splitProjects((projects.data ?? []) as HomeProject[], me.id) : null), [accounts, me, projects.data]);
+  const tabList: HomeProject[] = useMemo(() => {
+    const all = (projects.data ?? []) as HomeProject[];
+    if (!split) return all;
+    return tab === "shared" ? split.shared : tab === "all" ? all : split.mine;
+  }, [split, tab, projects.data]);
+
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = (projects.data ?? []).filter((p) => !q || p.name.toLowerCase().includes(q));
+    const list = tabList.filter((p) => !q || p.name.toLowerCase().includes(q));
     return [...list].sort((a, b) =>
       sort === "name" ? a.name.localeCompare(b.name) : sort === "created" ? b.createdAt - a.createdAt : b.updatedAt - a.updatedAt);
-  }, [projects.data, query, sort]);
+  }, [tabList, query, sort]);
 
   const importZip = async (file: File) => {
     if (!/\.zip$/i.test(file.name)) { toast.error("That is not a ZIP file", "Export a project as ZIP and import it again."); return; }
@@ -107,7 +122,17 @@ export function HomePage() {
           </div>
         </div>
 
-        {projects.data?.length !== 0 && <div className="home__tools" role="search">
+        {accounts && (
+          <div className="home__tabs" role="tablist" aria-label="Project lists">
+            {([["mine", "My projects", split?.mine.length], ["shared", "Shared with me", split?.shared.length], ...(admin ? [["all", "All projects", projects.data?.length]] : [])] as [HomeTab, string, number | undefined][]).map(([k, label, n]) => (
+              <button key={k} type="button" role="tab" id={`tab-${k}`} aria-selected={tab === k} aria-controls="home-list" onClick={() => setParams(k === "mine" ? {} : { tab: k }, { replace: true })}>
+                {label}{n != null && projects.data && <span className="home__tabn tnum">{n}</span>}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {tabList.length !== 0 && <div className="home__tools" role="search">
           <label className="home__search">
             <Search size={15} aria-hidden="true" />
             <input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a project" aria-label="Search projects" spellCheck={false} />
@@ -129,12 +154,14 @@ export function HomePage() {
             <p>{projects.error.message}</p>
             <button type="button" className="btn" onClick={projects.reload}>Try again</button>
           </div>
-        ) : projects.data?.length === 0 ? (
+        ) : tabList.length === 0 && accounts && tab !== "mine" ? (
+          <p className="home__none">{tab === "shared" ? "Nothing has been shared with you yet. When someone adds you to a project it appears here." : "There are no projects on this instance yet."}</p>
+        ) : tabList.length === 0 ? (
           <EmptyProjects onCreate={() => setCreating(true)} onPickTemplate={(id) => navigate(`/?template=${id}`)} />
         ) : visible.length === 0 ? (
           <p className="home__none">Nothing called “{query}”. <button type="button" className="link-btn" onClick={() => setQuery("")}>Clear the search</button></p>
         ) : (
-          <ol className="home__list">
+          <ol className="home__list" id="home-list" role="tabpanel" aria-labelledby={accounts ? `tab-${tab}` : undefined}>
             {visible.map((p) => <ProjectRow key={p.id} project={p} onChange={replace} onDeleted={drop} />)}
           </ol>
         )}

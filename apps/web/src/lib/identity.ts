@@ -23,6 +23,7 @@ function readStored(): (ClientIdentity & { authorId?: string }) | null {
 }
 
 function persist(identity: ClientIdentity) {
+  if (account) return; // the account owns it
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ name: identity.name, icon: identity.icon, color: identity.color, authorId: authorId() }));
   } catch {
@@ -45,13 +46,25 @@ interface IdentityState {
 const initial = readStored();
 let currentAuthorId: string = initial?.authorId ?? newAuthorId();
 /** This browser's stable author id (created once, persisted with the identity). */
-export const authorId = () => currentAuthorId;
+export const authorId = () => account?.authorId ?? currentAuthorId;
+
+/**
+ * Accounts mode: the identity (name, icon, colour) and the author id (`u:<userId>`) belong to the account. Nothing here is ever
+ * written to localStorage, so `none` mode and the stored random identity are unaffected.
+ */
+let account: { authorId: string } | null = null;
+export function applyAccountIdentity(u: { id: string; displayName: string; icon: string; color: string } | null) {
+  account = u ? { authorId: `u:${u.id}` } : null;
+  if (u) useIdentity.setState((s) => ({ identity: { ...s.identity, name: u.displayName, icon: u.icon, color: u.color, kind: "human" }, ready: true }));
+}
+export const isAccountIdentity = () => account !== null;
 if (initial && !initial.authorId) persist({ name: initial.name, icon: initial.icon, color: initial.color }); // older identity: give it its stable id now
 
 export const useIdentity = create<IdentityState>((set, get) => ({
   identity: initial ? { name: initial.name, icon: initial.icon, color: initial.color, kind: "human" as const } : randomIdentity(),
   ready: false,
   setName(name) {
+    if (account) return;
     const clean = name.trim().slice(0, NAME_MAX);
     if (!clean) return;
     const identity = { ...get().identity, name: clean };
@@ -59,16 +72,19 @@ export const useIdentity = create<IdentityState>((set, get) => ({
     set({ identity });
   },
   setIcon(icon) {
+    if (account) return;
     const identity = { ...get().identity, icon };
     persist(identity);
     set({ identity });
   },
   setColor(color) {
+    if (account) return;
     const identity = { ...get().identity, color };
     persist(identity);
     set({ identity });
   },
   reroll(parts, taken = []) {
+    if (account) return;
     const cur = get().identity;
     const fresh = randomIdentity(taken);
     const next: ClientIdentity = {
@@ -81,6 +97,7 @@ export const useIdentity = create<IdentityState>((set, get) => ({
     set({ identity: next });
   },
   async hydrate() {
+    if (account) return;
     try {
       const res = await fetch("/api/session");
       if (res.ok) {

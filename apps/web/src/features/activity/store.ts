@@ -1,3 +1,4 @@
+import { checkAuthResponse } from "~/lib/api";
 import { create } from "zustand";
 import type { ActivityEvent } from "@typst-collab/shared";
 import { upsert } from "./model";
@@ -24,7 +25,7 @@ async function fetchPage(projectId: string, before?: number): Promise<ActivityEv
   const q = new URLSearchParams({ limit: String(PAGE) });
   if (before !== undefined) q.set("before", String(before));
   const res = await fetch(`/api/projects/${projectId}/activity?${q}`);
-  if (!res.ok) throw new Error(`The server answered ${res.status}`);
+  if (!res.ok) { await checkAuthResponse(res); throw new Error(`The server answered ${res.status}`); }
   return (await res.json()) as ActivityEvent[];
 }
 

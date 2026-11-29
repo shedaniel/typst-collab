@@ -11,6 +11,9 @@ import { api, errorMessage, exportUrl } from "~/lib/api";
 import { absoluteTime, relativeTime } from "~/lib/time";
 import { downloadUrl } from "~/lib/download";
 import { toast } from "~/lib/toasts";
+import { useAuth } from "~/lib/auth";
+import { ProjectRoleChip } from "~/features/auth/RoleChip";
+import type { HomeProject } from "~/features/auth/projectAuth";
 
 interface Props {
   project: ProjectSummary;
@@ -19,6 +22,9 @@ interface Props {
 }
 
 export function ProjectRow({ project, onChange, onDeleted }: Props) {
+  const accounts = useAuth((s) => s.mode === "accounts");
+  const info = project as HomeProject;
+  const manage = !accounts || info.role === "owner"; // renaming and deleting belong to the owner (or an admin)
   const menu = useMenu();
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(project.name);
@@ -65,6 +71,12 @@ export function ProjectRow({ project, onChange, onDeleted }: Props) {
             <Link to={`/p/${project.id}`} className="prow__name">{project.name}</Link>
           </HoverCard>
         )}
+        {accounts && info.role && (
+          <span className="prow__chips">
+            <ProjectRoleChip role={info.role} viaAdmin={info.viaAdmin} />
+            {info.ownerName && info.role !== "owner" || info.viaAdmin ? <span className="prow__owner" title="Owner">by {info.ownerName ?? "nobody"}</span> : null}
+          </span>
+        )}
         <span className="prow__leader" aria-hidden="true" />
       </div>
       <div className="prow__meta">
@@ -80,10 +92,9 @@ export function ProjectRow({ project, onChange, onDeleted }: Props) {
       <Menu
         open={menu.open} onClose={menu.close} anchor={menu.ref} placement="bottom-end"
         items={[
-          { id: "rename", label: "Rename", icon: <Pencil size={14} />, onSelect: () => { cancelled.current = false; setDraft(project.name); setRenaming(true); } },
+          ...(manage ? [{ id: "rename", label: "Rename", icon: <Pencil size={14} />, onSelect: () => { cancelled.current = false; setDraft(project.name); setRenaming(true); } }] : []),
           { id: "zip", label: "Download ZIP", icon: <Download size={14} />, onSelect: () => downloadUrl(exportUrl(project.id, "zip")) },
-          { separator: true },
-          { id: "delete", label: "Delete…", icon: <Trash2 size={14} />, danger: true, onSelect: () => void remove() },
+          ...(manage ? [{ separator: true as const }, { id: "delete", label: "Delete…", icon: <Trash2 size={14} />, danger: true, onSelect: () => void remove() }] : []),
         ]}
       />
     </li>

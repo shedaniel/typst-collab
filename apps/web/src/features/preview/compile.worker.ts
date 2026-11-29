@@ -298,6 +298,8 @@ function fontsChange(next: AssetRef[]): AssetRef[] | null {
 }
 
 let assetsReported = false;
+/** Assets refused with 401/403 (an ended session, no access): not "missing from storage". */
+const denied = new Set<string>();
 
 async function sync(m: Extract<ToWorker, { t: "sync" }>) {
   if (m.paths) knownPaths = new Set(m.paths);
@@ -328,7 +330,7 @@ async function sync(m: Extract<ToWorker, { t: "sync" }>) {
     let bytes = blobCache.get(ref.hash) ?? null;
     if (!bytes) {
       try { bytes = await readBytes(ref.url, (n) => { received += n; tick(); }); blobCache.set(ref.hash, bytes); }
-      catch (e) { problems.push(`${p}: ${e instanceof FetchProblem ? e.message : reason(e)}`); wlog(`assets: ${p} unavailable (${problems[problems.length - 1]})`); }
+      catch (e) { if (e instanceof FetchProblem && (e.status === 401 || e.status === 403)) { denied.add(p); post({ t: "auth", status: e.status }); } problems.push(`${p}: ${e instanceof FetchProblem ? e.message : reason(e)}`); wlog(`assets: ${p} unavailable (${problems[problems.length - 1]})`); }
     }
     if (bytes) done++; else failed++;
     tick();
@@ -362,7 +364,7 @@ async function compile(id: number, main: string) {
       return c.compile({ mainFilePath: abs(main), incrementalServer: srv, diagnostics: "full", format: 0 as never });
     });
     if (!knownPaths.size) knownPaths = new Set([...text.keys(), ...assets.keys()]);
-    const missing = new Set([...assets].filter(([, a]) => !a.bytes).map(([p]) => p));
+    const missing = new Set([...assets].filter(([p, a]) => !a.bytes && !denied.has(p)).map(([p]) => p));
     const diagnostics = explainFileErrors(((res.diagnostics ?? []) as unknown as RawDiagnostic[]).map(normalizeDiagnostic), { known: knownPaths, missing, sources: text });
     const data = res.result ?? null;
     if (data) freshServer = false;

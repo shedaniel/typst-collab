@@ -1,3 +1,4 @@
+import { checkAuthResponse } from "~/lib/api";
 import { useEffect, useState } from "react";
 import { getMeta, getReviewedSessions, type AgentChange, type AgentSessionSummary } from "@typst-collab/shared";
 import type { CollabSession } from "~/features/collab/session";
@@ -8,7 +9,7 @@ export const RECENT_MS = 3 * 86_400_000;
 
 async function getJson<T>(url: string): Promise<T> {
   const r = await fetch(url);
-  if (!r.ok) throw new Error(`The server answered ${r.status}`);
+  if (!r.ok) { await checkAuthResponse(r); throw new Error(`The server answered ${r.status}`); }
   return (await r.json()) as T;
 }
 

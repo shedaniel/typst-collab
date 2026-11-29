@@ -1,3 +1,4 @@
+import { checkAuthResponse } from "~/lib/api";
 import type { Diagnostic } from "@typst-collab/shared";
 import { exportUrl, ApiError } from "~/lib/api";
 import { downloadBlob, downloadUrl } from "~/lib/download";
@@ -35,7 +36,7 @@ export async function fetchExport(url: string, signal?: AbortSignal, init: Reque
     if (e instanceof DOMException && e.name === "AbortError") throw e;
     throw new ApiError(0, "network", "Cannot reach the server. Check your connection and try again.");
   }
-  if (!res.ok) throw await exportError(res);
+  if (!res.ok) { await checkAuthResponse(res); throw await exportError(res); }
   return res.blob();
 }
 

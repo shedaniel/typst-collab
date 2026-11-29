@@ -13,6 +13,7 @@ import { useDiagnostics } from "~/features/problems/store";
 import { FileIcon } from "./fileIcons";
 import { FileCard } from "./FileCard";
 import { HoverCard } from "~/ui/HoverCard";
+import { useCan } from "~/features/auth/access";
 import { MissingMark } from "~/features/assets/MissingMark";
 import { reuploadAsset, useMissingAssets } from "~/features/assets/missing";
 import { NameInput } from "./NameInput";
@@ -35,6 +36,7 @@ interface Row { node: TreeNode; depth: number }
 const DRAG_TYPE = "application/x-typst-collab-path";
 
 export function FileTree({ projectId, entries, mainFile, collaborators, loading = false }: Props) {
+  const can = useCan();
   const { active, collapsed, open, toggleDir } = useWorkspace();
   const [editing, setEditing] = useState<Editing>(null);
   const [focused, setFocused] = useState<string | null>(null);
@@ -200,9 +202,9 @@ export function FileTree({ projectId, entries, mainFile, collaborators, loading 
       <div className="ftree__head">
         <h2 className="panel-title">Files</h2>
         <div className="ftree__tools">
-          <Tip label="New file"><button type="button" className="icon-btn icon-btn--sm" aria-label="New file" onClick={() => startCreate("file", "")}><FilePlus2 size={15} /></button></Tip>
-          <Tip label="New folder"><button type="button" className="icon-btn icon-btn--sm" aria-label="New folder" onClick={() => startCreate("folder", "")}><FolderPlus size={15} /></button></Tip>
-          <Tip label="Upload files"><button type="button" className="icon-btn icon-btn--sm" aria-label="Upload files" onClick={() => pickUpload("")}><Upload size={15} /></button></Tip>
+          <Tip label="New file"><button type="button" className="icon-btn icon-btn--sm" aria-label="New file" disabled={!can.canEdit} onClick={() => startCreate("file", "")}><FilePlus2 size={15} /></button></Tip>
+          <Tip label="New folder"><button type="button" className="icon-btn icon-btn--sm" aria-label="New folder" disabled={!can.canEdit} onClick={() => startCreate("folder", "")}><FolderPlus size={15} /></button></Tip>
+          <Tip label="Upload files"><button type="button" className="icon-btn icon-btn--sm" aria-label="Upload files" disabled={!can.canEdit} onClick={() => pickUpload("")}><Upload size={15} /></button></Tip>
         </div>
       </div>
       <input

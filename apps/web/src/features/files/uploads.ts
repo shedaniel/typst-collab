@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { MAX_ASSET_BYTES, MAX_TEXT_BYTES, isTextPath, normalizePath, InvalidPathError } from "@typst-collab/shared";
 import { api, errorMessage, uploadAsset } from "~/lib/api";
+import { canEditNow, noteReadOnly } from "~/features/auth/access";
 import { toast } from "~/lib/toasts";
 import { uniquePath } from "~/lib/tree";
 
@@ -31,6 +32,7 @@ export interface PendingUpload { file: File; path: string }
 /** Uploads files into the project: text files become collaborative text, everything else an asset. */
 export async function uploadFiles(projectId: string, files: PendingUpload[], taken: Set<string>): Promise<string[]> {
   const written: string[] = [];
+  if (!canEditNow()) { noteReadOnly("upload files"); return written; }
   await Promise.all(files.map(async ({ file, path: wanted }) => {
     const id = nextId++;
     let path: string;

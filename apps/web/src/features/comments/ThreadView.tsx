@@ -6,6 +6,7 @@ import { Avatar } from "~/ui/Avatar";
 import { Tip } from "~/ui/Tooltip";
 import { Menu, useMenu } from "~/ui/Menu";
 import { confirmDialog } from "~/ui/confirm";
+import { useCan } from "~/features/auth/access";
 import { useIdentity } from "~/lib/identity";
 import { absoluteTime, relativeTime } from "~/lib/time";
 import { formatShortcut } from "~/lib/platform";
@@ -57,6 +58,7 @@ interface Props {
 
 export function ThreadView({ doc, thread: t, focusReply, onClose, onAccept, line }: Props) {
   const myName = useIdentity((s) => s.identity.name);
+  const can = useCan();
   const [reply, setReply] = useState("");
   const more = useMenu();
   const open = isOpen(t);
@@ -83,14 +85,14 @@ export function ThreadView({ doc, thread: t, focusReply, onClose, onAccept, line
         {line != null && <span className="thread__where tnum">line {line}</span>}
         {status && <span className={`badge${orphaned ? " badge--warn" : sugg?.status === "accepted" ? " badge--accent" : ""}`}>{status}</span>}
         <span className="thread__spacer" />
-        {!(sugg && sugg.status !== "open") && (
+        {!(sugg && sugg.status !== "open") && (can.canEdit || (can.canComment && mine)) && (
           <Tip label={t.resolved ? "Reopen" : "Resolve"} side="bottom">
             <button type="button" className="icon-btn icon-btn--sm" aria-label={t.resolved ? "Reopen thread" : "Resolve thread"} onClick={() => { threadActions.resolve(doc, t.id, !t.resolved); if (!t.resolved) onClose(); }}>
               {t.resolved ? <RotateCcw size={14} /> : <Check size={15} />}
             </button>
           </Tip>
         )}
-        {mine && (
+        {mine && can.canEdit && (
           <>
             <Tip label="More"><button ref={more.ref} type="button" className="icon-btn icon-btn--sm" aria-label="More actions" aria-haspopup="menu" onClick={more.toggle}><MoreHorizontal size={15} /></button></Tip>
             <Menu anchor={more.ref} open={more.open} onClose={more.close} placement="bottom-end" items={[{ id: "del", label: "Delete thread", icon: <Trash2 size={14} />, danger: true, onSelect: () => void remove() }]} />
@@ -106,7 +108,7 @@ export function ThreadView({ doc, thread: t, focusReply, onClose, onAccept, line
             <del>{t.anchor.quote || "∅"}</del>
             <ins>{sugg.replacement || <em>delete</em>}</ins>
           </div>
-          {sugg.status === "open" && (
+          {sugg.status === "open" && can.canEdit && (
             <div className="thread__sugg-actions">
               <Tip label="Apply this change" desc="Undo with the editor’s undo"><button type="button" className="btn btn--sm btn--primary" disabled={orphaned} onClick={onAccept}><Check size={14} /> Accept</button></Tip>
               <button type="button" className="btn btn--sm" onClick={() => { threadActions.reject(doc, t.id); onClose(); }}>Reject</button>
@@ -116,17 +118,17 @@ export function ThreadView({ doc, thread: t, focusReply, onClose, onAccept, line
       )}
 
       <ol className="thread__msgs">
-        {t.messages.map((m) => <Message key={m.id} doc={doc} threadId={t.id} m={m} mine={m.author?.name === myName} />)}
+        {t.messages.map((m) => <Message key={m.id} doc={doc} threadId={t.id} m={m} mine={m.author?.name === myName && can.canEdit} />)}
         {t.messages.length === 0 && <li className="thread__empty">No messages yet.</li>}
       </ol>
 
-      <div className="thread__reply">
+      {can.canComment ? <div className="thread__reply">
         <GrowingText
           value={reply} onChange={(e) => setReply(e.target.value)} onKeyDown={(e) => submitKey(e, send)} autoFocusEnd={focusReply}
           placeholder={t.messages.length ? "Reply…" : "Add a note…"} aria-label="Reply" maxLength={4000} data-keep-focus
         />
         <Tip label="Send" shortcut="Mod-Enter"><button type="button" className="btn btn--sm btn--primary" disabled={!reply.trim()} onClick={send}>Reply</button></Tip>
-      </div>
+      </div> : <p className="thread__empty">View only: you can read this thread but not reply.</p>}
     </div>
   );
 }

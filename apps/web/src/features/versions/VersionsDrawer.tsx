@@ -1,3 +1,4 @@
+import { canEditNow, noteReadOnly } from "~/features/auth/access";
 import { lazy, Suspense, useState } from "react";
 import { Bookmark, Clock, RotateCcw, Save } from "lucide-react";
 import type { VersionSummary } from "@typst-collab/shared";
@@ -32,6 +33,7 @@ export function VersionsDrawer({ open, onClose, projectId, session }: { open: bo
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEditNow()) { noteReadOnly("save versions"); return; }
     setSaving(true);
     try {
       await api.createVersion(projectId, label.trim() || undefined);
@@ -43,6 +45,7 @@ export function VersionsDrawer({ open, onClose, projectId, session }: { open: bo
   };
 
   const restore = async (v: VersionSummary) => {
+    if (!canEditNow()) { noteReadOnly("restore versions"); return; }
     const ok = await confirmDialog({
       title: "Restore this version?",
       message: `The project returns to how it was ${absoluteTime(v.createdAt)}, for everyone. Your current state is saved first, so you can undo this from the list.`,

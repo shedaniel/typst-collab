@@ -4,11 +4,18 @@ import type {
 import { identityHeaders } from "./identity";
 
 export class ApiError extends Error {
-  constructor(readonly status: number, readonly code: string, message: string) {
+  constructor(readonly status: number, readonly code: string, message: string, readonly details?: unknown) {
     super(message);
     this.name = "ApiError";
   }
 }
+
+/**
+ * Where auth failures from anywhere (REST, uploads, streams) are reported; the auth store installs the handler.
+ * A 401 `unauthenticated` ends the session, `setup_required` / `password_change_required` send the user to the forced screen.
+ */
+export const authEvents: { onFailure: ((e: ApiError) => void) | null } = { onFailure: null };
+export const reportAuthFailure = (e: ApiError) => { if (e.status === 401 || e.status === 403) authEvents.onFailure?.(e); };
 
 /** GET /api/projects/:id/export-options */
 export interface ExportCapabilities { standards: string[]; supportsTags: boolean; supportsPages: boolean }
@@ -20,21 +27,30 @@ export interface ServerConfig {
   typstVersion: string;
 }
 
+/** For raw `fetch` call sites (streams, exports, lookups): report a 401/403 the way `request()` does. */
+export async function checkAuthResponse(res: Response): Promise<void> {
+  if (res.status === 401 || res.status === 403) reportAuthFailure(await toError(res.clone()));
+}
+
 const enc = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 
 async function toError(res: Response): Promise<ApiError> {
   let code = "http_error";
   let message = `${res.status} ${res.statusText}`;
+  let details: unknown;
   try {
     const body = (await res.json()) as ApiErrorBody;
     if (body?.error) {
       code = body.error.code;
       message = body.error.message;
+      details = body.error.details;
     }
   } catch {
     /* non-JSON error body */
   }
-  return new ApiError(res.status, code, message);
+  const retry = Number(res.headers.get("retry-after"));
+  if (!details && retry > 0) details = { retryAfterSec: retry };
+  return new ApiError(res.status, code, message, details);
 }
 
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
@@ -46,7 +62,7 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
   } catch {
     throw new ApiError(0, "network", "Cannot reach the server. Check your connection and try again.");
   }
-  if (!res.ok) throw await toError(res);
+  if (!res.ok) { const err = await toError(res); reportAuthFailure(err); throw err; }
   return res;
 }
 
@@ -56,6 +72,11 @@ const send = (method: string, body?: unknown) => ({
   headers: { "Content-Type": "application/json" },
   body: body === undefined ? undefined : JSON.stringify(body),
 });
+
+/** For feature code that adds its own endpoints (auth, admin, sharing). */
+export const apiJson = json;
+export const apiSend = send;
+export const apiRequest = request;
 
 export const api = {
   config: () => json<ServerConfig>("/api/config"),
@@ -105,9 +126,11 @@ export function uploadAsset(
         try { resolve(JSON.parse(xhr.responseText) as AssetMeta); } catch { reject(new ApiError(xhr.status, "bad_response", "Unexpected server response.")); }
         return;
       }
-      let message = `Upload failed (${xhr.status})`;
-      try { message = (JSON.parse(xhr.responseText) as ApiErrorBody).error.message; } catch { /* keep default */ }
-      reject(new ApiError(xhr.status, "upload_failed", message));
+      let message = `Upload failed (${xhr.status})`, code = "upload_failed";
+      try { const e = (JSON.parse(xhr.responseText) as ApiErrorBody).error; message = e.message; code = e.code; } catch { /* keep default */ }
+      const err = new ApiError(xhr.status, code, message);
+      reportAuthFailure(err);
+      reject(err);
     };
     xhr.send(file);
   });

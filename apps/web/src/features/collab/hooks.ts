@@ -14,8 +14,8 @@ export function useSession(): CollabSession {
 
 export function useConnection(session: CollabSession) {
   const key = useSyncExternalStore(session.subscribe, session.snapshot);
-  const [status, synced] = key.split("|");
-  return { status: status as "connecting" | "connected" | "disconnected", synced: synced === "true" };
+  const [status, synced, denied, closed] = key.split("|");
+  return { status: status as "connecting" | "connected" | "disconnected", synced: synced === "true", denied: denied || null, closed: closed ? Number(closed) : null };
 }
 
 /** Subscribe to Y.AbstractType changes with a cheap version counter. */

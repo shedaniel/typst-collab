@@ -5,7 +5,10 @@ import {
   type ClientIdentity, type ThreadKind,
 } from "@typst-collab/shared";
 import { useIdentity } from "~/lib/identity";
+import { useWorkspace } from "~/features/workspace/store";
 import { toast } from "~/lib/toasts";
+import { commentsViaRest } from "~/features/auth/access";
+import { apiJson, apiSend, errorMessage } from "~/lib/api";
 import { ThreadIndex } from "./model";
 
 /** Local thread writes use this origin. It is never tracked by an editor undo manager, so Cmd-Z never removes a reply. */
@@ -34,8 +37,25 @@ function guard<T>(what: string, fn: () => T): T | null {
   try { return fn(); } catch (e) { toast.error(`Couldn’t ${what}`, e instanceof Error ? e.message : String(e)); return null; }
 }
 
+/**
+ * Commenters cannot write the Y.Doc (the server drops it): their comments, replies and resolves go through the REST thread
+ * endpoints, and show up in the document like anyone's once the server has written them.
+ */
+const rest = {
+  async run(what: string, fn: () => Promise<unknown>) {
+    try { await fn(); } catch (e) { toast.error(`Couldn’t ${what}`, errorMessage(e)); }
+  },
+  create(projectId: string, input: { kind: ThreadKind; file: string; from: number; to: number; text?: string; replacement?: string }) {
+    return rest.run("add the comment", () => apiJson(`/api/projects/${projectId}/threads`, apiSend("POST", { ...input, text: input.text?.trim() || undefined })));
+  },
+  reply(projectId: string, id: string, text: string) { return rest.run("reply", () => apiJson(`/api/projects/${projectId}/threads/${id}/replies`, apiSend("POST", { text: text.trim() }))); },
+  resolve(projectId: string, id: string, resolved: boolean) { return rest.run(resolved ? "resolve" : "reopen", () => apiJson(`/api/projects/${projectId}/threads/${id}/resolve`, apiSend("POST", { resolved }))); },
+};
+const projectIdOf = () => useWorkspace.getState().projectId ?? "";
+
 export const threadActions = {
   create(doc: Y.Doc, input: { kind: ThreadKind; file: string; from: number; to: number; text?: string; replacement?: string }) {
+    if (commentsViaRest()) { void rest.create(projectIdOf(), input); return null; }
     return guard("add the comment", () => {
       let id = "";
       doc.transact(() => { id = createThread(doc, { ...input, author: me(), text: input.text?.trim() || undefined }); }, ORIGIN);
@@ -43,12 +63,14 @@ export const threadActions = {
     });
   },
   reply(doc: Y.Doc, id: string, text: string) {
+    if (commentsViaRest()) return void rest.reply(projectIdOf(), id, text);
     return guard("reply", () => doc.transact(() => addThreadMessage(doc, id, me(), text.trim()), ORIGIN));
   },
   edit(doc: Y.Doc, id: string, messageId: string, text: string) {
     return guard("edit the message", () => editThreadMessage(doc, id, messageId, text.trim()));
   },
   resolve(doc: Y.Doc, id: string, resolved: boolean) {
+    if (commentsViaRest()) return void rest.resolve(projectIdOf(), id, resolved);
     return guard(resolved ? "resolve" : "reopen", () => setThreadResolved(doc, id, resolved, me()));
   },
   remove(doc: Y.Doc, id: string) {

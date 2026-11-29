@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check, Copy, ShieldOff } from "lucide-react";
 import { Dialog } from "~/ui/Dialog";
+import { useAuth } from "~/lib/auth";
 import { api } from "~/lib/api";
 import { useAsync } from "~/lib/useAsync";
 import "./mcp.css";
@@ -31,6 +32,7 @@ export function ConnectDialog({ open, onClose, projectId, projectName }: { open:
   const [client, setClient] = useState<Client>("claude-code");
   const url = config.data?.mcpUrl ?? `${location.origin}/mcp`;
   const s = snippet(client, url);
+  const accounts = useAuth((a) => a.mode === "accounts");
 
   return (
     <Dialog
@@ -40,14 +42,21 @@ export function ConnectDialog({ open, onClose, projectId, projectName }: { open:
       <div className="mcp-tabs segmented" role="tablist" aria-label="Client">
         {(Object.keys(NAMES) as Client[]).map((c) => <button key={c} type="button" role="tab" aria-selected={client === c} onClick={() => setClient(c)}>{NAMES[c]}</button>)}
       </div>
-      <p className="mcp-note">{s.note}</p>
-      <CodeBlock code={s.code} />
+      {accounts ? (
+        <div className="mcp-warn" role="note" style={{ background: "var(--accent-soft)", color: "var(--accent-strong)" }}>
+          <ShieldOff size={15} aria-hidden="true" />
+          <span>This instance has accounts, so an agent has to sign in with a personal access token. Creating tokens is not available yet; it arrives in a later update. The endpoint is <code>{url}</code>.</span>
+        </div>
+      ) : (<>
+        <p className="mcp-note">{s.note}</p>
+        <CodeBlock code={s.code} />
+      </>)}
       <div className="mcp-facts">
         <div className="mcp-fact"><span className="mcp-fact__k">This project</span><span className="mcp-fact__v">Tell the agent “<strong>{projectName}</strong>” or id <code>{projectId}</code></span></div>
         <div className="mcp-fact"><span className="mcp-fact__k">Can do</span><span className="mcp-fact__v">Read and edit files, create projects, compile, see rendered pages, manage versions</span></div>
         {config.data?.typstVersion && <div className="mcp-fact"><span className="mcp-fact__k">Typst</span><span className="mcp-fact__v tnum">{config.data.typstVersion} · server {config.data.version}</span></div>}
       </div>
-      <p className="mcp-warn"><ShieldOff size={15} aria-hidden="true" /> There is no authentication. Anyone who can reach this address can use it, so keep it on a trusted network.</p>
+      {!accounts && <p className="mcp-warn"><ShieldOff size={15} aria-hidden="true" /> There is no authentication. Anyone who can reach this address can use it, so keep it on a trusted network.</p>}
     </Dialog>
   );
 }

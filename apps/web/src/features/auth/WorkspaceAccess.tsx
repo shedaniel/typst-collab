@@ -1,0 +1,56 @@
+import { useEffect } from "react";
+import { Eye, MessageSquare, ShieldAlert } from "lucide-react";
+import type { CollabSession } from "~/features/collab/session";
+import { useConnection } from "~/features/collab/hooks";
+import { Tip } from "~/ui/Tooltip";
+import { isAccounts } from "~/lib/auth";
+import { noteReadOnly, useAccess, useCan } from "./access";
+import { YJS_READ_ONLY_PREFIX } from "@typst-collab/shared";
+
+/** Feeds the socket's verdicts into the access store, and raises a notice when something wrote locally despite being read-only. */
+export function useWorkspaceAccess(session: CollabSession) {
+  const { denied, closed } = useConnection(session);
+  useEffect(() => {
+    if (!isAccounts()) return;
+    const role = denied?.startsWith(YJS_READ_ONLY_PREFIX) ? denied.slice(YJS_READ_ONLY_PREFIX.length) : null;
+    useAccess.setState({ denied: role === "viewer" || role === "commenter" ? role : null });
+  }, [denied]);
+  useEffect(() => {
+    if (closed === 4401 || closed === 4403 || closed === 4404) useAccess.setState({ lost: closed });
+  }, [closed]);
+  // the safety net: a local change to the shared document while read-only will be dropped by the server, so say so
+  useEffect(() => {
+    if (!isAccounts()) return;
+    const onUpdate = (_u: Uint8Array, origin: unknown) => {
+      if (origin === session.provider || origin === "authorship") return;
+      const s = useAccess.getState();
+      if (!s.canEdit || s.denied) noteReadOnly("save changes to the text");
+    };
+    session.doc.on("update", onUpdate);
+    return () => session.doc.off("update", onUpdate);
+  }, [session]);
+}
+
+/** "View only" / "Comment only" in the header, with the reason on hover. */
+export function ReadOnlyChip() {
+  const { canEdit, role, viaAdmin } = useCan();
+  if (canEdit) return null;
+  const comment = role === "commenter";
+  return (
+    <Tip label={comment ? "Comment only" : "View only"} desc={comment ? "You can read, comment and suggest. The text is read-only." : "You can read and export this project. Ask the owner for edit access."} side="bottom">
+      <span className={`rochip${comment ? " rochip--comment" : ""}`} role="status">{comment ? <MessageSquare size={12} aria-hidden="true" /> : <Eye size={12} aria-hidden="true" />}{comment ? "Comment only" : "View only"}{viaAdmin ? "" : ""}</span>
+    </Tip>
+  );
+}
+
+/** Edit rights were taken away while the project was open: say what happened, and that nothing typed was discarded. */
+export function DowngradeBanner() {
+  const denied = useAccess((s) => s.denied);
+  const canEditRole = useAccess((s) => s.canEdit);
+  if (!denied || !canEditRole) return null; // from the start read-only roles do not need this banner
+  return (
+    <div className="banner banner--off" role="alert">
+      <ShieldAlert size={14} aria-hidden="true" /> <strong>You no longer have edit access.</strong> The text is now read-only. Anything you typed in the last few seconds may not have been saved: copy it before you leave this page.
+    </div>
+  );
+}

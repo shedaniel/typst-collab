@@ -11,6 +11,9 @@ import { useCollaborators } from "~/features/collab/hooks";
 import { LspConnection } from "~/features/editor/lsp/connection";
 import { useProblems } from "~/features/problems/store";
 import { watchSession } from "~/features/version/watch";
+import { DowngradeBanner, useWorkspaceAccess } from "~/features/auth/WorkspaceAccess";
+import { useAccess } from "~/features/auth/access";
+import { AccessEnded } from "~/features/auth/AccessScreens";
 import { startSharesModel } from "~/features/wordcount/sharesModel";
 import { refreshMissingFromServer, useMissingAssets } from "~/features/assets/missing";
 import { startWordCountModel } from "~/features/wordcount/model";
@@ -99,6 +102,8 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
   const lspRefs = useLsp((s) => s.references);
 
   usePresenceSync(session);
+  useWorkspaceAccess(session);
+  const lost = useAccess((s) => s.lost);
   useEffect(() => { if (narrow) setDrawer(false); }, [active, narrow]); // opening a file closes the drawer
   useEffect(() => startWordCountModel(session), [session]);
   useEffect(() => startSharesModel(session), [session]);
@@ -165,6 +170,7 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
   };
 
   const showSidebar = narrow ? drawer : ui.sidebarOpen;
+  if (lost) return <AccessEnded code={lost} />;
   return (
     <div className="ws">
       <TopBar project={project} session={session} narrow={narrow} pane={pane} onPane={setPane} onProjectRenamed={onRenamed} sidebarOpen={showSidebar} onSidebar={() => (narrow ? setDrawer((d) => !d) : ui.set("sidebarOpen", !ui.sidebarOpen))} />
@@ -189,6 +195,7 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
           {(!narrow || pane === "editor") && (
             <div className="ws__editor">
               <ConnectionBanner session={session} />
+              <DowngradeBanner />
               <FollowBanner people={people} />
               <div className="ws__editor-main">
                 <ErrorBoundary scope="The editor">

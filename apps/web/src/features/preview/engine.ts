@@ -7,6 +7,7 @@ import type { DocRegions, RawPageGeometry } from "./overlays/geometry";
 export interface ProbeResult { pages: RawPageGeometry[] | null; regions: DocRegions | null }
 export interface SnippetResult { data: Uint8Array | null; error: string | null }
 import { usePreview } from "./store";
+import { ApiError, reportAuthFailure } from "~/lib/api";
 import { STEP_ORDER } from "./bootProgress";
 import { bootDispatch, bootLog, handleBootMessage, useBoot } from "./bootStore";
 import { createCompileWorker, takeWarmWorker } from "./warm";
@@ -273,6 +274,7 @@ export class PreviewEngine {
     switch (m.t) {
       case "booting": store.set({ phase: "booting", bootReason: this.recovering ? "recover" : m.reason }); break;
       case "boot": case "log": handleBootMessage(m); break;
+      case "auth": reportAuthFailure(new ApiError(m.status, m.status === 401 ? "unauthenticated" : "forbidden", "The preview was refused a file")); break;
       case "ready":
         this.ready = true;
         this.schedule(0);

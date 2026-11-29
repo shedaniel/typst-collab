@@ -5,11 +5,19 @@ import { Avatar } from "~/ui/Avatar";
 import { Popover } from "~/ui/Popover";
 import { Tip } from "~/ui/Tooltip";
 import { NAME_MAX, useIdentity } from "~/lib/identity";
+import { AccountMenu } from "~/features/auth/AccountMenu";
+import { useAuth } from "~/lib/auth";
 import { formatIp } from "~/lib/ip";
 import { AGENT_ICON } from "@typst-collab/shared";
 
 /** Profile popover: rename, re-roll icon/colour, and shows the IP collaborators see. */
-export function IdentityMenu({ size = 28, takenNames = [] }: { size?: number; takenNames?: string[] }) {
+/** Local random identity (`none` mode) or the account menu (accounts mode). */
+export function IdentityMenu(props: { size?: number; takenNames?: string[] }) {
+  const signedIn = useAuth((s) => s.mode === "accounts" && !!s.me);
+  return signedIn ? <AccountMenu size={props.size} /> : <LocalIdentityMenu {...props} />;
+}
+
+function LocalIdentityMenu({ size = 28, takenNames = [] }: { size?: number; takenNames?: string[] }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const { identity, setName, setIcon, setColor, reroll } = useIdentity();

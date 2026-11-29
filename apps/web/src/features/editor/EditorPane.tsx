@@ -8,12 +8,14 @@ import { CodeEditor } from "./CodeEditor";
 import { EditorTabs } from "./EditorTabs";
 import { AssetViewer, Placeholder } from "./FileViewers";
 import { FormatToolbar } from "./FormatToolbar";
+import { useCan } from "~/features/auth/access";
 import { Breadcrumbs } from "./Breadcrumbs";
 import { StickyHeadings } from "./StickyHeadings";
 import { useUi } from "~/lib/uiStore";
 
 export function EditorPane({ session, projectId }: { session: CollabSession; projectId: string }) {
   const active = useWorkspace((s) => s.active);
+  const { canEdit } = useCan();
   const mainFile = useMainFile(session);
   const entries = useProjectEntries(session);
   const { synced } = useConnection(session);
@@ -33,7 +35,7 @@ export function EditorPane({ session, projectId }: { session: CollabSession; pro
   return (
     <section className="editor" aria-label="Editor">
       <EditorTabs mainFile={mainFile} />
-      {showToolbar && ytext && <FormatToolbar />}
+      {showToolbar && ytext && canEdit && <FormatToolbar />}
       {ytext && <Breadcrumbs />}
       <div className="editor__body">{body}{ytext && <StickyHeadings />}</div>
     </section>

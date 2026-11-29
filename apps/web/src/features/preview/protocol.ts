@@ -23,6 +23,8 @@ export type FromWorker =
   /** progress of the compiler download, fonts and assets */
   | { t: "boot"; ev: BootEvent }
   | { t: "log"; line: string }
+  /** a fetch the worker made was refused (401/403): the page decides what that means (sign in again) */
+  | { t: "auth"; status: number }
   | { t: "booting"; reason: BootReason }
   | { t: "compiled"; id: number; ok: boolean; /** artifact for the renderer; absent when compilation failed */ data: Uint8Array | null; /** "reset" replaces the document, "merge" patches it */ action: "reset" | "merge"; diagnostics: Diagnostic[]; ms: number; /** assets whose content could not be fetched from storage */ missing: string[] }
   | { t: "probe"; id: number; pages: RawPageGeometry[] | null; regions: DocRegions | null }

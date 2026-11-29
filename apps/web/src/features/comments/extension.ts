@@ -1,3 +1,5 @@
+import { canCommentNow } from "~/features/auth/access";
+import { toast } from "~/lib/toasts";
 import { currentIdentity, useAuthorDirectory } from "~/features/authorship/directory";
 import { Facet, Prec, RangeSet, StateEffect, StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
 import {
@@ -242,6 +244,7 @@ const selectionBar = showTooltip.compute(["selection", field], (state): Tooltip 
 export function startCompose(view: EditorView, kind: ThreadKind, at?: number): boolean {
   const cfg = view.state.facet(commentsConfig);
   if (!cfg) return false;
+  if (!canCommentNow()) { toast.info("Comments are off", "Your role on this project does not include commenting."); return true; }
   const sel = view.state.selection.main;
   let from = at ?? sel.from, to = at ?? sel.to;
   if (kind === "pin") to = from;

@@ -13,6 +13,8 @@ import { editorTheme } from "./theme";
 import { typstLanguage } from "./language";
 import { bold, demoteHeading, inlineMath, inlineRaw, insertLink, italic, promoteHeading, setHeadingLevel, tabIndent } from "./commands";
 import { goToDefinition } from "../navigation";
+import { canEditNow, noteReadOnly } from "~/features/auth/access";
+import { ySyncAnnotation } from "y-codemirror.next";
 import { createFindPanel, findPanelKeymap, openFind } from "./findPanel";
 import { typstServerCompletion } from "../lsp/completion";
 import { snippetSource } from "./snippets";
@@ -42,6 +44,14 @@ import { pathToUri } from "../lsp/uri";
 
 export const wrapCompartment = new Compartment();
 export const completionCompartment = new Compartment();
+/** Read-only for viewers and commenters (and after the server refuses writes). */
+export const readOnlyCompartment = new Compartment();
+export const readOnlyExtension = (readOnly: boolean): Extension => (readOnly ? EditorState.readOnly.of(true) : []);
+/** Whatever tries to change the text locally in a read-only project (toolbar dialogs, commands, paste, drops) is stopped and explained. */
+const readOnlyGuard = EditorState.transactionFilter.of((tr) => {
+  if (tr.docChanged && !tr.annotation(ySyncAnnotation) && !canEditNow()) { noteReadOnly("edit the text"); return []; }
+  return tr;
+});
 export const vimCompartment = new Compartment();
 export const lspUiCompartment = new Compartment();
 
@@ -91,6 +101,8 @@ export function buildExtensions(b: EditorBuild): Extension[] {
     highlightActiveLine(),
     highlightSelectionMatches({ minSelectionLength: 3 }),
     search({ top: true, createPanel: createFindPanel }),
+    readOnlyCompartment.of(readOnlyExtension(!canEditNow())),
+    readOnlyGuard,
     completionCompartment.of(completionExtension(b.lspReady)),
     lspUiCompartment.of(lspUiExtension(b.lspReady)),
     wrapCompartment.of(b.wrap ? EditorView.lineWrapping : []),
