@@ -3,6 +3,10 @@
 #
 # NO AUTHENTICATION: anyone who can reach port ${APP_PORT} can read/edit every project. Internal networks only.
 
+# Fixed project name => volumes are `typst-collab_app-data` / `typst-collab_minio-data`, whatever the checkout directory is called.
+# The local dev stack (scripts/dev.sh + docker-compose.dev.yml) uses a different project name, so `down -v` on one never touches the other.
+name: typst-collab
+
 x-logging: &default-logging
   driver: json-file
   options:

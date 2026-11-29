@@ -70,6 +70,8 @@ export interface ProjectStore {
   putAsset(projectId: string, path: string, data: Uint8Array, mime?: string, actor?: ClientIdentity): Promise<AssetMeta>;
   /** `range` (inclusive byte offsets) streams only that slice. */
   getAsset(projectId: string, path: string, range?: { start: number; end: number }): Promise<{ meta: AssetMeta; body: ReadableStream<Uint8Array>; } | null>;
+  /** Paths of assets whose blob is missing from object storage (cached S3 listing; empty if storage is unreachable). */
+  missingAssets?(projectId: string): Promise<string[]>;
   getAssetBytes(projectId: string, path: string): Promise<Uint8Array | null>;
 
   // ---- versions

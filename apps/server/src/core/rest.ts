@@ -3,7 +3,7 @@ import { z } from "zod";
 import { MAX_ASSET_BYTES, MAX_TEXT_BYTES, randomIdentity, type SessionInfo } from "@typst-collab/shared";
 import type { AppContext } from "../context";
 import type { ProjectStoreImpl } from "./store";
-import { NotFoundError, TooLargeError, ValidationError } from "./errors";
+import { AssetBlobMissingError, NotFoundError, TooLargeError, ValidationError } from "./errors";
 import { parseZip, exportZip } from "./zip";
 import pkg from "../../package.json";
 
@@ -239,7 +239,7 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
     const range = parseRange(c.req.header("range"), meta.size);
     if (range === "unsat") { headers.set("content-range", `bytes */${meta.size}`); return new Response(null, { status: 416, headers }); }
     const res = await store.getAsset(id, path, range ?? undefined);
-    if (!res) throw new NotFoundError("Asset data is missing");
+    if (!res) throw new AssetBlobMissingError();
     if (range) {
       headers.set("content-range", `bytes ${range.start}-${range.end}/${meta.size}`);
       headers.set("content-length", String(range.end - range.start + 1));

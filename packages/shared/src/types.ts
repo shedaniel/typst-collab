@@ -27,6 +27,8 @@ export interface TreeEntry {
   size?: number; // bytes (utf8 length for text files)
   mime?: string;
   updatedAt?: number;
+  /** Assets only: the blob is gone from object storage (metadata still references it); re-upload to fix. */
+  missing?: boolean;
 }
 
 export type VersionKind = "auto" | "manual" | "pre-restore" | "import" | "agent";

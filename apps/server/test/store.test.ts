@@ -291,13 +291,15 @@ describe("workspace", () => {
     core.store.docs.release(l);
   });
 
-  test("a missing blob does not break other files; flush reports it", async () => {
+  test("a missing blob is skipped without breaking other files", async () => {
     const m = await store().putAsset(id, "x.png", new Uint8Array([1]));
     core.blobs.objects.delete(`projects/${id}/blobs/${m.hash}`);
     const lease = await store().acquireWorkspace(id);
     expect(existsSync(join(lease.dir, "main.typ"))).toBe(true);
     await store().writeText(id, "z.typ", "z");
-    await expect(lease.flush()).rejects.toThrow(/missing/);
+    await lease.flush();
+    expect(existsSync(join(lease.dir, "z.typ"))).toBe(true);
+    expect(existsSync(join(lease.dir, "x.png"))).toBe(false);
     lease.release();
   });
 });

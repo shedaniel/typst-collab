@@ -17,6 +17,10 @@ export class ConflictError extends AppError {
 export class TooLargeError extends AppError {
   constructor(message: string) { super(413, "payload_too_large", message); }
 }
+/** Asset metadata exists but its blob is gone from object storage (e.g. the bucket was wiped). */
+export class AssetBlobMissingError extends AppError {
+  constructor() { super(404, "asset_blob_missing", "Asset content is missing from storage; re-upload it."); }
+}
 /** `editText` failure: oldText missing or ambiguous. */
 export class EditError extends AppError {
   constructor(message: string) { super(422, "edit_failed", message); }

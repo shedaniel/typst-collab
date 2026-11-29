@@ -50,13 +50,32 @@ function pdfPageCount(pdf: Uint8Array): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
+/**
+ * When assets are missing from storage (the workspace simply lacks the file) and an error already points at one of them,
+ * add an explicit hint right after that error: file-not-found alone does not tell the user to re-upload.
+ */
+export function withMissingAssetHints(diagnostics: Diagnostic[], missing: string[]): Diagnostic[] {
+  if (!missing.length) return diagnostics;
+  const out: Diagnostic[] = [];
+  const hinted = new Set<string>();
+  for (const d of diagnostics) {
+    out.push(d);
+    if (d.severity !== "error") continue;
+    const path = missing.find((p) => !hinted.has(p) && d.message.includes(p));
+    if (!path) continue;
+    hinted.add(path);
+    out.push({ file: d.file, line: d.line, column: d.column, severity: "error", message: `Asset "${path}" is missing from storage — re-upload it` });
+  }
+  return out;
+}
+
 export function createCompileService(ctx: Pick<AppContext, "config" | "store">): CompileService {
   const { config, store } = ctx;
   const limiter = new Semaphore(Math.max(2, Math.min(4, availableParallelism())));
   const coalescer = new Coalescer<CompileOutput>();
   const packageDir = join(config.packageCacheDir, "typst");
 
-  async function runTypst(lease: WorkspaceLease, main: string, opts: CompileOptions | null, extra: string[]): Promise<CompileOutput> {
+  async function runTypst(lease: WorkspaceLease, main: string, opts: CompileOptions | null, extra: string[], missing: string[]): Promise<CompileOutput> {
     const out = await mkdtemp(join(tmpdir(), "typst-collab-"));
     const started = performance.now();
     try {
@@ -82,7 +101,7 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
         },
       });
 
-      const diagnostics = parseDiagnostics(run.stderr).slice(0, MAX_DIAGNOSTICS);
+      const diagnostics = withMissingAssetHints(parseDiagnostics(run.stderr).slice(0, MAX_DIAGNOSTICS), missing);
       const scrub = (d: Diagnostic): Diagnostic => ({ ...d, message: d.message.replaceAll(`${lease.dir}/`, "") });
       const hasError = diagnostics.some((d) => d.severity === "error");
       const failed = run.code !== 0;
@@ -125,7 +144,8 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
       const lease = await store.acquireWorkspace(projectId);
       try {
         await lease.flush();
-        return await limiter.run(() => runTypst(lease, main, opts, extra));
+        const missing = (await store.missingAssets?.(projectId).catch(() => [])) ?? [];
+        return await limiter.run(() => runTypst(lease, main, opts, extra, missing));
       } finally {
         lease.release();
       }

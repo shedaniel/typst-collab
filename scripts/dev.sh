@@ -4,7 +4,7 @@
 #   scripts/dev.sh up      start MinIO (+ create bucket) with the S3 API on localhost:9000, fetch tools
 #   scripts/dev.sh env     print `export ...` lines:   eval "$(scripts/dev.sh env)"
 #   scripts/dev.sh run     up + run `bun run dev` (server + web) with that environment
-#   scripts/dev.sh down    stop MinIO (data kept); `down -v` also deletes the MinIO volume
+#   scripts/dev.sh down    stop MinIO (data kept); `down -v` also deletes the DEV MinIO volume (typst-collab-dev_minio-data)
 #
 # Credentials/ports come from ./.env (same variables as docker compose), with the same defaults.
 set -euo pipefail
@@ -12,7 +12,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 export TOOLS_DIR="${TOOLS_DIR:-$ROOT/.tools}"
-COMPOSE=(docker compose -f docker-compose.yml -f docker-compose.dev.yml)
+# Dedicated compose project (containers, network, volumes `typst-collab-dev_*`): never shares state with the production
+# stack (`typst-collab`), so `docker compose down -v` there cannot wipe dev data and vice versa.
+DEV_PROJECT="typst-collab-dev"
+COMPOSE=(docker compose -p "$DEV_PROJECT" -f docker-compose.yml -f docker-compose.dev.yml)
 
 # read a variable from .env (not sourced) with a default
 envval() { local v; v="$(grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true)"; echo "${v:-$2}"; }

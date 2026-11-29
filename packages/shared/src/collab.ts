@@ -14,6 +14,10 @@ import { getFiles } from "./ydoc";
  *   doc.getMap("users")                      RESERVED: Y.PermanentUserData store (maps Yjs clientIDs -> user descriptions) used for
  *                                            per-author attribution (blame). Every client calls `new Y.PermanentUserData(doc)` and
  *                                            `.setUserMapping(doc, doc.clientID, identity.name)`. Do not use this key for anything else.
+ *   doc.getMap<AuthorInfo>("authors")        String(clientID) -> AuthorInfo (latest name/icon/colour of the session that owns that clientID).
+ *                                            Written by the web app the first time a session edits, and again when the user renames;
+ *                                            lets blame show current names and colours. Clients without an entry fall back to the
+ *                                            PermanentUserData name; unmapped clientIDs (server REST/MCP writes) are "Server / agent".
  *
  * Anchors use Yjs relative positions so they survive concurrent edits. `ThreadAnchor.start/end` are the JSON form
  * (`Y.relativePositionToJSON`) of positions in the file's Y.Text. `quote` is the anchored text at creation time (fallback display
@@ -22,7 +26,10 @@ import { getFiles } from "./ydoc";
  * Suggestions: kind "suggestion", anchor = range to replace, `suggestion.replacement` = new text ("" = delete). Accepting applies the
  * replacement to the Y.Text in one transaction (origin "suggestion-accept") and sets status "accepted"; rejecting sets "rejected".
  */
-export const YKEY_COLLAB = { threads: "threads", users: "users" } as const;
+export const YKEY_COLLAB = { threads: "threads", users: "users", authors: "authors" } as const;
+
+export type AuthorInfo = Pick<ClientIdentity, "name" | "icon" | "color" | "kind">;
+export const getAuthors = (doc: Y.Doc) => doc.getMap<AuthorInfo>(YKEY_COLLAB.authors);
 
 export type ThreadKind = "comment" | "suggestion" | "pin";
 
@@ -114,6 +121,72 @@ export function addThreadMessage(doc: Y.Doc, threadId: string, author: ClientIde
   msgs.push([{ id: newId(), author, text, createdAt: Date.now() }]);
 }
 
+/** Replace the text of one message in place (sets `editedAt`). Returns false if the thread or message is gone. */
+export function editThreadMessage(doc: Y.Doc, threadId: string, messageId: string, text: string): boolean {
+  const msgs = getThreads(doc).get(threadId)?.get("messages") as Y.Array<ThreadMessage> | undefined;
+  const i = msgs?.toArray().findIndex((x) => x.id === messageId) ?? -1;
+  if (!msgs || i < 0) return false;
+  const prev = msgs.get(i);
+  doc.transact(() => {
+    msgs.delete(i, 1);
+    msgs.insert(i, [{ ...prev, text, editedAt: Date.now() }]);
+  }, "threads");
+  return true;
+}
+
+/** Remove a whole thread (messages included). */
+export function deleteThread(doc: Y.Doc, threadId: string): void {
+  doc.transact(() => getThreads(doc).delete(threadId), "threads");
+}
+
+/** Mark an open suggestion rejected (and the thread resolved). Returns false if it is not an open suggestion. */
+export function rejectSuggestion(doc: Y.Doc, threadId: string, by?: ClientIdentity): boolean {
+  const m = getThreads(doc).get(threadId);
+  const s = m?.get("suggestion") as SuggestionPayload | undefined;
+  if (!m || m.get("kind") !== "suggestion" || s?.status !== "open") return false;
+  doc.transact(() => {
+    m.set("suggestion", { ...s, status: "rejected" } satisfies SuggestionPayload);
+    m.set("resolved", true);
+    if (by) m.set("resolvedBy", by);
+  }, "threads");
+  return true;
+}
+
+/**
+ * File moves replace the moved Y.Text with a fresh one, which kills relative positions. Call `captureThreadRanges` inside the move
+ * transaction *before* deleting the old texts, then `retargetThreads` after the new texts exist: anchors of moved files are re-created
+ * at the same offsets in the new text and `anchor.file` is updated. Threads whose range could not be resolved keep their old anchor
+ * (they show as orphaned).
+ */
+export function captureThreadRanges(doc: Y.Doc, paths: Iterable<string>): Map<string, { from: number; to: number }> {
+  const wanted = new Set(paths);
+  const out = new Map<string, { from: number; to: number }>();
+  getThreads(doc).forEach((m, id) => {
+    const a = m.get("anchor") as ThreadAnchor | undefined;
+    if (!a || !wanted.has(a.file)) return;
+    try { const r = resolveAnchor(doc, a); if (r) out.set(id, r); } catch { /* malformed anchor */ }
+  });
+  return out;
+}
+
+export function retargetThreads(doc: Y.Doc, moves: Map<string, string>, ranges: Map<string, { from: number; to: number }>): void {
+  const files = getFiles(doc);
+  getThreads(doc).forEach((m, id) => {
+    const a = m.get("anchor") as ThreadAnchor | undefined;
+    const to = a && moves.get(a.file);
+    const r = ranges.get(id);
+    const text = to ? files.get(to) : undefined;
+    if (!a || !to || !r || !text) return;
+    const from = Math.min(r.from, text.length), end = Math.min(r.to, text.length);
+    m.set("anchor", {
+      ...a,
+      file: to,
+      start: Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(text, from, 0)),
+      end: Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(text, end, -1)),
+    } satisfies ThreadAnchor);
+  });
+}
+
 export function setThreadResolved(doc: Y.Doc, threadId: string, resolved: boolean, by?: ClientIdentity): void {
   const m = getThreads(doc).get(threadId);
   if (!m) throw new Error("No such thread");
@@ -132,8 +205,11 @@ export function resolveAnchor(doc: Y.Doc, anchor: ThreadAnchor): { from: number;
   return { from: Math.min(s.index, e.index), to: Math.max(s.index, e.index) };
 }
 
-/** Apply an open suggestion to the text and mark it accepted (single transaction). */
-export function acceptSuggestion(doc: Y.Doc, threadId: string): boolean {
+/**
+ * Apply an open suggestion to the text and mark it accepted (single transaction). `origin` defaults to "suggestion-accept"; the web
+ * editor passes its Y.UndoManager so the accept (text + status) lands on the undo stack as one step.
+ */
+export function acceptSuggestion(doc: Y.Doc, threadId: string, origin: unknown = "suggestion-accept"): boolean {
   const m = getThreads(doc).get(threadId);
   const t = m && readThread(threadId, m);
   if (!m || !t || t.kind !== "suggestion" || t.suggestion?.status !== "open") return false;
@@ -145,7 +221,7 @@ export function acceptSuggestion(doc: Y.Doc, threadId: string): boolean {
     if (t.suggestion!.replacement) text.insert(range.from, t.suggestion!.replacement);
     m.set("suggestion", { ...t.suggestion!, status: "accepted" } satisfies SuggestionPayload);
     m.set("resolved", true);
-  }, "suggestion-accept");
+  }, origin);
   return true;
 }
 

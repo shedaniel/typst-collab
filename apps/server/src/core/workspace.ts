@@ -8,7 +8,20 @@ import type { BlobStore } from "./blobstore";
 import type { DocManager, LoadedDoc } from "./docs";
 import { log } from "./log";
 
-interface Want { sig: string; write(dest: string): Promise<void> }
+interface Want { sig: string; blob?: string; write(dest: string): Promise<void> }
+
+class MissingBlobError extends Error {}
+const MISSING_RETRY_MS = 30_000; // do not hit S3 again for a known-missing blob on every sync
+const WARN_EVERY_MS = 60_000;
+const warnedAt = new Map<string, number>();
+/** One warning per blob per minute, however many syncs/compiles run. */
+function warnMissing(project: string, path: string, hash: string) {
+  const key = `${project}/${hash}`, now = Date.now();
+  if (now - (warnedAt.get(key) ?? 0) < WARN_EVERY_MS) return;
+  if (warnedAt.size > 1000) warnedAt.clear();
+  warnedAt.set(key, now);
+  log.warn("asset blob missing from storage; skipping in workspace", { project, path, hash });
+}
 
 /** On-disk copy of one project, kept in sync with its live Y.Doc while at least one lease is held. */
 class Workspace {
@@ -17,6 +30,7 @@ class Workspace {
   linger?: ReturnType<typeof setTimeout>;
   private l!: LoadedDoc;
   private written = new Map<string, string>(); // relative path -> content signature
+  private missingUntil = new Map<string, number>(); // blob hash -> retry time
   private dirty = false;
   private timer?: ReturnType<typeof setTimeout>;
   private chain: Promise<void> = Promise.resolve();
@@ -34,6 +48,9 @@ class Workspace {
     this.dirty = true;
     await this.flush().catch(() => {}); // per-file failures are logged and retried on the next sync
   }
+
+  /** A blob was (re-)uploaded: forget that it was missing so the next sync materializes it. */
+  clearMissing(hash: string) { this.missingUntil.delete(hash); }
 
   stop() {
     clearTimeout(this.timer);
@@ -81,9 +98,10 @@ class Workspace {
       if (!m || typeof m.hash !== "string") continue;
       add(path, {
         sig: `a:${m.hash}`,
+        blob: m.hash,
         write: async (d) => {
           const body = await this.blobs.get(`projects/${this.id}/blobs/${m.hash}`);
-          if (!body) throw new Error(`blob ${m.hash} missing for ${path}`);
+          if (!body) throw new MissingBlobError(path);
           const out = Bun.file(d).writer(); // (Bun.write(path, Response(stream)) can stall on some streams)
           try { for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) out.write(chunk); } finally { await out.end(); }
         },
@@ -113,8 +131,16 @@ class Workspace {
       const worker = async () => {
         for (let i = next++; i < todo.length; i = next++) {
           const [p, w] = todo[i]!;
-          try { await this.writeFile(p, w); this.written.set(p, w.sig); }
-          catch (e) { this.lastError ??= e instanceof Error ? e : new Error(String(e)); log.warn("workspace write failed", { project: this.id, path: p, error: e }); }
+          try {
+            if ((this.missingUntil.get(w.blob ?? "") ?? 0) > Date.now()) { await this.skipMissing(p, w, false); continue; }
+            await this.writeFile(p, w);
+            this.written.set(p, w.sig);
+            this.missingUntil.delete(w.blob ?? "");
+          } catch (e) {
+            if (e instanceof MissingBlobError) { await this.skipMissing(p, w, true); continue; }
+            this.lastError ??= e instanceof Error ? e : new Error(String(e));
+            log.warn("workspace write failed", { project: this.id, path: p, error: e });
+          }
         }
       };
       await Promise.all(Array.from({ length: Math.min(4, todo.length) }, worker));
@@ -126,6 +152,12 @@ class Workspace {
       this.lastError = e instanceof Error ? e : new Error(String(e));
       log.error("workspace sync failed", { project: this.id, error: e });
     }
+  }
+
+  /** Missing blob: not an error. Leave the file absent (Typst then reports its normal "file not found") and retry later. */
+  private async skipMissing(path: string, w: Want, fresh: boolean) {
+    if (fresh) { this.missingUntil.set(w.blob!, Date.now() + MISSING_RETRY_MS); warnMissing(this.id, path, w.blob!); }
+    if (this.written.delete(path)) { const d = this.dest(path); if (d) await rm(d, { force: true }).catch(() => {}); } // stale older content
   }
 
   private async writeFile(rel: string, w: Want) {
@@ -210,6 +242,8 @@ export class WorkspaceManager {
     this.live.delete(ws.id);
     this.spaces.delete(ws.id);
   }
+
+  noteUploaded(projectId: string, hash: string) { this.live.get(projectId)?.clearMissing(hash); }
 
   /** Stop a project's workspace regardless of leases (project deleted). */
   closeProject(id: string) {

@@ -1,5 +1,11 @@
 # Dev override (used by scripts/dev.sh): expose the S3 API on the host so `bun run dev` can reach it.
 #   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d minio minio-init
+#
+# The dev stack has its OWN compose project name (and therefore its own containers, network and volumes:
+# typst-collab-dev_minio-data), separate from the production stack `typst-collab`. `docker compose down -v` on
+# either project can never delete the other one's data.
+name: typst-collab-dev
+
 services:
   minio:
     ports:

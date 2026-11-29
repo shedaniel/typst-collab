@@ -44,6 +44,8 @@ docker compose down        # keep data
 docker compose down -v     # also delete the app-data and minio-data volumes (destroys all projects!)
 ```
 
+The stack's compose project name is fixed to `typst-collab` (`name:` in `docker-compose.yml`), so its volumes are always `typst-collab_app-data` and `typst-collab_minio-data`. The local development stack (below) uses a separate project, `typst-collab-dev`.
+
 ## Architecture
 
 ```mermaid
@@ -251,7 +253,9 @@ bun run dev                                     # server (watch) + web (vite)
 | `bun run build` | Build the SPA to `apps/web/dist` |
 | `bun run typecheck` | Type-check all workspaces |
 | `bun run test` | Run tests |
-| `scripts/dev.sh down [-v]` | Stop dev MinIO (`-v` deletes its data) |
+| `scripts/dev.sh down [-v]` | Stop dev MinIO (`-v` deletes its data: the `typst-collab-dev_minio-data` volume only) |
+
+The dev stack runs as its **own compose project, `typst-collab-dev`** (`-p` in `scripts/dev.sh` and `name:` in `docker-compose.dev.yml`) with its own containers and volumes (`typst-collab-dev_minio-data`). It is independent of the production stack `typst-collab`, so running or tearing down (`down -v`) one can never touch the other's data. Note that the dev server keeps project metadata in `./data` (SQLite) and blobs in MinIO: if you delete the MinIO volume but keep `./data`, assets are reported as missing (re-upload them) until you also reset `./data`. Both stacks publish MinIO console port 9001 by default; set `MINIO_CONSOLE_PORT` in `.env` if you run them side by side.
 
 Layout: `packages/shared` (types, path rules, Yjs layout), `apps/server` (Hono server; `core`, `compile`, `mcp`, `lsp`), `apps/web` (React + Vite). Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 

@@ -25,6 +25,7 @@ const newProjectId = customAlphabet("abcdefghijklmnopqrstuvwxyz0123456789", 10);
 const AUTO_SNAPSHOT_MS = 5 * 60_000;
 const GC_EVERY_MS = 6 * 3_600_000;
 const GC_MIN_AGE_MS = 3_600_000;
+const BLOB_INDEX_TTL_MS = 10_000;
 const blobKey = (projectId: string, hash: string) => `projects/${projectId}/blobs/${hash}`;
 const utf8 = (s: string) => Buffer.byteLength(s);
 /** An agent's writes belong to one session while the gaps between them stay below this. */
@@ -69,6 +70,8 @@ export class ProjectStoreImpl implements ProjectStore {
   private templates: Map<string, Template>;
   private blobs: BlobStore;
   private lastGc = new Map<string, number>();
+  private blobIndex = new Map<string, { keys?: Set<string>; at: number; pending?: Promise<Set<string> | null> }>();
+  private lastIndexWarn = 0;
   private tick?: ReturnType<typeof setInterval>;
 
   constructor(o: StoreOptions) {
@@ -240,6 +243,7 @@ export class ProjectStoreImpl implements ProjectStore {
     this.activity.deleteProject(id);
     for (const k of [...this.agentLast.keys()]) if (k.startsWith(`${id}\0`)) this.agentLast.delete(k);
     this.lastGc.delete(id);
+    this.blobIndex.delete(id);
     try {
       await this.blobs.delete((await this.blobs.list(`projects/${id}/`)).map((b) => b.key));
     } catch (e) {
@@ -253,7 +257,36 @@ export class ProjectStoreImpl implements ProjectStore {
 
   // ------------------------------------------------------------------ files
 
+  /** Hashes of the project's blobs that exist in storage (one cached S3 listing); null when storage cannot be reached. */
+  private presentBlobs(projectId: string): Promise<Set<string> | null> {
+    let e = this.blobIndex.get(projectId);
+    if (!e) this.blobIndex.set(projectId, (e = { at: 0 }));
+    if (e.keys && Date.now() - e.at < BLOB_INDEX_TTL_MS) return Promise.resolve(e.keys);
+    const entry = e;
+    return (entry.pending ??= (async () => {
+      try {
+        const prefix = blobKey(projectId, "");
+        entry.keys = new Set((await this.blobs.list(prefix)).map((b) => b.key.slice(prefix.length)));
+        entry.at = Date.now();
+        return entry.keys;
+      } catch (err) {
+        if (Date.now() - this.lastIndexWarn > 60_000) { this.lastIndexWarn = Date.now(); log.warn("could not list project blobs", { project: projectId, error: err }); }
+        return null;
+      } finally {
+        entry.pending = undefined;
+      }
+    })());
+  }
+
+  async missingAssets(projectId: string): Promise<string[]> {
+    const assets = this.with(projectId, (l) => [...getAssets(l.doc)].map(([path, m]) => [path, m.hash] as const));
+    if (!assets.length) return [];
+    const present = await this.presentBlobs(projectId);
+    return present ? assets.filter(([, hash]) => !present.has(hash)).map(([path]) => path) : [];
+  }
+
   async tree(projectId: string): Promise<TreeEntry[]> {
+    const missing = new Set(await this.missingAssets(projectId));
     return this.with(projectId, (l) => {
       const out = new Map<string, TreeEntry>();
       const addDirs = (p: string) => { for (const d of parents(p)) out.set(d, { path: d, type: "dir" }); };
@@ -262,7 +295,7 @@ export class ProjectStoreImpl implements ProjectStore {
         addDirs(path);
         out.set(path, { path, type: "file", size: utf8(t.toString()), mime: guessMime(path) });
       }
-      for (const [path, m] of getAssets(l.doc)) { addDirs(path); out.set(path, { path, type: "asset", size: m.size, mime: m.mime, updatedAt: m.updatedAt }); }
+      for (const [path, m] of getAssets(l.doc)) { addDirs(path); out.set(path, { path, type: "asset", size: m.size, mime: m.mime, updatedAt: m.updatedAt, ...(missing.has(path) ? { missing: true } : {}) }); }
       for (const path of getDirs(l.doc).keys()) { addDirs(path); if (!out.has(path)) out.set(path, { path, type: "dir" }); }
       return [...out.values()].sort((a, b) => (a.path < b.path ? -1 : 1));
     });
@@ -427,6 +460,8 @@ export class ProjectStoreImpl implements ProjectStore {
       const existing = getAssets(l.doc).get(p);
       if (!existing) this.assertFree(l, p);
       await this.blobs.put(blobKey(projectId, hash), data, type); // S3 first, then publish via the Y.Map
+      this.blobIndex.get(projectId)?.keys?.add(hash);
+      this.workspaces.noteUploaded(projectId, hash);
       this.agentWrite(l, actor, () => this.docs.transact(l, "server", actor, () => {
         if (!getAssets(l.doc).has(p)) this.assertFree(l, p);
         getAssets(l.doc).set(p, meta);
@@ -441,7 +476,7 @@ export class ProjectStoreImpl implements ProjectStore {
     const meta = this.with(projectId, (l) => getAssets(l.doc).get(p));
     if (!meta) return null;
     const body = await this.blobs.get(blobKey(projectId, meta.hash), range);
-    if (!body) { log.error("asset blob missing", { project: projectId, path: p, hash: meta.hash }); return null; }
+    if (!body) { log.warn("asset blob missing", { project: projectId, path: p, hash: meta.hash }); return null; }
     return { meta, body };
   }
 
@@ -551,8 +586,13 @@ export class ProjectStoreImpl implements ProjectStore {
   async gcBlobs(projectId: string, keep: Set<string>, now = Date.now(), minAgeMs = GC_MIN_AGE_MS) {
     const prefix = blobKey(projectId, "");
     const stale = (await this.blobs.list(prefix)).filter((b) => !keep.has(b.key.slice(prefix.length)) && now - b.lastModified >= minAgeMs).map((b) => b.key);
-    if (stale.length) { await this.blobs.delete(stale); log.info("blob gc", { project: projectId, removed: stale.length }); }
-    return stale.length;
+    let removed = 0;
+    for (let i = 0; i < stale.length; i += 100) { // a failing batch must not abort the rest
+      const batch = stale.slice(i, i + 100);
+      try { await this.blobs.delete(batch); removed += batch.length; } catch (e) { log.warn("blob gc batch failed", { project: projectId, error: e }); }
+    }
+    if (removed) { this.blobIndex.delete(projectId); log.info("blob gc", { project: projectId, removed }); }
+    return removed;
   }
 
   // ---------------------------------------------------------------- threads
