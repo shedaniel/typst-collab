@@ -10,6 +10,7 @@ import { useWorkspace } from "~/features/workspace/store";
 import { editorBridge } from "../bridge";
 import { useLsp, type OutlineItem, type ReferenceHit } from "./store";
 import { uriToPath } from "./uri";
+import { indexReferences } from "../navigation";
 
 const plugin = (view: EditorView) => LSPPlugin.get(view);
 const hasCap = (p: LSPPlugin, cap: keyof lsp.ServerCapabilities) => !!p.client.serverCapabilities?.[cap];
@@ -82,13 +83,19 @@ export async function refreshOutline(view: EditorView) {
 /* ------------------------------------------------------------ references */
 
 export const findReferencesCommand: Command = (view) => {
+  const head = view.state.selection.main.head;
   const p = plugin(view);
-  if (!p || !hasCap(p, "referencesProvider")) { toast.info("References need the language server", "It isn’t connected right now."); return true; }
+  // labels and citation keys: our own index backs up the language server (tinymist knows nothing about bibliography keys)
+  const fallback = () => {
+    const r = indexReferences(view, head);
+    if (r) useLsp.getState().set({ references: r }); else toast.info("No references found");
+  };
+  if (!p || !hasCap(p, "referencesProvider")) { if (indexReferences(view, head)) fallback(); else toast.info("References need the language server", "It isn’t connected right now."); return true; }
   p.client.sync();
-  const word = view.state.wordAt(view.state.selection.main.head);
+  const word = view.state.wordAt(head);
   const query = word ? view.state.sliceDoc(word.from, word.to) : "symbol";
   void p.client.request<lsp.ReferenceParams, lsp.Location[] | null>("textDocument/references", {
-    textDocument: { uri: p.uri }, position: p.toPosition(view.state.selection.main.head), context: { includeDeclaration: true },
+    textDocument: { uri: p.uri }, position: p.toPosition(head), context: { includeDeclaration: true },
   }).then((locs) => {
     const hits: ReferenceHit[] = [];
     for (const loc of locs ?? []) {
@@ -97,8 +104,9 @@ export const findReferencesCommand: Command = (view) => {
       const text = textOf(path, view, p.uri === loc.uri);
       hits.push({ path, line: loc.range.start.line + 1, column: loc.range.start.character + 1, text: text?.line(loc.range.start.line + 1).text.trim() ?? "" });
     }
+    if (!hits.length) { fallback(); return; }
     useLsp.getState().set({ references: { query, hits } });
-  }, (e: unknown) => p.reportError("Finding references failed", e));
+  }, (e: unknown) => { if (indexReferences(view, head)) fallback(); else p.reportError("Finding references failed", e); });
   return true;
 };
 

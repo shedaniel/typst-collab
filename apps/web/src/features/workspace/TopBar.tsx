@@ -16,6 +16,8 @@ import { useWorkspace } from "./store";
 import { ConnectionPill } from "./ConnectionPill";
 import { ExportMenu } from "~/features/export/ExportMenu";
 import { SettingsPopover } from "./SettingsPopover";
+import { ActivityButton } from "~/features/activity/ActivityButton";
+import { ReviewChip } from "~/features/review/ReviewChip";
 
 interface Props {
   project: ProjectSummary;
@@ -52,10 +54,12 @@ export function TopBar({ project, session, narrow, pane, onPane, onProjectRename
       )}
 
       <div className="topbar__right">
+        <ReviewChip session={session} />
         <PresenceStack people={people} />
         <ConnectionPill session={session} />
         <span className="topbar__sep" />
         <Tip label="Version history"><button type="button" className="btn btn--ghost btn--sm" aria-label="Version history" onClick={() => setVersionsOpen(true)}><History size={15} /><span className="topbar__btn-label">Versions</span></button></Tip>
+        <ActivityButton />
         <Tip label="Connect an AI agent over MCP"><button type="button" className="btn btn--ghost btn--sm" aria-label="Connect an AI agent" onClick={() => setConnectOpen(true)}><Bot size={15} /><span className="topbar__btn-label">Agents</span></button></Tip>
         <ExportMenu projectId={project.id} projectName={project.name} />
         <SettingsPopover />

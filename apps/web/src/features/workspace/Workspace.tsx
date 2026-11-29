@@ -10,6 +10,7 @@ import { FollowBanner } from "~/features/presence/FollowBanner";
 import { useCollaborators } from "~/features/collab/hooks";
 import { LspConnection } from "~/features/editor/lsp/connection";
 import { useProblems } from "~/features/problems/store";
+import { refreshMissingFromServer, useMissingAssets } from "~/features/assets/missing";
 import { startWordCountModel } from "~/features/wordcount/model";
 import { startSpellDictionary } from "~/features/spell/dictionary";
 import { ProblemsPanel, type PanelView } from "~/features/problems/ProblemsPanel";
@@ -31,8 +32,12 @@ import { ConnectionBanner } from "./ConnectionPill";
 import { RenameDialog } from "./RenameDialog";
 import { QuickFixMenu } from "./QuickFixMenu";
 import { EditorContextMenu } from "~/features/editor/EditorContextMenu";
+import { PeekDefinition } from "~/features/editor/PeekDefinition";
 import { ShortcutsDialog } from "~/features/help/ShortcutsDialog";
+import { KeybindingsDialog } from "~/features/help/KeybindingsDialog";
 import { ToolDialogs } from "~/features/editor/toolbar/ToolDialogs";
+import { MathPalette } from "~/features/math/MathPalette";
+import { CollabLayer } from "~/features/comments/CollabLayer";
 import { useLsp } from "~/features/editor/lsp/store";
 import "./workspace.css";
 import "~/features/files/files.css";
@@ -52,6 +57,8 @@ export function Workspace({ project: initial }: { project: ProjectSummary }) {
     currentSession.set(s);
     useWorkspace.getState().enter(initial.id);
     useProblems.getState().enter(initial.id);
+    useMissingAssets.getState().enter(initial.id);
+    refreshMissingFromServer(initial.id);
     setSession(s);
     const lsp = new LspConnection(initial.id);
     lsp.start();
@@ -61,6 +68,7 @@ export function Workspace({ project: initial }: { project: ProjectSummary }) {
       currentSession.set(null);
       useLsp.getState().set({ outline: [], references: null, quickFixes: null });
       useProblems.getState().enter(null);
+      useMissingAssets.getState().enter(null);
       setSession(null);
     };
   }, [initial.id, identityReady]);
@@ -224,8 +232,12 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
       <RenameDialog />
       <QuickFixMenu />
       <EditorContextMenu />
+      <PeekDefinition />
       <ShortcutsDialog />
+      <KeybindingsDialog />
       <ToolDialogs />
+      <MathPalette />
+      <CollabLayer session={session} />
       <span hidden>{quickOpen}</span>
     </div>
   );

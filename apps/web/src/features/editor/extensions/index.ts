@@ -8,10 +8,12 @@ import { lintKeymap } from "@codemirror/lint";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import type * as Y from "yjs";
 import type { Awareness } from "y-protocols/awareness";
-import { LSPPlugin, serverCompletionSource, formatDocument, jumpToDefinition, nextSignature, prevSignature, showSignatureHelp, hoverTooltips, signatureHelp } from "@codemirror/lsp-client";
+import { LSPPlugin, formatDocument, nextSignature, prevSignature, showSignatureHelp, hoverTooltips, signatureHelp } from "@codemirror/lsp-client";
 import { editorTheme } from "./theme";
 import { typstLanguage } from "./language";
 import { bold, demoteHeading, inlineMath, inlineRaw, insertLink, italic, promoteHeading, setHeadingLevel, tabIndent } from "./commands";
+import { goToDefinition } from "../navigation";
+import { typstServerCompletion } from "../lsp/completion";
 import { snippetSource } from "./snippets";
 import { diagnosticsMirror } from "./diagnosticsMirror";
 import { statusPlugin } from "./statusPlugin";
@@ -19,7 +21,18 @@ import { mediaDrop } from "./mediaDrop";
 import { flashExtension } from "./flash";
 import { decorationsTheme, guidesCompartment, guidesExtension, rainbowCompartment, rainbowExtension, surroundHash, whitespaceCompartment, whitespaceExtension } from "./decorations";
 import { modLinks } from "./modLinks";
+import { structureExtension } from "~/features/structure/editorStructure";
+import { lightbulb } from "./lightbulb";
+import { peekDefinition } from "../PeekDefinition";
+import { keyOf } from "~/lib/keymap";
+import { useEditorStatus } from "../status";
 import { spellExtension } from "~/features/spell/extension";
+import { citationHover } from "~/features/bibliography/hover";
+import { smartPaste } from "~/features/paste/extension";
+import { symbolCompletionSource } from "~/features/math/completion";
+import { openMathPaletteCommand } from "~/features/math/MathPalette";
+import { commentsExtension } from "~/features/comments/extension";
+import { authorshipExtension } from "~/features/authorship/extension";
 import { spellOrQuickFix } from "../EditorContextMenu";
 import { editorContextMenu } from "../EditorContextMenu";
 import { findReferencesCommand, quickFixCommand, renameCommand } from "../lsp/features";
@@ -39,8 +52,8 @@ const completionOptions = { activateOnTyping: true, icons: true, maxRenderedOpti
 /** Completion from the language server when connected; the grammar's built-ins + snippets otherwise. */
 export const completionExtension = (lspReady: boolean): Extension =>
   lspReady
-    ? autocompletion({ ...completionOptions, override: [serverCompletionSource, snippetSource] })
-    : [autocompletion(completionOptions), EditorState.languageData.of(() => [{ autocomplete: snippetSource }])];
+    ? autocompletion({ ...completionOptions, override: [typstServerCompletion, snippetSource, symbolCompletionSource] })
+    : [autocompletion(completionOptions), EditorState.languageData.of(() => [{ autocomplete: snippetSource }, { autocomplete: symbolCompletionSource }])];
 
 export interface EditorBuild {
   path: string;
@@ -86,9 +99,12 @@ export function buildExtensions(b: EditorBuild): Extension[] {
     b.lsp ? b.lsp.plugin(pathToUri(b.path), "typst") : [],
     diagnosticsMirror(b.path),
     statusPlugin,
+    smartPaste,
     mediaDrop,
     flashExtension,
+    EditorView.scrollMargins.of(() => ({ top: useEditorStatus.getState().stickyHeight })),
     modLinks(b.path),
+    structureExtension(b.path),
     decorationsTheme,
     surroundHash,
     rainbowCompartment.of(rainbowExtension(b.rainbow)),
@@ -96,30 +112,36 @@ export function buildExtensions(b: EditorBuild): Extension[] {
     whitespaceCompartment.of(whitespaceExtension(b.whitespace)),
     editorContextMenu,
     spellExtension(b.path),
+    citationHover,
+    commentsExtension({ path: b.path, ytext: b.ytext, undoManager: b.undoManager }),
+    authorshipExtension(b.ytext),
+    lightbulb,
     EditorView.contentAttributes.of({ "aria-label": `Editor: ${b.path}`, spellcheck: "false", autocorrect: "off", autocapitalize: "off" }),
     keymap.of([
-      { key: "Mod-b", run: bold, preventDefault: true },
-      { key: "Mod-i", run: italic, preventDefault: true },
-      { key: "Mod-e", run: inlineRaw, preventDefault: true },
-      { key: "Mod-Shift-m", run: inlineMath, preventDefault: true },
-      { key: "Mod-Shift-k", run: insertLink, preventDefault: true },
-      { key: "Mod-]", run: demoteHeading, preventDefault: true },
-      { key: "Mod-[", run: promoteHeading, preventDefault: true },
+      { key: keyOf("write.bold"), run: bold, preventDefault: true },
+      { key: keyOf("write.italic"), run: italic, preventDefault: true },
+      { key: keyOf("write.raw"), run: inlineRaw, preventDefault: true },
+      { key: keyOf("write.math"), run: inlineMath, preventDefault: true },
+      { key: keyOf("write.link"), run: insertLink, preventDefault: true },
+      { key: keyOf("write.deeper"), run: demoteHeading, preventDefault: true },
+      { key: keyOf("write.shallower"), run: promoteHeading, preventDefault: true },
       ...[1, 2, 3, 4, 5, 6].map((n) => ({ key: `Mod-Alt-${n}`, run: setHeadingLevel(n), preventDefault: true })),
       { key: "Mod-Alt-0", run: setHeadingLevel(0), preventDefault: true },
-      { key: "Mod-/", run: toggleComment, preventDefault: true },
-      { key: "Mod-Shift-d", run: copyLineDown, preventDefault: true },
+      { key: keyOf("write.comment"), run: toggleComment, preventDefault: true },
+      { key: keyOf("write.symbols"), run: openMathPaletteCommand, preventDefault: true },
+      { key: keyOf("edit.duplicate"), run: copyLineDown, preventDefault: true },
       { key: "Alt-ArrowUp", run: moveLineUp },
       { key: "Alt-ArrowDown", run: moveLineDown },
       { key: "Mod-l", run: selectLine },
       { key: "Ctrl-g", run: gotoLine, preventDefault: true },
       { key: "Shift-Alt-ArrowRight", run: selectParentSyntax, preventDefault: true },
       { key: "Shift-Alt-ArrowLeft", run: simplifySelection, preventDefault: true },
-      { key: "Shift-Alt-f", run: formatDocument, preventDefault: true },
-      { key: "F12", run: jumpToDefinition, preventDefault: true },
-      { key: "Shift-F12", run: findReferencesCommand, preventDefault: true },
-      { key: "F2", run: renameCommand, preventDefault: true },
-      { key: "Mod-.", run: spellOrQuickFix, preventDefault: true },
+      { key: keyOf("edit.format"), run: formatDocument, preventDefault: true },
+      { key: keyOf("nav.definition"), run: goToDefinition, preventDefault: true },
+      { key: keyOf("nav.peek"), run: peekDefinition, preventDefault: true },
+      { key: keyOf("nav.references"), run: findReferencesCommand, preventDefault: true },
+      { key: keyOf("edit.rename"), run: renameCommand, preventDefault: true },
+      { key: keyOf("edit.quickfix"), run: spellOrQuickFix, preventDefault: true },
       { key: "Mod-Shift-Space", run: showSignatureHelp },
       { key: "Alt-]", run: nextSignature }, { key: "Alt-[", run: prevSignature },
       { key: "Tab", run: tabIndent }, { key: "Shift-Tab", run: indentLess },

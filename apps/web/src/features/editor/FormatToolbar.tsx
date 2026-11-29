@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Asterisk, Bold, BookMarked, Brackets, CaseSensitive, Code2, Divide, Ellipsis, GalleryVertical, Heading, Highlighter, Image as ImageIcon, Italic, Library, Link2, List, ListOrdered, ListTree,
-  Minus, Pi, Quote, Radical, SeparatorHorizontal, Sigma, Strikethrough, Subscript, Superscript, Table2, Tag, Underline, WrapText,
+  Minus, Omega, Pi, Quote, Radical, SeparatorHorizontal, Sigma, Strikethrough, Subscript, Superscript, Table2, Tag, Underline, WrapText,
 } from "lucide-react";
 import type { EditorView } from "@codemirror/view";
 import { Menu, type MenuItem } from "~/ui/Menu";
@@ -11,6 +11,7 @@ import { useToolDialog, type DialogKind } from "./toolbar/dialogStore";
 import { editorBridge } from "./bridge";
 import { useEditorStatus, type FormatState } from "./status";
 import { bold, italic, inlineRaw, insertAtCursor, setHeadingLevel, toggleFunc, toggleLinePrefix, wrapBlock } from "./extensions/commands";
+import { openMathPalette } from "~/features/math/MathPalette";
 import "./toolbar.css";
 
 type Run = (view: EditorView) => void;
@@ -30,6 +31,7 @@ const t = (id: string, label: string, icon: ReactNode, run: Run, extra: Partial<
 const dlg = (id: DialogKind, label: string, icon: ReactNode, shortcut?: string): Tool => ({ id, label, icon, dialog: id, shortcut, active: (f) => f.construct === id || (id === "cite" && f.construct === "cite") });
 
 const HEADINGS = [0, 1, 2, 3, 4, 5, 6];
+const palette = (): Tool => t("palette", "Symbol palette", <Omega size={sz} />, () => openMathPalette(document.querySelector<HTMLElement>('.fmtbar button[aria-label="Symbol palette"]')), { shortcut: "Mod-Alt-s" });
 const wrap = (name: string): Run => (v) => { toggleFunc(name)(v); };
 
 const MARKUP: Group[] = [
@@ -66,6 +68,7 @@ const MARKUP: Group[] = [
     t("rule", "Horizontal rule", <Minus size={sz} />, (v) => insertAtCursor(v, "#line(length: 100%)\n")),
     t("toc", "Table of contents", <ListTree size={sz} />, (v) => insertAtCursor(v, "#outline(indent: auto)\n")),
     t("bib", "Bibliography", <Library size={sz} />, (v) => insertAtCursor(v, '#bibliography("refs.bib")\n')),
+    palette(),
   ] },
 ];
 
@@ -83,6 +86,7 @@ const MATH: Group[] = [
     t("mat", "Matrix", <Brackets size={sz} />, (v) => insertAtCursor(v, "mat(\n  1, 0;\n  0, 1;\n)")),
   ] },
   { id: "symbols", label: "Symbols", tools: [
+    palette(),
     { id: "greek", label: "Greek letters", icon: <Pi size={sz} />, menu: (v) => GREEK.map((g) => ({ id: g, label: g, onSelect: () => { insertAtCursor(v, g + " "); v.focus(); } })) },
     { id: "rel", label: "Symbols", icon: <span className="fmt-glyph">≤</span>, menu: (v) => REL.map(([g, n]) => ({ id: n, label: `${g}  ${n}`, onSelect: () => { insertAtCursor(v, n + " "); v.focus(); } })) },
     dlg("equation", "Equation editor", <Sigma size={sz} />),

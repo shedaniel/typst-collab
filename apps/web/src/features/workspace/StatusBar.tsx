@@ -6,6 +6,7 @@ import { useUi } from "~/lib/uiStore";
 import { Tip } from "~/ui/Tooltip";
 import { SaveIndicator } from "./SaveIndicator";
 import { WordCounter } from "~/features/wordcount/WordCounter";
+import { AuthorshipToggle } from "~/features/authorship/AuthorshipToggle";
 import { SpellMenu } from "~/features/spell/SpellMenu";
 import { useSession } from "~/features/collab/hooks";
 
@@ -45,6 +46,7 @@ export function StatusBar() {
         {vimMode && <span className="sb-vim">{vimMode.toUpperCase()}</span>}
         <span className="sb-item tnum">Ln {line}, Col {column}{selected > 0 ? ` (${selected} selected)` : ""}</span>
         <WordCounter />
+        <AuthorshipToggle />
         <Tip label="Soft wrap" side="top"><button type="button" className={`sb-btn${wrap ? " is-on" : ""}`} aria-pressed={wrap} aria-label="Soft wrap" onClick={() => set("wrap", !wrap)}><WrapText size={13} /></button></Tip>
         <Tip label="Vim keybindings" side="top"><button type="button" className={`sb-btn${vim ? " is-on" : ""}`} aria-pressed={vim} aria-label="Vim keybindings" onClick={() => set("vim", !vim)}><Keyboard size={13} /><span>Vim</span></button></Tip>
       </div>

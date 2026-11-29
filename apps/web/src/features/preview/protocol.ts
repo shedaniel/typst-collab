@@ -1,4 +1,5 @@
 import type { Diagnostic } from "@typst-collab/shared";
+import type { DocRegions, RawPageGeometry } from "./overlays/geometry";
 
 /** Messages between the main thread and the compile worker. */
 export interface AssetRef { url: string; hash: string }
@@ -7,11 +8,17 @@ export interface AssetRef { url: string; hash: string }
 export type BootReason = "start" | "fonts";
 
 export type ToWorker =
-  | { t: "sync"; text: Record<string, string>; removeText: string[]; assets: Record<string, AssetRef>; removeAssets: string[]; fonts: AssetRef[] }
-  | { t: "compile"; id: number; main: string };
+  | { t: "sync"; text: Record<string, string>; removeText: string[]; assets: Record<string, AssetRef>; removeAssets: string[]; fonts: AssetRef[]; /** every path in the project (sources, assets, anything else), for "file not found" detection */ paths?: string[] }
+  | { t: "compile"; id: number; main: string }
+  /** page margins + outline/footnote/bibliography regions of the current sources (see overlays/geometry.ts) */
+  | { t: "probe"; id: number; main: string }
+  /** a small standalone document (equation previews, symbol glyphs); compiled to vector without touching the preview state */
+  | { t: "snippet"; id: number; source: string };
 
 export type FromWorker =
   | { t: "ready" }
   | { t: "booting"; reason: BootReason }
-  | { t: "compiled"; id: number; ok: boolean; /** artifact for the renderer; absent when compilation failed */ data: Uint8Array | null; /** "reset" replaces the document, "merge" patches it */ action: "reset" | "merge"; diagnostics: Diagnostic[]; ms: number }
+  | { t: "compiled"; id: number; ok: boolean; /** artifact for the renderer; absent when compilation failed */ data: Uint8Array | null; /** "reset" replaces the document, "merge" patches it */ action: "reset" | "merge"; diagnostics: Diagnostic[]; ms: number; /** assets whose content could not be fetched from storage */ missing: string[] }
+  | { t: "probe"; id: number; pages: RawPageGeometry[] | null; regions: DocRegions | null }
+  | { t: "snippet"; id: number; data: Uint8Array | null; error: string | null }
   | { t: "crash"; id: number | null; message: string };

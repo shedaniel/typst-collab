@@ -4,6 +4,8 @@ import type { IncrementalServer } from "@myriaddreamin/typst.ts/compiler";
 import compilerWasm from "@myriaddreamin/typst-ts-web-compiler/wasm?url";
 import type { AssetRef, FromWorker, ToWorker } from "./protocol";
 import { normalizeDiagnostic, type RawDiagnostic } from "./diagnostics";
+import { explainFileErrors } from "./fileErrors";
+import { parseProbe, parseRegions, probeSource, PROBE_LABEL, PROBE_PATH } from "./overlays/geometry";
 
 declare const self: DedicatedWorkerGlobalScope;
 const post = (m: FromWorker, transfer: Transferable[] = []) => self.postMessage(m, transfer);
@@ -20,6 +22,7 @@ const text = new Map<string, string>();
 const assets = new Map<string, { hash: string; bytes: Uint8Array | null }>();
 const blobCache = new Map<string, Uint8Array>(); // by content hash
 let fontRefs: AssetRef[] = [];
+let knownPaths = new Set<string>();
 let compiler: TypstCompiler | null = null;
 let server: IncrementalServer | null = null;
 let releaseServer: (() => void) | null = null;
@@ -81,6 +84,7 @@ async function boot(reason: "start" | "fonts") {
 }
 
 async function sync(m: Extract<ToWorker, { t: "sync" }>) {
+  if (m.paths) knownPaths = new Set(m.paths);
   const nextFontKey = m.fonts.map((f) => f.hash).sort().join(",");
   if (nextFontKey !== fontKey || !compiler) { const reason = compiler ? "fonts" : "start"; fontKey = nextFontKey; fontRefs = m.fonts; await boot(reason); }
   const c = compiler!;
@@ -105,14 +109,47 @@ async function compile(id: number, main: string) {
   try {
     if (freshServer) server.reset();
     const res = await c.compile({ mainFilePath: abs(main), incrementalServer: server, diagnostics: "full", format: 0 as never });
-    const diagnostics = ((res.diagnostics ?? []) as unknown as RawDiagnostic[]).map(normalizeDiagnostic);
+    if (!knownPaths.size) knownPaths = new Set([...text.keys(), ...assets.keys()]);
+    const missing = new Set([...assets].filter(([, a]) => !a.bytes).map(([p]) => p));
+    const diagnostics = explainFileErrors(((res.diagnostics ?? []) as unknown as RawDiagnostic[]).map(normalizeDiagnostic), { known: knownPaths, missing, sources: text });
     const data = res.result ?? null;
     if (data) freshServer = false;
     const ok = !!data && !diagnostics.some((d) => d.severity === "error");
-    post({ t: "compiled", id, ok, data, action, diagnostics, ms: Math.round(performance.now() - started) }, data ? [data.buffer as ArrayBuffer] : []);
+    post({ t: "compiled", id, ok, data, action, diagnostics, ms: Math.round(performance.now() - started), missing: [...missing] }, data ? [data.buffer as ArrayBuffer] : []);
   } catch (e) {
     freshServer = true;
     post({ t: "crash", id, message: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+/** Runs the geometry probe against the current sources: two queries, never touching the incremental preview state. */
+async function probe(id: number, main: string) {
+  const c = compiler;
+  if (!c) { post({ t: "probe", id, pages: null, regions: null }); return; }
+  c.mapShadow(PROBE_PATH, enc.encode(probeSource(main)));
+  let value: unknown = null;
+  try {
+    // (the driver's own `query` neither compiles first nor parses correctly in 0.7: drive the world directly)
+    value = await c.runWithWorld({ mainFilePath: PROBE_PATH }, async (world) => { await world.compile(); return world.query({ selector: `<${PROBE_LABEL}>`, field: "value" }); });
+  } catch { /* the document does not compile right now */ }
+  const pages = parseProbe(value), regions = parseRegions(value);
+  post({ t: "probe", id, pages, regions });
+}
+
+const SNIPPET_PATH = "/__typst_collab_snippet__.typ";
+
+/** Compiles a tiny standalone document (equation preview, symbol glyph) to vector; the incremental preview is untouched. */
+async function snippet(id: number, source: string) {
+  const c = compiler;
+  if (!c) { post({ t: "snippet", id, data: null, error: "The compiler is not ready." }); return; }
+  c.mapShadow(SNIPPET_PATH, enc.encode(source));
+  try {
+    const res = await c.compile({ mainFilePath: SNIPPET_PATH, diagnostics: "full", format: 0 as never });
+    const errors = ((res.diagnostics ?? []) as unknown as RawDiagnostic[]).map(normalizeDiagnostic).filter((d) => d.severity === "error");
+    const data = res.result ?? null;
+    post({ t: "snippet", id, data: errors.length ? null : data, error: errors[0]?.message ?? (data ? null : "No output") }, data && !errors.length ? [data.buffer as ArrayBuffer] : []);
+  } finally {
+    c.unmapShadow(SNIPPET_PATH);
   }
 }
 
@@ -122,9 +159,11 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
   chain = chain.then(async () => {
     try {
       if (m.t === "sync") await sync(m);
+      else if (m.t === "probe") await probe(m.id, m.main);
+      else if (m.t === "snippet") await snippet(m.id, m.source);
       else await compile(m.id, m.main);
     } catch (err) {
-      post({ t: "crash", id: m.t === "compile" ? m.id : null, message: err instanceof Error ? err.message : String(err) });
+      post({ t: "crash", id: m.t === "sync" ? null : m.id, message: err instanceof Error ? err.message : String(err) });
     }
   });
 };

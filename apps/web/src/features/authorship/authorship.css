@@ -1,0 +1,15 @@
+/* Show authorship: text tinted by its author, a bar per line in the author's colour, legend at the bottom of the editor. */
+.cm-author { background: color-mix(in oklch, var(--ac) 13%, transparent); }
+.cm-line.cm-author-line { box-shadow: inset 3px 0 0 color-mix(in oklch, var(--ac) 80%, transparent); }
+
+.cm-author-tip { display: flex; align-items: center; gap: 7px; padding: 5px 9px; font: 500 12px var(--font-ui); white-space: nowrap; }
+
+.cm-panels-bottom:has(.cm-authors) { border-top: 1px solid var(--line); }
+.cm-authors { display: flex; align-items: center; gap: 10px; padding: 5px 10px 5px 14px; font: 12px var(--font-ui); color: var(--ink-2); background: var(--surface); min-width: 0; }
+.cm-authors__title { font-family: var(--font-serif); font-style: italic; font-size: 13px; color: var(--ink-3); flex: none; }
+.cm-authors__list { list-style: none; margin: 0; padding: 0; display: flex; gap: 4px 12px; flex-wrap: wrap; flex: 1; min-width: 0; max-height: 46px; overflow: auto; }
+.cm-authors__item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.cm-authors__sw { width: 9px; height: 9px; border-radius: 3px; background: var(--ac); flex: none; box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--ink) 12%, transparent); }
+.cm-authors__pct { color: var(--ink-3); font-variant-numeric: tabular-nums; font-size: 11px; }
+.cm-authors__close { flex: none; height: 22px; padding: 0 8px; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--ink-3); font: 500 11.5px var(--font-ui); cursor: pointer; }
+.cm-authors__close:hover { background: var(--surface-2); color: var(--ink); }

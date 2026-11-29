@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import type { EditorView } from "@codemirror/view";
 import { editorBridge } from "../bridge";
-import { findCite, findEquation, findFigure, findFootnote, findImage, findLabel, findLink, findTable, type Found } from "./constructs";
+import { findCite, findEquation, findFigure, findFootnote, findImage, findLabel, findLink, type Found } from "./constructs";
+import { findTableModel, unparsedTableEnd } from "~/features/tables/findTable";
 
 export type DialogKind = "link" | "image" | "figure" | "table" | "equation" | "cite" | "footnote" | "label";
 
@@ -18,7 +19,7 @@ interface ToolDialogState {
 }
 
 const finders: Record<DialogKind, (v: EditorView) => Found<unknown> | null> = {
-  link: findLink, image: findImage, figure: findFigure, table: findTable, equation: findEquation, cite: findCite, footnote: findFootnote, label: findLabel,
+  link: findLink, image: findImage, figure: findFigure, table: findTableModel, equation: findEquation, cite: findCite, footnote: findFootnote, label: findLabel,
 };
 
 const CALL_HINT: Partial<Record<DialogKind, RegExp>> = { table: /#?table\(/, image: /#?image\(/, figure: /#?figure\(/, link: /#?link\(/ };
@@ -32,7 +33,9 @@ export const useToolDialog = create<ToolDialogState>((set) => ({
     const { from, to } = view.state.selection.main;
     // caret is inside a call of this kind that we cannot parse: say so rather than guess
     const around = view.state.sliceDoc(Math.max(0, from - 200), Math.min(view.state.doc.length, to + 200));
-    set({ kind, found, selection: view.state.sliceDoc(from, to), fallback: !found && !!CALL_HINT[kind]?.test(around) && false });
+    // tables know precisely whether the caret sits in a table they could not read; others stay conservative
+    const fallback = kind === "table" ? !found && unparsedTableEnd(view) != null : !found && !!CALL_HINT[kind]?.test(around) && false;
+    set({ kind, found, selection: view.state.sliceDoc(from, to), fallback });
   },
   close: () => set({ kind: null, found: null }),
 }));

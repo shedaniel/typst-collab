@@ -64,3 +64,21 @@ export async function setMainFile(projectId: string, path: string) {
   try { await api.updateProject(projectId, { mainFile: path }); toast.success(`${basename(path)} is now the main file`); }
   catch (e) { toast.error("Couldn’t change the main file", errorMessage(e)); }
 }
+
+/** Delete several paths in one confirmation (the tree's multi-selection). */
+export async function deletePaths(projectId: string, paths: string[]): Promise<void> {
+  if (paths.length === 1) { await deletePath(projectId, paths[0]!, false); return; }
+  const ok = await confirmDialog({ title: `Delete ${paths.length} items?`, message: "They are removed for everyone, folders with everything inside. You can restore them from Versions.", confirmLabel: "Delete all", danger: true });
+  if (!ok) return;
+  const failures: string[] = [];
+  for (const p of paths) {
+    try { await api.remove(projectId, p); useWorkspace.getState().removePath(p); } catch (e) { failures.push(`${basename(p)}: ${errorMessage(e)}`); }
+  }
+  if (failures.length) toast.error(`Couldn’t delete ${failures.length} item${failures.length === 1 ? "" : "s"}`, failures[0]);
+}
+
+/** Move several paths into a folder; items nested inside another selected item travel with it. */
+export async function movePaths(projectId: string, paths: string[], intoDir: string): Promise<void> {
+  const top = paths.filter((p) => !paths.some((q) => q !== p && p.startsWith(q + "/")));
+  for (const p of top) await movePath(projectId, p, intoDir);
+}

@@ -1,4 +1,5 @@
-import { formatDocument, jumpToDefinition } from "@codemirror/lsp-client";
+import { formatDocument } from "@codemirror/lsp-client";
+import { goToDefinition } from "~/features/editor/navigation";
 import { foldAll, unfoldAll } from "@codemirror/language";
 import { openSearchPanel, gotoLine } from "@codemirror/search";
 import type { Command } from "@codemirror/view";
@@ -6,9 +7,14 @@ import type { CollabSession } from "~/features/collab/session";
 import { editorBridge } from "~/features/editor/bridge";
 import { bold, demoteHeading, insertAtCursor, insertLink, inlineMath, inlineRaw, italic, promoteHeading, setHeadingLevel } from "~/features/editor/extensions/commands";
 import { SNIPPETS } from "~/features/editor/extensions/snippets";
+import { openMathPalette } from "~/features/math/MathPalette";
+import { convertLatexCommand } from "~/features/math/commands";
+import { moveSectionCommand } from "~/features/structure/editorStructure";
 import { findReferencesCommand, quickFixCommand, renameCommand } from "~/features/editor/lsp/features";
 import { exportPdf, exportPng, exportZip } from "~/features/export/exportActions";
-import { usePreview } from "~/features/preview/store";
+import { useExportDialog } from "~/features/export/store";
+import { previewHandle, usePreview } from "~/features/preview/store";
+import { usePreviewTools } from "~/features/preview/tools";
 import { setMainFile } from "~/features/files/fileOps";
 import { useWorkspace } from "~/features/workspace/store";
 import { useUi } from "~/lib/uiStore";
@@ -45,10 +51,14 @@ export function buildCommands(ctx: { projectId: string; projectName: string; ses
     { id: "file.open", label: "Go to file…", group: "Navigate", shortcut: "Mod-p", run: () => ws.setQuickOpen("files") },
     { id: "search.project", label: "Find in project", group: "Navigate", shortcut: "Mod-Shift-f", run: () => { ui.set("sidebarOpen", true); ui.set("sidebarTab", "search"); } },
     { id: "view.outline", label: "Show outline", group: "Navigate", run: () => { ui.set("sidebarOpen", true); ui.set("sidebarTab", "outline"); } },
+    { id: "ed.sectionUp", label: "Move section up", group: "Edit", shortcut: "Alt-Shift-ArrowUp", keywords: "heading reorder", run: onView(moveSectionCommand(-1)) },
+    { id: "ed.sectionDown", label: "Move section down", group: "Edit", shortcut: "Alt-Shift-ArrowDown", keywords: "heading reorder", run: onView(moveSectionCommand(1)) },
     { id: "view.files", label: "Show files", group: "Navigate", run: () => { ui.set("sidebarOpen", true); ui.set("sidebarTab", "files"); } },
+    { id: "view.bib", label: "Show bibliography", group: "Navigate", keywords: "references citations bibtex cite", run: () => { ui.set("sidebarOpen", true); ui.set("sidebarTab", "bibliography"); } },
+    { id: "bib.lookup", label: "Add reference by DOI, arXiv or ISBN…", group: "Insert", keywords: "bibliography citation bibtex cite lookup", run: () => { ui.set("sidebarOpen", true); ui.set("sidebarTab", "bibliography"); void import("~/features/bibliography/bibUi").then((m) => m.useBibUi.getState().set({ dialog: { kind: "add", tab: "lookup" } })); } },
     { id: "nav.symbol", label: "Go to symbol in file…", group: "Navigate", shortcut: "Mod-Shift-o", run: () => ws.setQuickOpen("symbols") },
     { id: "nav.line", label: "Go to line…", group: "Navigate", shortcut: "Mod-Alt-g", run: onView(gotoLine) },
-    { id: "nav.def", label: "Go to definition", group: "Navigate", shortcut: "F12", run: onView(jumpToDefinition) },
+    { id: "nav.def", label: "Go to definition", group: "Navigate", shortcut: "F12", run: onView(goToDefinition) },
     { id: "nav.refs", label: "Find references", group: "Navigate", shortcut: "Shift-F12", run: onView(findReferencesCommand) },
 
     { id: "ed.format", label: "Format document", group: "Edit", shortcut: "Shift-Alt-f", run: onView(formatDocument) },
@@ -62,6 +72,8 @@ export function buildCommands(ctx: { projectId: string; projectName: string; ses
     { id: "ins.italic", label: "Italic", group: "Format", shortcut: "Mod-i", run: onView(italic) },
     { id: "ins.raw", label: "Inline code", group: "Format", shortcut: "Mod-e", run: onView(inlineRaw) },
     { id: "ins.math", label: "Inline math", group: "Format", shortcut: "Mod-Shift-m", run: onView(inlineMath) },
+    { id: "ins.symbols", label: "Insert symbol or math structure…", group: "Format", shortcut: "Mod-Alt-s", keywords: "palette greek arrow emoji matrix cases sym", run: () => { editorBridge.view?.focus(); requestAnimationFrame(() => openMathPalette(null)); } },
+    { id: "ins.fromlatex", label: "Convert selection from LaTeX", group: "Format", keywords: "tex2typst latex math", run: onView(convertLatexCommand) },
     { id: "ins.link", label: "Link", group: "Format", shortcut: "Mod-Shift-k", run: onView(insertLink) },
     { id: "ins.promote", label: "Promote heading", group: "Format", shortcut: "Mod-[", run: onView(promoteHeading) },
     { id: "ins.demote", label: "Demote heading", group: "Format", shortcut: "Mod-]", run: onView(demoteHeading) },
@@ -76,12 +88,18 @@ export function buildCommands(ctx: { projectId: string; projectName: string; ses
     { id: "pv.zoomin", label: "Preview: zoom in", group: "Preview", run: () => { const z = usePreview.getState().zoomPercent / 100; ui.set("zoom", Math.min(3, Math.round((z + 0.25) * 4) / 4)); } },
     { id: "pv.zoomout", label: "Preview: zoom out", group: "Preview", run: () => { const z = usePreview.getState().zoomPercent / 100; ui.set("zoom", Math.max(0.25, Math.round((z - 0.25) * 4) / 4)); } },
     { id: "pv.fit", label: "Preview: fit width", group: "Preview", run: () => ui.set("zoom", "fit") },
+    { id: "pv.present", label: "Preview: present (full screen)", group: "Preview", shortcut: "Shift-Alt-P", run: () => previewHandle.present?.() },
+    { id: "pv.thumbs", label: "Preview: toggle page thumbnails", group: "Preview", run: () => usePreviewTools.getState().toggle("thumbnails") },
+    { id: "pv.sync", label: "Preview: toggle synced scrolling", group: "Preview", run: () => usePreviewTools.getState().toggle("syncScroll") },
+    { id: "pv.guides", label: "Preview: toggle margin guides", group: "Preview", run: () => usePreviewTools.getState().toggle("margins") },
     { id: "pv.night", label: ui.nightPages ? "Preview: bright pages" : "Preview: dim pages", group: "Preview", run: () => ui.set("nightPages", !ui.nightPages) },
 
     { id: "ex.pdf", label: "Export PDF", group: "Export", run: () => void exportPdf(ctx.projectId, ctx.projectName) },
     { id: "ex.zip", label: "Export ZIP", group: "Export", run: () => exportZip(ctx.projectId) },
     { id: "ex.png", label: "Export current page as PNG", group: "Export", run: () => void exportPng(ctx.projectName) },
+    { id: "ex.dialog", label: "Export…", group: "Export", keywords: "pdf/a pdf/ua tagged page range png svg ppi", shortcut: "Mod-Shift-e", run: () => useExportDialog.getState().setOpen(true) },
 
+    { id: "help.rebind", label: "Customize keyboard shortcuts", group: "Help", run: () => ws.setKeybindingsOpen(true) },
     { id: "help.keys", label: "Keyboard shortcuts", group: "Help", shortcut: "?", run: () => ws.setShortcutsOpen(true) },
     { id: "proj.versions", label: "Version history", group: "Project", run: () => ws.setVersionsOpen(true) },
     { id: "proj.agent", label: "Connect an AI agent (MCP)", group: "Project", keywords: "mcp claude cursor", run: () => ws.setConnectOpen(true) },

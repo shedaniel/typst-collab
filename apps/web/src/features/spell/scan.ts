@@ -10,6 +10,8 @@ interface Region { from: number; to: number; lang: string | null }
 const LANG = /\blang\s*:\s*"([a-zA-Z-]+)"/;
 const REGION = /\bregion\s*:\s*"([a-zA-Z]+)"/;
 const WORDS = /[\p{L}\p{M}]+(?:['’-][\p{L}\p{M}]+)*/gu;
+/** Every bundled dictionary is Latin-script. Words in any other script (CJK, Thai, Arabic, Cyrillic…) have nothing to be checked against. */
+const LATIN_WORD = /^[\p{Script=Latin}\p{M}'’-]+$/u;
 const isLetter = (c: string) => /\p{L}/u.test(c);
 
 /**
@@ -88,7 +90,7 @@ export function scanProse(state: EditorState, opts: ScanOptions): Token[] {
       if (!lang) { prev = null; continue; }
       // glued to an address, path, number, identifier or escape: not prose
       if (/[@/\\#<_\d]/.test(before) || /[@/\\_\d]/.test(after) || (after === "." && isLetter(text[to + 1] ?? "")) || (before === "." && isLetter(text[from - 2] ?? ""))) { prev = null; continue; }
-      if (word.length < 2 || word.length > 40) { prev = null; continue; }
+      if (word.length < 2 || word.length > 40 || !LATIN_WORD.test(word)) { prev = null; continue; }
       if (opts.ignoreCaps && word === word.toUpperCase() && word !== word.toLowerCase()) { prev = null; continue; }
       if (opts.ignoreCamel && /\p{Ll}\p{Lu}/u.test(word)) { prev = null; continue; }
       const tok: Token = { from, to, word, lang, kind: "word" };
@@ -96,14 +98,16 @@ export function scanProse(state: EditorState, opts: ScanOptions): Token[] {
       tokens.push(tok);
       prev = tok;
     }
-    if (opts.writing) {
-      const dbl = / {2,}/g;
-      let d: RegExpExecArray | null;
-      while ((d = dbl.exec(run))) {
-        if (d.index > 0 && i + d.index + d[0].length < j && run[d.index - 1] !== "\n" && !/\s/.test(run[d.index + d[0].length] ?? " ")) tokens.push({ from: i + d.index + 1, to: i + d.index + d[0].length, word: d[0], lang: null, kind: "space" });
-      }
-    }
     i = j;
+  }
+  if (opts.writing) {
+    // Typst keeps whitespace out of Text nodes, so look for runs of spaces with prose on both sides of the same line
+    const dbl = / {2,}/g;
+    let d: RegExpExecArray | null;
+    while ((d = dbl.exec(text))) {
+      const end = d.index + d[0].length;
+      if (d.index > 0 && end < text.length && mask[d.index - 1] && mask[end] && text[d.index - 1] !== "\n") tokens.push({ from: d.index + 1, to: end, word: d[0], lang: null, kind: "space" });
+    }
   }
   return tokens;
 }

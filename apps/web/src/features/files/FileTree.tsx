@@ -11,9 +11,13 @@ import { useWorkspace } from "~/features/workspace/store";
 import type { Collaborator } from "~/features/collab/hooks";
 import { useDiagnostics } from "~/features/problems/store";
 import { FileIcon } from "./fileIcons";
+import { FileCard } from "./FileCard";
+import { HoverCard } from "~/ui/HoverCard";
+import { MissingMark } from "~/features/assets/MissingMark";
+import { reuploadAsset, useMissingAssets } from "~/features/assets/missing";
 import { NameInput } from "./NameInput";
 import { collectDropped } from "./dropFiles";
-import { createFile, createFolder, deletePath, movePath, renamePath, setMainFile, validateName } from "./fileOps";
+import { createFile, createFolder, deletePath, deletePaths, movePath, movePaths, renamePath, setMainFile, validateName } from "./fileOps";
 import { uploadFiles } from "./uploads";
 
 interface Props {
@@ -68,8 +72,22 @@ export function FileTree({ projectId, entries, mainFile, collaborators }: Props)
 
   const siblingsOf = useCallback(() => allPaths, [allPaths]);
 
-  const activate = (n: TreeNode) => {
+  // multi-select: Cmd/Ctrl-click toggles, Shift-click selects a range; a plain click clears it and opens as before
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const anchor = useRef<string | null>(null);
+  const activate = (n: TreeNode, e?: React.MouseEvent) => {
     setFocused(n.path);
+    if (e && (e.metaKey || e.ctrlKey)) {
+      setSel((s) => { const next = new Set(s); if (!next.delete(n.path)) next.add(n.path); return next; });
+      anchor.current = n.path;
+      return;
+    }
+    if (e?.shiftKey && anchor.current) {
+      const a = rows.findIndex((r) => r.node.path === anchor.current), b = rows.findIndex((r) => r.node.path === n.path);
+      if (a >= 0 && b >= 0) { setSel(new Set(rows.slice(Math.min(a, b), Math.max(a, b) + 1).map((r) => r.node.path))); return; }
+    }
+    setSel(new Set());
+    anchor.current = n.path;
     if (n.kind === "dir") toggleDir(n.path); else open(n.path);
   };
 
@@ -107,11 +125,21 @@ export function FileTree({ projectId, entries, mainFile, collaborators }: Props)
         break;
       case "Enter": if (cur) { e.preventDefault(); activate(cur); } break;
       case "F2": if (cur) { e.preventDefault(); setEditing({ mode: "rename", path: cur.path }); } break;
-      case "Delete": case "Backspace": if (cur && (e.key === "Delete" || e.metaKey)) { e.preventDefault(); void deletePath(projectId, cur.path, cur.kind === "dir"); } break;
+      case "Delete": case "Backspace": if (cur && (e.key === "Delete" || e.metaKey)) { e.preventDefault(); if (sel.size > 1 && sel.has(cur.path)) void deletePaths(projectId, [...sel]); else void deletePath(projectId, cur.path, cur.kind === "dir"); } break;
+      case "Escape": if (sel.size) { setSel(new Set()); } break;
     }
   };
 
   const menuItems = (node: TreeNode | null): MenuItem[] => {
+    if (node && sel.size > 1 && sel.has(node.path)) {
+      return [
+        { heading: `${sel.size} items selected` },
+        { id: "bulk-root", label: "Move to project root", onSelect: () => { void movePaths(projectId, [...sel], ""); setSel(new Set()); } },
+        { separator: true },
+        { id: "bulk-delete", label: `Delete ${sel.size} items…`, danger: true, onSelect: () => { void deletePaths(projectId, [...sel]); setSel(new Set()); } },
+        { id: "bulk-clear", label: "Clear selection", onSelect: () => setSel(new Set()) },
+      ];
+    }
     const dir = node ? (node.kind === "dir" ? node.path : dirname(node.path)) : "";
     const items: MenuItem[] = [
       { id: "new-file", label: "New file", onSelect: () => startCreate("file", dir), shortcut: undefined },
@@ -121,6 +149,10 @@ export function FileTree({ projectId, entries, mainFile, collaborators }: Props)
     if (node) {
       items.push({ separator: true });
       if (node.kind === "file" && isTypstPath(node.path) && node.path !== mainFile) items.push({ id: "main", label: "Set as main file", icon: <Star size={14} />, onSelect: () => void setMainFile(projectId, node.path) });
+      if (node.kind === "asset") {
+        const ms = useMissingAssets.getState();
+        if (ms.compiled.has(node.path) || ms.server.has(node.path)) items.push({ id: "reupload", label: "Re-upload…", icon: <Upload size={14} />, onSelect: () => reuploadAsset(projectId, node.path) });
+      }
       if (node.kind === "asset") items.push({ id: "download", label: "Download", onSelect: () => downloadUrl(assetUrl(projectId, node.path), basename(node.path)) });
       items.push(
         { id: "copy", label: "Copy path", onSelect: () => void navigator.clipboard?.writeText(node.path) },
@@ -149,7 +181,7 @@ export function FileTree({ projectId, entries, mainFile, collaborators }: Props)
     e.stopPropagation();
     setDropTarget(null);
     const internal = e.dataTransfer.getData(DRAG_TYPE);
-    if (internal) { await movePath(projectId, internal, dir); return; }
+    if (internal) { const list = internal.startsWith("[") ? (JSON.parse(internal) as string[]) : [internal]; await movePaths(projectId, list, dir); setSel(new Set()); return; }
     if (e.dataTransfer.types.includes("Files")) await doUpload(await collectDropped(e.dataTransfer), dir);
   };
 
@@ -176,7 +208,7 @@ export function FileTree({ projectId, entries, mainFile, collaborators }: Props)
         onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ""; void doUpload(fs.map((file) => ({ file, relPath: file.name })), uploadDir.current); }}
       />
       <div
-        ref={treeRef} role="tree" aria-label="Project files" className={`ftree__body${dropTarget === "" ? " is-drop" : ""}`}
+        ref={treeRef} role="tree" aria-multiselectable="true" aria-label="Project files" className={`ftree__body${dropTarget === "" ? " is-drop" : ""}`}
         onKeyDown={onKeyDown}
         onContextMenu={(e) => { if (e.target === e.currentTarget) { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, node: null }); } }}
         onDragOver={(e) => dragOver(e, "")} onDragLeave={(e) => { if (e.currentTarget === e.target) setDropTarget(null); }} onDrop={(e) => void onDrop(e, "")}
@@ -192,16 +224,17 @@ export function FileTree({ projectId, entries, mainFile, collaborators }: Props)
           const creatingHere = creating && isDir && creating.parent === node.path && open_ ? creating : null;
           return (
             <div key={node.path} role="none">
+              <HoverCard placement="right-start" content={!isDir && !renaming && node.entry ? <FileCard projectId={projectId} entry={node.entry} isMain={node.path === mainFile} viewers={collaborators.filter((c) => !c.isSelf && c.file === node.path)} /> : null}>
               <div
-                role="treeitem" data-path={node.path} title={node.path} aria-level={depth + 1} aria-expanded={isDir ? open_ : undefined} aria-selected={isActive}
+                role="treeitem" data-path={node.path} aria-level={depth + 1} aria-expanded={isDir ? open_ : undefined} aria-selected={isActive || sel.has(node.path)}
                 tabIndex={focused === node.path || (!focused && i === 0) ? 0 : -1}
-                className={`trow${isActive ? " is-active" : ""}${dropTarget === node.path ? " is-drop" : ""}`}
+                className={`trow${isActive ? " is-active" : ""}${sel.has(node.path) ? " is-selected" : ""}${dropTarget === node.path ? " is-drop" : ""}`}
                 style={{ ["--depth" as string]: depth }}
                 draggable={!renaming}
-                onDragStart={(e) => { e.dataTransfer.setData(DRAG_TYPE, node.path); e.dataTransfer.effectAllowed = "move"; }}
+                onDragStart={(e) => { e.dataTransfer.setData(DRAG_TYPE, sel.size > 1 && sel.has(node.path) ? JSON.stringify([...sel]) : node.path); e.dataTransfer.effectAllowed = "move"; }}
                 onDragOver={(e) => dragOver(e, isDir ? node.path : dirname(node.path))}
                 onDrop={(e) => void onDrop(e, isDir ? node.path : dirname(node.path))}
-                onClick={() => activate(node)}
+                onClick={(e) => activate(node, e)}
                 onDoubleClick={() => { if (node.kind !== "dir") open(node.path, { pin: true }); }}
                 onFocus={() => setFocused(node.path)}
                 onContextMenu={(e) => { e.preventDefault(); setFocused(node.path); setMenu({ x: e.clientX, y: e.clientY, node }); }}
@@ -218,6 +251,7 @@ export function FileTree({ projectId, entries, mainFile, collaborators }: Props)
                 ) : (
                   <span className="trow__name">{node.name}</span>
                 )}
+                {!renaming && node.kind === "asset" && <MissingMark path={node.path} />}
                 {!renaming && node.path === mainFile && <Tip label="Main file: compiled for the preview" side="right"><Star size={11} className="trow__main" aria-label="Main file" /></Tip>}
                 {!renaming && sev && <span className={`trow__diag trow__diag--${sev}`} role="img" aria-label={sev === "error" ? "Has errors" : "Has warnings"} />}
                 {!renaming && who && (
@@ -226,6 +260,7 @@ export function FileTree({ projectId, entries, mainFile, collaborators }: Props)
                   </span>
                 )}
               </div>
+              </HoverCard>
               {creatingHere && renderEditor(depth + 1, creatingHere.mode, node.path)}
             </div>
           );

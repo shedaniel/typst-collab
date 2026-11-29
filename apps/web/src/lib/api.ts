@@ -10,6 +10,9 @@ export class ApiError extends Error {
   }
 }
 
+/** GET /api/projects/:id/export-options */
+export interface ExportCapabilities { standards: string[]; supportsTags: boolean; supportsPages: boolean }
+
 export interface ServerConfig {
   publicUrl: string | null;
   mcpUrl: string;
@@ -79,6 +82,8 @@ export const api = {
   version: (id: string, vid: string) => json<Version>(`/api/projects/${id}/versions/${vid}`),
   createVersion: (id: string, label?: string) => json<VersionSummary>(`/api/projects/${id}/versions`, send("POST", { label })),
   restoreVersion: async (id: string, vid: string) => void (await request(`/api/projects/${id}/versions/${vid}/restore`, { method: "POST" })),
+  /** What the server's typst can export (PDF standards, tagging, page selections). */
+  exportOptions: (id: string) => json<ExportCapabilities>(`/api/projects/${id}/export-options`),
 };
 
 export const assetUrl = (projectId: string, path: string) => `/api/projects/${projectId}/assets/${enc(path)}`;

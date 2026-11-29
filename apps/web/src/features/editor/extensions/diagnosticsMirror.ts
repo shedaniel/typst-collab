@@ -1,5 +1,5 @@
 import { ViewPlugin, type EditorView } from "@codemirror/view";
-import { lintGutter, setDiagnostics, type Diagnostic as CmDiagnostic } from "@codemirror/lint";
+import { setDiagnostics, type Diagnostic as CmDiagnostic } from "@codemirror/lint";
 import type { Text } from "@codemirror/state";
 import type { Diagnostic } from "@typst-collab/shared";
 import { mergeDiagnostics, useProblems } from "~/features/problems/store";
@@ -22,7 +22,6 @@ export function toCm(view: EditorView, d: Diagnostic): CmDiagnostic {
 
 /** Mirrors the shared problems store (compiler + language server) into this editor as squiggles + gutter marks. */
 export const diagnosticsMirror = (path: string) => [
-  lintGutter({ hoverTime: 250 }),
   ViewPlugin.fromClass(class {
     unsub: () => void;
     alive = true;

@@ -12,7 +12,10 @@ interface TipProps {
   children: ReactElement<Record<string, unknown>>;
 }
 
-const DELAY = 450;
+const DELAY = 400;
+/** When one tip just closed, the neighbouring trigger shows its tip immediately (toolbar scanning feels instant). */
+let lastClosed = 0;
+const WARM_MS = 350;
 
 /** Small hover/focus hint. Wraps a single interactive child (button, link, …). */
 export function Tip({ label, shortcut, desc, side = "bottom", children }: TipProps) {
@@ -21,24 +24,40 @@ export function Tip({ label, shortcut, desc, side = "bottom", children }: TipPro
   const timer = useRef<number>(0);
   const tipRef = useRef<HTMLDivElement>(null);
 
-  // keep the tooltip inside the viewport (buttons at the window edge)
+  // collision handling: shift inside the viewport horizontally, flip when there is no room above or below
   useLayoutEffect(() => {
     const el = tipRef.current;
     if (!el || !rect) return;
     const r = el.getBoundingClientRect();
     const dx = r.right > innerWidth - 6 ? innerWidth - 6 - r.right : r.left < 6 ? 6 - r.left : 0;
     if (dx) el.style.left = `${parseFloat(el.style.left) + dx}px`;
-  }, [rect]);
+    if (side !== "right" && (r.bottom > innerHeight - 6 || r.top < 6)) {
+      const flipped = side === "top" ? rect.bottom + 8 : rect.top - 8 - r.height;
+      el.style.transform = "translateX(-50%)";
+      el.style.top = `${flipped}px`;
+    }
+  }, [rect, side]);
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
+  // never show while typing or dragging
+  useEffect(() => {
+    if (!rect) return;
+    const off = () => { lastClosed = performance.now(); setRect(null); };
+    window.addEventListener("keydown", off, true);
+    window.addEventListener("dragstart", off, true);
+    window.addEventListener("scroll", off, true);
+    return () => { window.removeEventListener("keydown", off, true); window.removeEventListener("dragstart", off, true); window.removeEventListener("scroll", off, true); };
+  }, [rect]);
+
   const show = (el: Element, immediate: boolean) => {
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setRect(el.getBoundingClientRect()), immediate ? 0 : DELAY);
+    const warm = performance.now() - lastClosed < WARM_MS;
+    timer.current = window.setTimeout(() => { if (!document.body.classList.contains("is-resizing")) setRect(el.getBoundingClientRect()); }, immediate || warm ? 0 : DELAY);
   };
   const hide = () => {
     window.clearTimeout(timer.current);
-    setRect(null);
+    setRect((r) => { if (r) lastClosed = performance.now(); return null; });
   };
 
   const orig = children.props as { onPointerEnter?: (e: React.PointerEvent) => void; onPointerLeave?: (e: React.PointerEvent) => void; onFocus?: (e: React.FocusEvent) => void; onBlur?: (e: React.FocusEvent) => void; onPointerDown?: (e: React.PointerEvent) => void };

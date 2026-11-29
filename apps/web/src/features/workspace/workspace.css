@@ -13,11 +13,21 @@
 .ws__panel { flex: none; min-height: 0; }
 .ws__preview { flex: 0 1 50%; min-width: 280px; max-width: calc(100% - 300px); min-height: 0; display: flex; border-left: 1px solid var(--line); overflow: hidden; }
 .ws__preview > * { flex: 1; min-width: 0; }
+/* narrow screens show one pane at a time: the preview takes the whole width */
+@media (max-width: 900px) { .ws__preview { flex: 1 1 auto; max-width: none; border-left: 0; } }
 .ws__loading { flex: 1; display: grid; place-items: center; }
 
 .sidebar { display: flex; width: 100%; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
 .sidebar__tabs { margin: 8px 8px 2px; display: flex; }
 .sidebar__tabs button { flex: 1; justify-content: center; }
+/* many tabs: labels shrink with an ellipsis rather than overflow (comments.css switches to icons when narrow) */
+.sidebar__tabs button { min-width: 30px; flex: 1 0 auto; padding-inline: 6px; }
+.sidebar__tabs button > span:not([class]) { white-space: nowrap; }
+/* five or more tabs: icon-only (tooltips + aria-labels name them) until every label fits; never clip: as a last resort the strip scrolls */
+.sidebar { container: sidebar / inline-size; }
+.sidebar__tabs { overflow-x: auto; scrollbar-width: none; }
+.sidebar__tabs::-webkit-scrollbar { display: none; }
+@container sidebar (max-width: 600px) { .sidebar__tabs:has(> :nth-child(5)) button > span:not([class]) { display: none; } }
 
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 10px 0 8px; background: var(--surface); border-bottom: 1px solid var(--line); min-width: 0; }
 .topbar__left, .topbar__right { display: flex; align-items: center; gap: 6px; min-width: 0; }

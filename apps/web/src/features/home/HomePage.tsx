@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { FileUp, Plus, Search } from "lucide-react";
+import { FileUp, Info, Plus, Search } from "lucide-react";
 import type { ProjectSummary } from "@typst-collab/shared";
 import { Wordmark } from "~/app/Logo";
 import { ThemeMenu } from "~/app/ThemeMenu";
@@ -8,6 +8,8 @@ import { IdentityMenu } from "~/app/IdentityMenu";
 import { api, errorMessage } from "~/lib/api";
 import { useAsync } from "~/lib/useAsync";
 import { toast } from "~/lib/toasts";
+import { Tip } from "~/ui/Tooltip";
+import { AboutDialog } from "~/features/about/AboutDialog";
 import { ProjectRow } from "./ProjectRow";
 import { NewProjectDialog } from "./NewProjectDialog";
 import { EmptyProjects } from "./EmptyProjects";
@@ -23,6 +25,7 @@ export function HomePage() {
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [about, setAbout] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -79,6 +82,7 @@ export function HomePage() {
       <header className="home__bar">
         <Link to="/" className="home__brand" aria-label="Typst Collab"><Wordmark /></Link>
         <div className="home__bar-actions">
+          <Tip label="About Typst Collab"><button type="button" className="icon-btn" aria-label="About Typst Collab" aria-haspopup="dialog" onClick={() => setAbout(true)}><Info size={16} /></button></Tip>
           <ThemeMenu />
           <IdentityMenu />
         </div>
@@ -137,6 +141,7 @@ export function HomePage() {
       </main>
 
       <NewProjectDialog open={creating} onClose={() => setCreating(false)} />
+      <AboutDialog open={about} onClose={() => setAbout(false)} />
       {dragging && <div className="home__drop" aria-hidden="true"><div><FileUp size={28} /><p>Drop a ZIP to import it as a project</p></div></div>}
     </div>
   );

@@ -2,10 +2,15 @@ import { useRef, useState } from "react";
 import { X } from "lucide-react";
 import { basename, dirname } from "@typst-collab/shared";
 import { ContextMenu } from "~/ui/Menu";
+import { Tip } from "~/ui/Tooltip";
 import { useWorkspace } from "~/features/workspace/store";
 import { FileIcon } from "~/features/files/fileIcons";
 import { useDiagnostics } from "~/features/problems/store";
 import { useMemo } from "react";
+
+function tabDesc(path: string, main: boolean, preview: boolean, sev?: "error" | "warning") {
+  return [main ? "Main file" : "", sev === "error" ? "Has errors" : sev === "warning" ? "Has warnings" : "", preview ? "Preview tab: double-click to keep it open" : ""].filter(Boolean).join(" · ") || undefined;
+}
 
 export function EditorTabs({ mainFile }: { mainFile: string }) {
   const { tabs, active, open, close, closeOthers, previewTab, moveTab } = useWorkspace();
@@ -35,9 +40,10 @@ export function EditorTabs({ mainFile }: { mainFile: string }) {
         const isActive = path === active;
         const s = sev.get(path);
         return (
+          <Tip key={path} label={path} desc={tabDesc(path, path === mainFile, path === previewTab, sev.get(path))}>
           <div
-            key={path} role="tab" aria-selected={isActive} tabIndex={isActive ? 0 : -1}
-            className={`tab${isActive ? " is-active" : ""}${path === previewTab ? " is-preview" : ""}${over === path && dragging !== path ? " is-over" : ""}`} title={`${path}${path === previewTab ? " (preview: double-click to keep open)" : ""}`}
+            role="tab" aria-selected={isActive} tabIndex={isActive ? 0 : -1}
+            className={`tab${isActive ? " is-active" : ""}${path === previewTab ? " is-preview" : ""}${over === path && dragging !== path ? " is-over" : ""}`}
             draggable
             onDragStart={(e) => { setDragging(path); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", path); }}
             onDragOver={(e) => { if (dragging) { e.preventDefault(); setOver(path); } }}
@@ -56,6 +62,7 @@ export function EditorTabs({ mainFile }: { mainFile: string }) {
             {s && <span className={`trow__diag trow__diag--${s}`} role="img" aria-label={s === "error" ? "Has errors" : "Has warnings"} />}
             <button type="button" className="tab__close" aria-label={`Close ${basename(path)}`} tabIndex={-1} onClick={(e) => { e.stopPropagation(); close(path); }}><X size={13} /></button>
           </div>
+          </Tip>
         );
       })}
       <ContextMenu

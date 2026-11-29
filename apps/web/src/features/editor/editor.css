@@ -82,3 +82,9 @@
 
 .tab.is-preview .tab__name { font-style: italic; }
 .tab.is-over { box-shadow: inset 2px 0 0 var(--accent); }
+
+/* One shared marker lane. Diagnostics, quick fixes, comment threads and any other per-line indicator are zero-width
+   columns that overlay each other in a 14px lane to the right of the fold column, instead of reserving a column each. */
+.cm-gutters { padding-right: 14px; }
+.cm-gutters .cm-gutter-lint, .cm-gutters .cm-bulb-gutter, .cm-gutters .cm-threads-gutter, .cm-gutters .cm-lane { width: 14px; margin-right: -14px; }
+.cm-gutters .cm-lane .cm-gutterElement, .cm-threads-gutter .cm-gutterElement { padding: 0; display: grid; place-items: center; }

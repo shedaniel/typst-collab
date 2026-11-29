@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { create } from "zustand";
 import type { Diagnostic } from "@typst-collab/shared";
+import { tidyNotFound } from "~/features/preview/fileErrors";
 
 /**
  * Diagnostics for the project on screen. Every write names its project: results that arrive after the user
@@ -32,7 +33,7 @@ export const useProblems = create<ProblemsState>((set, get) => ({
     if (get().projectId !== projectId) return;
     set((s) => {
       const lsp = { ...s.lsp };
-      if (d.length) lsp[path] = d; else delete lsp[path];
+      if (d.length) lsp[path] = d.map(tidyNotFound); else delete lsp[path];
       return { lsp };
     });
   },

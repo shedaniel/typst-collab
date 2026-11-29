@@ -8,6 +8,9 @@
 .problems__ok svg { color: var(--ok); }
 .problems__file { padding: 6px 14px 2px; font-size: 12px; font-weight: 650; color: var(--ink-2); display: flex; gap: 8px; align-items: baseline; }
 .problems__dir { font-weight: 400; color: var(--ink-faint); }
+.problem-row { display: flex; align-items: flex-start; gap: 8px; padding-right: 12px; }
+.problem-row > :first-child { flex: 1; min-width: 0; }
+.problem__action { flex: none; margin-top: 2px; }
 .problem { display: flex; align-items: flex-start; gap: 9px; width: 100%; padding: 4px 14px 4px 18px; border: 0; background: transparent; text-align: left; color: var(--ink); font-size: 12.5px; }
 .problem:hover:not(:disabled) { background: var(--surface-2); }
 .problem svg { margin-top: 2px; flex: none; }

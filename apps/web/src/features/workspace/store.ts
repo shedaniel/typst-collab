@@ -22,6 +22,8 @@ interface WorkspaceState {
   versionsOpen: boolean;
   connectOpen: boolean;
   shortcutsOpen: boolean;
+  keybindingsOpen: boolean;
+  setKeybindingsOpen(v: boolean): void;
   /** Most recently activated files, newest first. */
   recent: string[];
   /** Tab shown in italics: replaced by the next single-click open until pinned. */
@@ -71,7 +73,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     saveTabs(get());
   };
   return {
-    projectId: null, tabs: [], active: null, jump: null, collapsed: new Set(), quickOpen: null, versionsOpen: false, connectOpen: false, shortcutsOpen: false, recent: [], previewTab: null, following: null,
+    projectId: null, tabs: [], active: null, jump: null, collapsed: new Set(), quickOpen: null, versionsOpen: false, connectOpen: false, shortcutsOpen: false, keybindingsOpen: false,
+    setKeybindingsOpen: (keybindingsOpen) => set({ keybindingsOpen }), recent: [], previewTab: null, following: null,
     enter(projectId) {
       if (get().projectId === projectId) return;
       set({ projectId, ...loadTabs(projectId), jump: null, collapsed: new Set(), recent: [], previewTab: null, following: null });

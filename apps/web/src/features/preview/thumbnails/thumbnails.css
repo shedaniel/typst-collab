@@ -1,0 +1,11 @@
+.pvt { flex: none; width: 124px; overflow-y: auto; overflow-x: hidden; background: var(--surface); border-right: 1px solid var(--line); scrollbar-width: thin; overscroll-behavior: contain; }
+.pvt__track { position: relative; }
+.pvt__item { position: absolute; left: 12px; width: 100px; padding: 4px 4px 0; border: 0; border-radius: var(--r-sm); background: transparent; display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: pointer; transition: background var(--t-fast); }
+.pvt__item:hover { background: var(--surface-2); }
+.pvt__paper { width: 92px; flex: 1; min-height: 0; background: #fff; box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgb(0 0 0 / 0.06); border-radius: 1px; overflow: hidden; transition: box-shadow var(--t-fast); }
+.pvt__canvas { display: block; width: 100%; height: 100%; }
+.pvt__num { flex: none; height: 15px; font-size: 11px; line-height: 15px; color: var(--ink-3); }
+.pvt__item.is-current .pvt__paper { box-shadow: 0 0 0 2px var(--accent), 0 2px 6px color-mix(in oklch, var(--accent) 25%, transparent); }
+.pvt__item.is-current .pvt__num { color: var(--accent-strong); font-weight: 650; }
+.pvt__item:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.pv.is-night .pvt__canvas { filter: invert(0.9) hue-rotate(180deg); }

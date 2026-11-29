@@ -3,6 +3,8 @@ import { DEFAULT_FONT_FILES } from "./bundledFonts";
 /** One file of the server-side default font pack (GET /api/fonts/default). */
 export interface PackFont { family: string; style?: string; weight?: number; file: string; size: number; cjk?: boolean; url: string }
 
+/** Typst's own defaults: always loaded. Everything else in a large pack loads when the document names the family. */
+const ALWAYS = new Set(["new computer modern", "new computer modern math", "libertinus serif", "libertinus math", "dejavu sans mono"]);
 const EAGER_MAX_BYTES = 750_000;
 
 const BUNDLED_FAMILY: [RegExp, string][] = [
@@ -52,8 +54,9 @@ export function neededPackFonts(all: PackFont[], sources: string[]): PackFont[] 
   return all.filter((f) => {
     if (f.cjk) return wantsCjk || lower.includes(f.family.toLowerCase());
     if (isEmojiFamily(f)) return wantsEmoji || lower.includes(f.family.toLowerCase());
-    if (f.size === 0 || f.size <= EAGER_MAX_BYTES) return true;
-    return lower.includes(f.family.toLowerCase());
+    const fam = f.family.toLowerCase();
+    if (f.size === 0 || ALWAYS.has(fam)) return f.size <= EAGER_MAX_BYTES || lower.includes(fam) || f.size === 0;
+    return lower.includes(fam);
   });
 }
 

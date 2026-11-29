@@ -5,3 +5,11 @@
 .keys__row dt { color: var(--ink-2); min-width: 0; }
 .keys__row dd { margin: 0; flex: none; }
 @media (max-width: 640px) { .keys { grid-template-columns: 1fr; } }
+.kb { display: grid; gap: 14px; }
+.kb__row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line-soft); font-size: 13px; }
+.kb__row.is-capturing { background: var(--accent-soft); margin: 0 -8px; padding: 4px 8px; border-radius: var(--r-sm); border-bottom-color: transparent; }
+.kb__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb__changed { color: var(--accent-strong); border-color: var(--accent-line); }
+.kb__prompt { font-size: 12px; color: var(--accent-strong); font-weight: 600; }
+.kb__warn { grid-column: 1 / -1; font-size: 12px; color: var(--warn); line-height: 1.45; }
+.keys__customize { display: flex; justify-content: flex-end; }

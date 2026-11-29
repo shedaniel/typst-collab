@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { Download, FileQuestion } from "lucide-react";
+import { Download, FileQuestion, Upload } from "lucide-react";
 import { basename, extname, isFontPath, type TreeEntry } from "@typst-collab/shared";
 import { assetUrl } from "~/lib/api";
 import { formatBytes } from "~/lib/time";
 import { downloadUrl } from "~/lib/download";
 import { fontFacesForAsset, type FontFace } from "~/lib/fontInfo";
 import { isImagePath } from "~/lib/tree";
+import { reuploadAsset, useIsMissing, useMissingAssets } from "~/features/assets/missing";
 
 export function AssetViewer({ projectId, entry }: { projectId: string; entry: TreeEntry }) {
   if (isImagePath(entry.path)) return <ImageViewer projectId={projectId} entry={entry} />;
@@ -20,8 +21,18 @@ export function AssetViewer({ projectId, entry }: { projectId: string; entry: Tr
 function ImageViewer({ projectId, entry }: { projectId: string; entry: TreeEntry }) {
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
   const [actual, setActual] = useState(false);
+  const [broken, setBroken] = useState(false);
+  const missing = useIsMissing(entry.path);
+  const busy = useMissingAssets((s) => s.busy.has(entry.path));
   const url = `${assetUrl(projectId, entry.path)}?v=${entry.updatedAt ?? 0}`;
-  useEffect(() => setNatural(null), [url]);
+  useEffect(() => { setNatural(null); setBroken(false); }, [url]);
+  if (missing || broken) {
+    return (
+      <Placeholder title={basename(entry.path)} detail="Content missing from storage. Re-upload to restore it; the path stays the same, so documents that use it keep working.">
+        <button type="button" className="btn btn--primary" disabled={busy} onClick={() => reuploadAsset(projectId, entry.path)}><Upload size={15} /> Re-upload…</button>
+      </Placeholder>
+    );
+  }
   return (
     <div className="viewer">
       <div className={`viewer__stage${actual ? " is-actual" : ""}`}>
@@ -29,6 +40,7 @@ function ImageViewer({ projectId, entry }: { projectId: string; entry: TreeEntry
           src={url} alt={basename(entry.path)} className="viewer__img" draggable={false}
           onLoad={(e) => setNatural({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
           onClick={() => setActual((a) => !a)}
+          onError={() => setBroken(true)}
         />
       </div>
       <div className="viewer__bar">

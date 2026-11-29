@@ -1,10 +1,15 @@
 import { getAssets, getFiles, getMainFile, getMeta, isFontPath, isTextPath } from "@typst-collab/shared";
 import type { CollabSession } from "~/features/collab/session";
-import { assetUrl } from "~/lib/api";
 import { useProblems } from "~/features/problems/store";
 import type { AssetRef, FromWorker, ToWorker } from "./protocol";
+import type { DocRegions, RawPageGeometry } from "./overlays/geometry";
+
+export interface ProbeResult { pages: RawPageGeometry[] | null; regions: DocRegions | null }
+export interface SnippetResult { data: Uint8Array | null; error: string | null }
 import { usePreview } from "./store";
-import { getFontPack, neededPackFonts, packKey, type PackFont } from "~/features/fonts/fontPack";
+import { getFontPack, type PackFont } from "~/features/fonts/fontPack";
+import { assetRef, fontSet } from "./sources";
+import { useMissingAssets } from "~/features/assets/missing";
 
 const DEBOUNCE_MS = 120;
 const MAX_WAIT_MS = 450;
@@ -28,8 +33,17 @@ export class PreviewEngine {
   private listener: ArtifactListener | null = null;
   private pack: PackFont[] | null = null;
   private unobserve: () => void;
+  private probes = new Map<number, (r: ProbeResult | null) => void>();
+  /** bumps with every new artifact; the probe result is cached per artifact */
+  private artifactSeq = 0;
+  private probeCache: { seq: number; result: Promise<ProbeResult | null> } | null = null;
+  private snippets = new Map<number, (r: SnippetResult) => void>();
+
+  /** The engine of the workspace on screen (snippet previews from dialogs and palettes go through it). */
+  static current: PreviewEngine | null = null;
 
   constructor(private session: CollabSession, private projectId: string) {
+    PreviewEngine.current = this;
     this.worker = new Worker(new URL("./compile.worker.ts", import.meta.url), { type: "module" });
     this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.onMessage(e.data);
     this.worker.onerror = (e) => usePreview.getState().set({ phase: "crashed", message: e.message || "The preview worker failed to start." });
@@ -85,25 +99,44 @@ export class PreviewEngine {
     removeText.forEach((p) => this.sentText.delete(p));
 
     const assets: Record<string, AssetRef> = {};
-    const fonts: AssetRef[] = [];
+    const projectFonts: AssetRef[] = [];
     const havingAssets = new Set<string>();
     getAssets(doc).forEach((m, path) => {
       havingAssets.add(path);
-      const ref = { url: new URL(assetUrl(this.projectId, path), location.origin).href, hash: m.hash };
-      if (isFontPath(path)) { fonts.push(ref); return; } // fonts are loaded at compiler start, not mapped as files
-      if (this.sentAssets.get(path) !== m.hash) { assets[path] = ref; this.sentAssets.set(path, m.hash); }
+      const ref = assetRef(this.projectId, path, m);
+      if (isFontPath(path)) { projectFonts.push(ref); return; } // fonts are loaded at compiler start, not mapped as files
+      const stamp = `${m.hash}:${m.updatedAt ?? 0}`; // re-uploading identical bytes must retry a blob that was missing
+      if (this.sentAssets.get(path) !== stamp) { assets[path] = ref; this.sentAssets.set(path, stamp); }
     });
     const removeAssets = [...this.sentAssets.keys()].filter((p) => !havingAssets.has(p));
     removeAssets.forEach((p) => this.sentAssets.delete(p));
 
-    // default pack fonts: small ones always, big ones when the sources need them; then the project's own fonts
-    for (const f of neededPackFonts(this.pack, allText)) fonts.unshift({ url: f.url, hash: packKey(f) });
+    const fonts = fontSet(this.pack, allText, projectFonts);
 
     const id = this.nextId++;
     this.inFlight = true;
     usePreview.getState().set({ phase: "compiling" });
-    this.post({ t: "sync", text, removeText, assets, removeAssets, fonts });
+    this.post({ t: "sync", text, removeText, assets, removeAssets, fonts, paths: [...present, ...havingAssets] });
     this.post({ t: "compile", id, main });
+  }
+
+  /** Margins and outline/footnote/bibliography regions of the document as last compiled (cached per artifact). */
+  probe(): Promise<ProbeResult | null> {
+    if (this.probeCache?.seq === this.artifactSeq) return this.probeCache.result;
+    const id = this.nextId++;
+    const result = new Promise<ProbeResult | null>((resolve) => this.probes.set(id, resolve));
+    this.probeCache = { seq: this.artifactSeq, result };
+    this.post({ t: "probe", id, main: getMainFile(this.session.doc) });
+    return result;
+  }
+
+  /** Compile a small standalone document to a vector artifact (see features/math/snippetPreview.ts). Needs a booted compiler. */
+  compileSnippet(source: string): Promise<SnippetResult> {
+    if (!this.ready) return Promise.resolve({ data: null, error: "The preview engine is starting." });
+    const id = this.nextId++;
+    const result = new Promise<SnippetResult>((resolve) => this.snippets.set(id, resolve));
+    this.post({ t: "snippet", id, source });
+    return result;
   }
 
   private post(m: ToWorker) { this.worker.postMessage(m); }
@@ -119,12 +152,23 @@ export class PreviewEngine {
       case "compiled": {
         this.inFlight = false;
         useProblems.getState().setCompile(this.projectId, m.diagnostics);
-        if (m.data) this.listener?.(m.data, m.action);
+        useMissingAssets.getState().setCompiled(this.projectId, m.missing);
+        if (m.data) { this.artifactSeq++; this.listener?.(m.data, m.action); }
         store.set({ phase: m.ok ? "idle" : "failed", bootReason: null, ok: m.ok, ms: m.ms, message: null, hasDocument: store.hasDocument || !!m.data });
         if (this.dirty) this.schedule(0);
         break;
       }
+      case "probe":
+        this.probes.get(m.id)?.({ pages: m.pages, regions: m.regions });
+        this.probes.delete(m.id);
+        break;
+      case "snippet":
+        this.snippets.get(m.id)?.({ data: m.data, error: m.error });
+        this.snippets.delete(m.id);
+        break;
       case "crash":
+        if (m.id != null && this.probes.has(m.id)) { this.probes.get(m.id)!(null); this.probes.delete(m.id); break; }
+        if (m.id != null && this.snippets.has(m.id)) { this.snippets.get(m.id)!({ data: null, error: m.message }); this.snippets.delete(m.id); break; }
         this.inFlight = false;
         store.set({ phase: "crashed", message: m.message });
         console.error("[preview]", m.message);
@@ -136,6 +180,9 @@ export class PreviewEngine {
     window.clearTimeout(this.timer);
     this.unobserve();
     this.worker.terminate();
+    for (const r of this.probes.values()) r(null);
+    for (const r of this.snippets.values()) r({ data: null, error: "The preview engine stopped." });
+    if (PreviewEngine.current === this) PreviewEngine.current = null;
     useProblems.getState().setCompile(this.projectId, []);
   }
 }

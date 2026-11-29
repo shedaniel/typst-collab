@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Minus, Plus, Upload } from "lucide-react";
+import { Upload } from "lucide-react";
 import { IMAGE_EXTENSIONS, extname, getAssets, getDirs, getFiles } from "@typst-collab/shared";
 import { Dialog } from "~/ui/Dialog";
 import { toast } from "~/lib/toasts";
@@ -9,9 +9,11 @@ import { uploadFiles } from "~/features/files/uploads";
 import { useWorkspace } from "~/features/workspace/store";
 import { applySource, useToolDialog } from "./dialogStore";
 import {
-  buildCite, buildEquation, buildFigure, buildImage, buildLink, buildTable, latexToTypst,
-  type CiteData, type EquationData, type FigureData, type ImageData, type LinkData, type TableData,
+  buildCite, buildFigure, buildImage, buildLink,
+  type CiteData, type FigureData, type ImageData, type LinkData,
 } from "./constructs";
+import { TableForm } from "~/features/tables/TableForm";
+import { EquationForm } from "~/features/math/EquationForm";
 import "./dialogs.css";
 
 const TITLES = { link: "Link", image: "Image", figure: "Figure", table: "Table", equation: "Equation", cite: "Citation", footnote: "Footnote", label: "Label and reference" } as const;
@@ -178,69 +180,3 @@ function CiteForm() {
   );
 }
 
-function EquationForm() {
-  const { found, selection } = useToolDialog();
-  const f = found?.data as EquationData | undefined;
-  const [src, setSrc] = useState(f?.source ?? selection);
-  const [block, setBlock] = useState(f?.block ?? true);
-  const [q, setQ] = useState("");
-  const area = useRef<HTMLTextAreaElement>(null);
-  const SYMBOLS = ["alpha", "beta", "gamma", "delta", "theta", "lambda", "mu", "pi", "sigma", "phi", "omega", "infinity", "sum", "product", "integral", "partial", "nabla", "times", "dot", "plus.minus", "<=", ">=", "!=", "approx", "->", "=>", "<->", "in", "subset", "forall", "exists", "sqrt()", "frac(a, b)", "vec(a, b)", "mat(1, 0; 0, 1)", "lim_(x -> 0)", "arrow.r.double", "angle", "degree"];
-  const shown = SYMBOLS.filter((s) => s.includes(q.toLowerCase()));
-  const insertSym = (s: string) => { const el = area.current; const at = el?.selectionStart ?? src.length; setSrc((x) => `${x.slice(0, at)}${s} ${x.slice(el?.selectionEnd ?? at)}`); el?.focus(); };
-  const code = buildEquation({ source: src, block });
-  return (
-    <Shell code={code} valid={!!src.trim()} onSubmit={() => applySource(code, found)}>
-      <div className="td__row">
-        <div className="segmented" role="group" aria-label="Placement"><button type="button" aria-pressed={block} onClick={() => setBlock(true)}>Display</button><button type="button" aria-pressed={!block} onClick={() => setBlock(false)}>Inline</button></div>
-        <button type="button" className="btn btn--sm" onClick={() => setSrc(latexToTypst(src))} title="Convert LaTeX in the box below to Typst math">Convert from LaTeX</button>
-      </div>
-      <Field label="Equation (Typst math)"><textarea ref={area} className="input td__area td__mono" value={src} onChange={(e) => setSrc(e.target.value)} rows={3} autoFocus spellCheck={false} placeholder="x = (-b ± sqrt(b^2 - 4 a c)) / (2 a)" /></Field>
-      <Field label="Symbols"><input className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search symbols" spellCheck={false} /></Field>
-      <div className="td__symbols" role="group" aria-label="Symbols">{shown.map((s) => <button key={s} type="button" className="td__sym" onClick={() => insertSym(s)}>{s}</button>)}</div>
-    </Shell>
-  );
-}
-
-function TableForm() {
-  const { found } = useToolDialog();
-  const f = found?.data as TableData | undefined;
-  const [cols, setCols] = useState(f?.cols ?? 3);
-  const [cells, setCells] = useState<string[]>(f?.cells ?? Array.from({ length: 9 }, (_, i) => (i < 3 ? `Header ${i + 1}` : "")));
-  const [header, setHeader] = useState(f?.header ?? true);
-  const [align, setAlign] = useState<TableData["align"]>(f?.align ?? "left");
-  const [stroke, setStroke] = useState<TableData["stroke"]>(f?.stroke ?? "default");
-  const rows = Math.max(1, Math.ceil(cells.length / cols));
-  const grid = Array.from({ length: rows * cols }, (_, i) => cells[i] ?? "");
-  const setCell = (i: number, v: string) => setCells(grid.map((c, k) => (k === i ? v : c)));
-  const resize = (r: number, c: number) => { const out: string[] = []; for (let y = 0; y < r; y++) for (let x = 0; x < c; x++) out.push(grid[y * cols + x] ?? ""); setCols(c); setCells(out); };
-  const paste = (e: React.ClipboardEvent, at: number) => {
-    const t = e.clipboardData.getData("text");
-    if (!/[\t\n]/.test(t)) return;
-    e.preventDefault();
-    const lines = t.replace(/\r/g, "").replace(/\n$/, "").split("\n").map((l) => l.split(/\t|,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((c) => c.replace(/^"|"$/g, "")));
-    const r0 = Math.floor(at / cols), c0 = at % cols;
-    const nr = Math.max(rows, r0 + lines.length), nc = Math.max(cols, c0 + Math.max(...lines.map((l) => l.length)));
-    const out: string[] = [];
-    for (let y = 0; y < nr; y++) for (let x = 0; x < nc; x++) out.push(lines[y - r0]?.[x - c0] ?? (x < cols && y < rows ? grid[y * cols + x]! : ""));
-    setCols(nc); setCells(out);
-  };
-  const data: TableData = { cols, cells: grid, header, align, stroke };
-  const code = buildTable(data);
-  return (
-    <Shell code={code} onSubmit={() => applySource(code, found)}>
-      <div className="td__row td__row--wrap">
-        <span className="td__stepper"><span className="field__label">Rows</span><button type="button" className="icon-btn icon-btn--sm" aria-label="Remove row" disabled={rows <= 1} onClick={() => resize(rows - 1, cols)}><Minus size={14} /></button><span className="tnum">{rows}</span><button type="button" className="icon-btn icon-btn--sm" aria-label="Add row" onClick={() => resize(rows + 1, cols)}><Plus size={14} /></button></span>
-        <span className="td__stepper"><span className="field__label">Columns</span><button type="button" className="icon-btn icon-btn--sm" aria-label="Remove column" disabled={cols <= 1} onClick={() => resize(rows, cols - 1)}><Minus size={14} /></button><span className="tnum">{cols}</span><button type="button" className="icon-btn icon-btn--sm" aria-label="Add column" onClick={() => resize(rows, cols + 1)}><Plus size={14} /></button></span>
-        <label className="td__check"><input type="checkbox" checked={header} onChange={(e) => setHeader(e.target.checked)} /> Header row</label>
-        <select className="input td__select" value={align} onChange={(e) => setAlign(e.target.value as TableData["align"])} aria-label="Alignment"><option value="left">Align left</option><option value="center">Align center</option><option value="right">Align right</option></select>
-        <select className="input td__select" value={stroke} onChange={(e) => setStroke(e.target.value as TableData["stroke"])} aria-label="Lines"><option value="default">Default lines</option><option value="thin">Thin lines</option><option value="none">No lines</option></select>
-      </div>
-      <div className="td__gridwrap" role="group" aria-label="Cells. Paste from a spreadsheet or CSV to fill the grid.">
-        <div className="td__grid" style={{ gridTemplateColumns: `repeat(${cols}, minmax(90px, 1fr))` }}>
-          {grid.map((c, i) => <input key={i} className={`td__cell${header && i < cols ? " is-head" : ""}`} value={c} onChange={(e) => setCell(i, e.target.value)} onPaste={(e) => paste(e, i)} aria-label={`Row ${Math.floor(i / cols) + 1}, column ${(i % cols) + 1}`} style={{ textAlign: align }} />)}
-        </div>
-      </div>
-    </Shell>
-  );
-}

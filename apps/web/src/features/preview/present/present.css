@@ -1,0 +1,23 @@
+.pres { position: fixed; inset: 0; z-index: 1000; background: #0d0d0f; display: grid; place-items: center; outline: none; cursor: default; user-select: none; color: #f4f1ea; }
+.pres.is-idle { cursor: none; }
+.pres.is-laser, .pres.is-laser * { cursor: none; }
+.pres__stage { display: grid; place-items: center; width: 100%; height: 100%; }
+.pres__canvas { display: block; background: #fff; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.04); animation: pres-in 140ms ease-out; }
+@keyframes pres-in { from { opacity: 0.6; } }
+.pres__blank { position: absolute; inset: 0; }
+.pres__blank--black { background: #000; }
+.pres__blank--white { background: #fff; }
+.pres__laser { position: fixed; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; pointer-events: none; z-index: 2;
+  background: radial-gradient(circle, #ff3b30 0 35%, rgb(255 59 48 / 0.55) 50%, rgb(255 59 48 / 0) 72%); box-shadow: 0 0 14px 4px rgb(255 59 48 / 0.35); }
+.pres__bar { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 5px 8px; border-radius: 999px;
+  background: rgb(28 27 30 / 0.82); backdrop-filter: blur(10px); box-shadow: 0 6px 24px rgb(0 0 0 / 0.35), inset 0 0 0 1px rgb(255 255 255 / 0.08); transition: opacity 260ms ease, transform 260ms ease; }
+.pres.is-idle .pres__bar { opacity: 0; transform: translate(-50%, 8px); pointer-events: none; }
+.pres__btn { display: grid; place-items: center; width: 34px; height: 34px; border: 0; border-radius: 50%; background: transparent; color: inherit; opacity: 0.85; }
+.pres__btn:hover:not(:disabled) { background: rgb(255 255 255 / 0.1); opacity: 1; }
+.pres__btn:disabled { opacity: 0.3; }
+.pres__btn.is-on { background: rgb(255 255 255 / 0.16); opacity: 1; }
+.pres__btn:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+.pres__count { min-width: 64px; text-align: center; font-size: 13.5px; font-weight: 600; letter-spacing: 0.01em; }
+.pres__count span { opacity: 0.55; font-weight: 450; }
+.pres__sep { width: 1px; height: 18px; background: rgb(255 255 255 / 0.14); margin: 0 6px; }
+@media (prefers-reduced-motion: reduce) { .pres__canvas { animation: none; } .pres__bar { transition: none; } }

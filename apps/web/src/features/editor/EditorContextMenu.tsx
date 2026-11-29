@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { EditorView } from "@codemirror/view";
-import { formatDocument, jumpToDefinition } from "@codemirror/lsp-client";
+import { formatDocument } from "@codemirror/lsp-client";
+import { goToDefinition } from "./navigation";
 import { ContextMenu, type MenuItem } from "~/ui/Menu";
 import { editorBridge } from "./bridge";
 import { bold, italic, insertLink } from "./extensions/commands";
@@ -14,6 +15,9 @@ import { addToPersonal, addToProject, ignoreInFile } from "~/features/spell/dict
 import { currentSession } from "~/features/collab/current";
 import { useWorkspace } from "~/features/workspace/store";
 import type { Command } from "@codemirror/view";
+import { commentCommand, pinCommand, suggestCommand } from "~/features/comments/extension";
+import { convertLatexCommand } from "~/features/math/commands";
+import { openMathPalette } from "~/features/math/MathPalette";
 
 const useMenu = create<{ at: { x: number; y: number } | null; spell: { hit: SpellHit; suggestions: string[] } | null }>(() => ({ at: null, spell: null }));
 
@@ -44,6 +48,8 @@ export const editorContextMenu = EditorView.domEventHandlers({
     return true;
   },
 });
+
+const afterFocus = (fn: () => void) => requestAnimationFrame(() => requestAnimationFrame(fn));
 
 export function EditorContextMenu() {
   const at = useMenu((s) => s.at);
@@ -93,10 +99,15 @@ export function EditorContextMenu() {
       point={at} onClose={close}
       items={at ? [
         ...spellItems(),
-        { id: "def", label: "Go to definition", shortcut: "F12", disabled: !lsp, onSelect: run(jumpToDefinition) },
-        { id: "refs", label: "Find references", shortcut: "Shift-F12", disabled: !lsp, onSelect: run(findReferencesCommand) },
+        { id: "def", label: "Go to definition", shortcut: "F12", onSelect: run(goToDefinition) },
+        { id: "refs", label: "Find references", shortcut: "Shift-F12", onSelect: run(findReferencesCommand) },
         { id: "rename", label: "Rename symbol", shortcut: "F2", disabled: !lsp, onSelect: run(renameCommand) },
         { id: "fix", label: "Quick fix", shortcut: "Mod-.", disabled: !lsp, onSelect: run(quickFixCommand) },
+        { separator: true },
+        // after the menu has handed focus back to the editor, so the composer keeps it
+        { id: "thread", label: "Comment", shortcut: "Alt-m", onSelect: () => afterFocus(run(commentCommand)) },
+        { id: "suggest", label: "Suggest edit", shortcut: "Alt-Shift-s", onSelect: () => afterFocus(run(suggestCommand)) },
+        { id: "pin", label: "Drop pin here", hint: "or Alt-click a line number", onSelect: () => afterFocus(run(pinCommand)) },
         { separator: true },
         { id: "cut", label: "Cut", shortcut: "Mod-x", disabled: !hasSel, onSelect: () => void copy(true) },
         { id: "copy", label: "Copy", shortcut: "Mod-c", disabled: !hasSel, onSelect: () => void copy(false) },
@@ -106,6 +117,8 @@ export function EditorContextMenu() {
         { id: "italic", label: "Italic", shortcut: "Mod-i", onSelect: run(italic) },
         { id: "link", label: "Link", shortcut: "Mod-Shift-k", onSelect: run(insertLink) },
         { id: "comment", label: "Toggle comment", shortcut: "Mod-/", onSelect: run(toggleComment) },
+        { id: "symbols", label: "Insert symbol…", shortcut: "Mod-Alt-s", onSelect: () => requestAnimationFrame(() => openMathPalette(null)) },
+        { id: "fromlatex", label: "Convert selection from LaTeX", disabled: !hasSel, onSelect: run(convertLatexCommand) },
         { separator: true },
         { id: "format", label: "Format document", shortcut: "Shift-Alt-f", disabled: !lsp, onSelect: run(formatDocument) },
       ] : []}

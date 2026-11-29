@@ -1,11 +1,11 @@
 import { Decoration, EditorView, ViewPlugin, type DecorationSet } from "@codemirror/view";
 import { StateEffect, StateField, type Extension } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
-import { LSPPlugin, jumpToDefinition } from "@codemirror/lsp-client";
+import { LSPPlugin } from "@codemirror/lsp-client";
+import { goToDefinitionAt, isNavigable, symbolAtPos } from "../navigation";
 import { dirname, getAssets, getFiles, normalizePath } from "@typst-collab/shared";
 import { currentSession } from "~/features/collab/current";
 import { useWorkspace } from "~/features/workspace/store";
-import { toast } from "~/lib/toasts";
 
 interface Target { from: number; to: number; run(): void }
 
@@ -25,18 +25,6 @@ function resolveProjectPath(from: string, ref: string): string | null {
   } catch { return null; }
 }
 
-function findLabel(name: string): { path: string; line: number; column: number } | null {
-  const s = currentSession.get();
-  if (!s) return null;
-  const needle = `<${name}>`;
-  for (const [path, yt] of getFiles(s.doc)) {
-    const text = yt.toString();
-    const i = text.indexOf(needle);
-    if (i >= 0) { const before = text.slice(0, i).split("\n"); return { path, line: before.length, column: before[before.length - 1]!.length + 1 }; }
-  }
-  return null;
-}
-
 /** What is under the pointer that can be followed: import/include/image paths, @preview packages, links, @refs. */
 export function targetAt(view: EditorView, pos: number, filePath: string): Target | null {
   const tree = syntaxTree(view.state);
@@ -46,13 +34,6 @@ export function targetAt(view: EditorView, pos: number, filePath: string): Targe
   if (node.name === "Link") {
     const url = text(node);
     return { from: node.from, to: node.to, run: () => window.open(url, "_blank", "noopener") };
-  }
-  if (node.name === "Ref") {
-    const label = text(node).replace(/^@/, "");
-    return { from: node.from, to: node.to, run: () => {
-      const hit = findLabel(label);
-      if (hit) useWorkspace.getState().goto(hit); else toast.info(`No label <${label}> found`);
-    } };
   }
   if (node.name === "Str") {
     const ref = text(node).slice(1, -1);
@@ -70,7 +51,11 @@ export function targetAt(view: EditorView, pos: number, filePath: string): Targe
       const path = resolveProjectPath(filePath, ref);
       if (path && exists(path)) return { from: node.from, to: node.to, run: () => useWorkspace.getState().open(path, { pin: true }) };
     }
+    return null;
   }
+  // @refs, @citations and <labels>: found by text, so it does not matter which syntax node the grammar gives them
+  const sym = symbolAtPos(view, pos);
+  if (sym && isNavigable(sym)) return { from: sym.from, to: sym.to, run: () => { view.dispatch({ selection: { anchor: pos } }); void goToDefinitionAt(view, pos); } };
   return null;
 }
 
@@ -133,7 +118,7 @@ export function modLinks(filePath: string): Extension {
         if (t) { e.preventDefault(); t.run(); return true; }
         if (!LSPPlugin.get(view)) return false;
         view.dispatch({ selection: { anchor: pos } });
-        jumpToDefinition(view);
+        void goToDefinitionAt(view, pos);
         return true;
       },
     }),

@@ -81,6 +81,7 @@ export function PersonCard({ person }: { person: Collaborator }) {
           <button type="button" className="pcard__goto" onClick={() => open(person.file!)}><FileText size={13} aria-hidden="true" /> Editing <strong>{basename(person.file)}</strong></button>
         ) : <span className="pcard__idle">Not in a file right now</span>}
       </div>
+      {!person.isSelf && person.file && <button type="button" className="btn btn--sm" onClick={() => open(person.file!, { pin: true })}>Jump to their file</button>}
       {!person.isSelf && (
         <button type="button" className={`btn btn--sm${following ? "" : " btn--primary"}`} onClick={() => useWorkspace.getState().follow(following ? null : person.clientId)}>
           {following ? "Stop following" : "Follow cursor"}

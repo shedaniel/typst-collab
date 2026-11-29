@@ -1,0 +1,76 @@
+import { useSyncExternalStore } from "react";
+import type * as Y from "yjs";
+import {
+  acceptSuggestion, addThreadMessage, createThread, deleteThread, editThreadMessage, getThreads, rejectSuggestion, setThreadResolved,
+  type ClientIdentity, type ThreadKind,
+} from "@typst-collab/shared";
+import { useIdentity } from "~/lib/identity";
+import { toast } from "~/lib/toasts";
+import { ThreadIndex } from "./model";
+
+/** Local thread writes use this origin. It is never tracked by an editor undo manager, so Cmd-Z never removes a reply. */
+const ORIGIN = "threads";
+
+const indexes = new WeakMap<Y.Doc, ThreadIndex>();
+export function threadIndex(doc: Y.Doc): ThreadIndex {
+  let ix = indexes.get(doc);
+  if (!ix) { ix = new ThreadIndex(doc); indexes.set(doc, ix); doc.once("destroy", () => { ix!.destroy(); indexes.delete(doc); }); }
+  return ix;
+}
+
+/** All threads of the project, re-rendering on any thread change or anchor move. */
+export function useThreads(doc: Y.Doc) {
+  const ix = threadIndex(doc);
+  useSyncExternalStore(ix.subscribe, ix.snapshot);
+  return ix.list;
+}
+
+export const me = (): ClientIdentity => {
+  const { name, icon, color, ip, kind } = useIdentity.getState().identity;
+  return { name, icon, color, ip, kind: kind ?? "human" };
+};
+
+function guard<T>(what: string, fn: () => T): T | null {
+  try { return fn(); } catch (e) { toast.error(`Couldn’t ${what}`, e instanceof Error ? e.message : String(e)); return null; }
+}
+
+export const threadActions = {
+  create(doc: Y.Doc, input: { kind: ThreadKind; file: string; from: number; to: number; text?: string; replacement?: string }) {
+    return guard("add the comment", () => {
+      let id = "";
+      doc.transact(() => { id = createThread(doc, { ...input, author: me(), text: input.text?.trim() || undefined }); }, ORIGIN);
+      return id;
+    });
+  },
+  reply(doc: Y.Doc, id: string, text: string) {
+    return guard("reply", () => doc.transact(() => addThreadMessage(doc, id, me(), text.trim()), ORIGIN));
+  },
+  edit(doc: Y.Doc, id: string, messageId: string, text: string) {
+    return guard("edit the message", () => editThreadMessage(doc, id, messageId, text.trim()));
+  },
+  resolve(doc: Y.Doc, id: string, resolved: boolean) {
+    return guard(resolved ? "resolve" : "reopen", () => setThreadResolved(doc, id, resolved, me()));
+  },
+  remove(doc: Y.Doc, id: string) {
+    return guard("delete the thread", () => deleteThread(doc, id));
+  },
+  reject(doc: Y.Doc, id: string) {
+    return guard("reject the suggestion", () => rejectSuggestion(doc, id, me()));
+  },
+  /**
+   * Accept with the open editor's undo manager as origin (when given) so text + status are one undo step in that editor.
+   * The thread map is added to the manager's scope so undo also reopens the suggestion.
+   */
+  accept(doc: Y.Doc, id: string, undo?: Y.UndoManager | null) {
+    return guard("apply the suggestion", () => {
+      const m = getThreads(doc).get(id);
+      const origin = undo ?? "suggestion-accept";
+      if (undo) { undo.addToScope(getThreads(doc)); undo.stopCapturing(); }
+      let ok = false;
+      doc.transact(() => { ok = acceptSuggestion(doc, id, origin); if (ok) m?.set("resolvedBy", me()); }, origin);
+      undo?.stopCapturing();
+      if (!ok) toast.error("The suggestion can’t be applied", "Its text was deleted or it was already handled.");
+      return ok;
+    });
+  },
+};

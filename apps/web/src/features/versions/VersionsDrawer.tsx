@@ -3,6 +3,7 @@ import { Bookmark, Clock, RotateCcw, Save } from "lucide-react";
 import type { VersionSummary } from "@typst-collab/shared";
 import { Dialog } from "~/ui/Dialog";
 import { Avatar } from "~/ui/Avatar";
+import { HoverCard } from "~/ui/HoverCard";
 import { api, errorMessage } from "~/lib/api";
 import { useAsync } from "~/lib/useAsync";
 import { absoluteTime, formatBytes, relativeTime } from "~/lib/time";
@@ -92,7 +93,7 @@ export function VersionsDrawer({ open, onClose, projectId, session }: { open: bo
                     <li key={v.id} className={`vrow vrow--${v.kind}`}>
                       <span className="vrow__mark" aria-hidden="true">{v.kind === "manual" ? <Bookmark size={13} /> : v.kind === "pre-restore" ? <RotateCcw size={13} /> : <Clock size={13} />}</span>
                       <div className="vrow__main">
-                        <div className="vrow__title">{v.label ?? KIND_LABEL[v.kind]}{v.label && v.kind !== "manual" && <span className="badge">{KIND_LABEL[v.kind]}</span>}</div>
+                        <HoverCard placement="bottom-start" content={<div className="hcard__body"><div className="hcard__title">{v.label ?? KIND_LABEL[v.kind]}</div><dl className="hcard__meta"><dt>Saved</dt><dd>{absoluteTime(v.createdAt)}</dd>{v.author && <><dt>By</dt><dd className="hcard__viewer"><Avatar identity={v.author} size={14} />{v.author.name}</dd></>}<dt>Contents</dt><dd className="tnum">{v.fileCount} files, {v.assetCount} assets, {formatBytes(v.textBytes)} of text</dd></dl></div>}><div className="vrow__title">{v.label ?? KIND_LABEL[v.kind]}{v.label && v.kind !== "manual" && <span className="badge">{KIND_LABEL[v.kind]}</span>}</div></HoverCard>
                         <div className="vrow__meta">
                           <time title={absoluteTime(v.createdAt)} className="tnum">{new Date(v.createdAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · {relativeTime(v.createdAt)}</time>
                           {v.author && <span className="vrow__by"><Avatar identity={v.author} size={14} />{v.author.name}</span>}

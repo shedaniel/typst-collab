@@ -1,4 +1,6 @@
-import { snippetCompletion, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
+import { snippet, type Completion, type CompletionContext, type CompletionResult } from "@codemirror/autocomplete";
+
+import { dropDuplicateSigil } from "../lsp/completionEdit";
 
 export interface SnippetDef { label: string; template: string; detail: string; info?: string }
 
@@ -31,7 +33,13 @@ export const SNIPPETS: SnippetDef[] = [
   { label: "raw block", detail: "code block", template: "```${typ}\n${}\n```" },
 ];
 
-const completions: Completion[] = SNIPPETS.map((s) => snippetCompletion(s.template, { label: s.label, detail: s.detail, info: s.info, type: "text", boost: -1 }));
+/** Templates start with their own `#`; when the user already typed it (the match starts after it) it must not be typed twice. */
+export const applySnippetTemplate = (template: string, before: string) => dropDuplicateSigil(before, template);
+
+const completions: Completion[] = SNIPPETS.map((s) => ({
+  label: s.label, detail: s.detail, info: s.info, type: "text", boost: -1,
+  apply: (view, c, from, to) => snippet(applySnippetTemplate(s.template, from > 0 ? view.state.sliceDoc(from - 1, from) : ""))(view, c, from, to),
+}));
 
 /** Offered only right after `#` or at the start of a word, so it never shouts over normal prose. */
 export function snippetSource(context: CompletionContext): CompletionResult | null {

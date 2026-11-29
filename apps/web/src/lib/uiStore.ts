@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
 export type Theme = "system" | "light" | "dark";
-export type SidebarTab = "files" | "search" | "outline";
+export type SidebarTab = "files" | "search" | "outline" | "comments" | "bibliography";
 export type PanelTab = "problems" | "history";
 export type Zoom = "fit" | "page" | number;
 

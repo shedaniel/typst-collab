@@ -11,10 +11,12 @@ interface DialogProps {
   variant?: "modal" | "drawer";
   children: ReactNode;
   footer?: ReactNode;
+  /** Extra content under the title block (e.g. version chips). */
+  headerExtra?: ReactNode;
 }
 
 /** Native <dialog>: focus trap, Escape and inert background come from the platform. */
-export function Dialog({ open, onClose, title, description, width = 480, variant = "modal", children, footer }: DialogProps) {
+export function Dialog({ open, onClose, title, description, width = 480, variant = "modal", children, footer, headerExtra }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -44,6 +46,7 @@ export function Dialog({ open, onClose, title, description, width = 480, variant
             <div>
               <h2 id="dialog-title" className="dialog__title">{title}</h2>
               {description && <p id="dialog-desc" className="dialog__desc">{description}</p>}
+              {headerExtra}
             </div>
             <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}><X size={16} /></button>
           </header>

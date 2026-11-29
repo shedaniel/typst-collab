@@ -12,7 +12,6 @@ export interface LinkData { url: string; label: string; text: string }
 export interface ImageData { path: string; width: string; alt: string }
 export interface FigureData extends ImageData { caption: string; label: string }
 export interface CiteData { keys: string[]; supplement: string }
-export interface TableData { cols: number; cells: string[]; header: boolean; align: "left" | "center" | "right"; stroke: "default" | "none" | "thin" }
 export interface EquationData { source: string; block: boolean }
 
 type Node = { name: string; from: number; to: number; parent: Node | null };
@@ -105,46 +104,7 @@ export function findEquation(view: EditorView): Found<EquationData> | null {
   return { from: n.from, to: n.to, source: s, data: { source: inner.trim(), block: /^\s/.test(inner) && /\s$/.test(inner) } };
 }
 
-/** Splits call arguments at top level (outside brackets and strings). Returns null on unbalanced input. */
-function splitArgs(s: string): string[] | null {
-  const out: string[] = [];
-  let depth = 0, cur = "", str = false;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i]!;
-    if (str) { cur += c; if (c === "\\") cur += s[++i] ?? ""; else if (c === '"') str = false; continue; }
-    if (c === '"') { str = true; cur += c; } else if ("([{".includes(c)) { depth++; cur += c; } else if (")]}".includes(c)) { depth--; cur += c; if (depth < 0) return null; }
-    else if (c === "," && depth === 0) { out.push(cur.trim()); cur = ""; } else cur += c;
-  }
-  if (depth !== 0 || str) return null;
-  if (cur.trim()) out.push(cur.trim());
-  return out;
-}
-
-export function findTable(view: EditorView): Found<TableData> | null {
-  const call = callAt(view, "table");
-  if (!call) return null;
-  const inner = call.text.replace(/^table\(/, "").replace(/\)$/, "");
-  const args = splitArgs(inner);
-  if (!args) return null;
-  const cells: string[] = [];
-  let cols = 0, header = false, align: TableData["align"] = "left", stroke: TableData["stroke"] = "default";
-  for (const a of args) {
-    const kv = /^([a-z-]+)\s*:\s*([\s\S]+)$/.exec(a);
-    if (kv) {
-      if (kv[1] === "columns") cols = /^\d+$/.test(kv[2]!) ? Number(kv[2]) : (splitArgs(kv[2]!.replace(/^\(|\)$/g, ""))?.length ?? 0);
-      else if (kv[1] === "align") { if (/^(left|center|right)$/.test(kv[2]!)) align = kv[2] as TableData["align"]; else return null; }
-      else if (kv[1] === "stroke") { if (kv[2] === "none") stroke = "none"; else if (/^0\.\d+pt$/.test(kv[2]!)) stroke = "thin"; else return null; }
-      else return null;
-      continue;
-    }
-    const hd = /^table\.header\(([\s\S]*)\)$/.exec(a);
-    if (hd) { const hc = splitArgs(hd[1]!); if (!hc || hc.some((c) => !/^\[[\s\S]*\]$/.test(c))) return null; header = true; hc.forEach((c) => cells.push(c.slice(1, -1).replace(/^\*([\s\S]*)\*$/, "$1"))); continue; }
-    if (/^\[[\s\S]*\]$/.test(a)) { cells.push(a.slice(1, -1)); continue; }
-    return null; // loops, hlines, spans, …: not safe to round-trip
-  }
-  if (!cols || cells.length % cols) return null;
-  return { from: call.from, to: call.to, source: call.text, data: { cols, cells, header, align, stroke } };
-}
+/* Tables live in ~/features/tables (model, strict parser, builder). */
 
 /* ---- source builders (used for the live previews and for insertion) ---- */
 
@@ -163,23 +123,4 @@ export const buildCite = (d: CiteData) => (d.keys.length === 1 && !d.supplement 
 
 export const buildEquation = (d: EquationData) => (d.block ? `$ ${d.source} $` : `$${d.source}$`);
 
-export function buildTable(d: TableData): string {
-  const rows: string[][] = [];
-  for (let i = 0; i < d.cells.length; i += d.cols) rows.push(d.cells.slice(i, i + d.cols));
-  const cell = (c: string) => `[${c}]`;
-  const lines = rows.map((r, i) => (d.header && i === 0 ? `  table.header(${r.map((c) => cell(`*${c}*`)).join(", ")}),` : `  ${r.map(cell).join(", ")},`));
-  const opts = [`columns: ${d.cols}`, d.align !== "left" ? `align: ${d.align}` : "", d.stroke === "none" ? "stroke: none" : d.stroke === "thin" ? "stroke: 0.5pt" : ""].filter(Boolean);
-  return `#table(\n  ${opts.join(", ")},\n${lines.join("\n")}\n)`;
-}
-
-/** Small LaTeX -> Typst math converter for the common cases (fractions, roots, scripts, Greek, big operators). */
-export function latexToTypst(src: string): string {
-  let s = src.trim().replace(/^\$\$?|\$\$?$/g, "").trim();
-  for (let i = 0; i < 4; i++) {
-    s = s.replace(/\\d?frac\{([^{}]*)\}\{([^{}]*)\}/g, "frac($1, $2)").replace(/\\sqrt\[(\d+)\]\{([^{}]*)\}/g, "root($1, $2)").replace(/\\sqrt\{([^{}]*)\}/g, "sqrt($1)");
-  }
-  s = s.replace(/\\left|\\right/g, "").replace(/\\(sum|int|prod|lim|infty|partial|nabla|cdot|times|leq|geq|neq|approx|to|rightarrow|Rightarrow|in|forall|exists|pm)\b/g, (_, w: string) => ({ int: "integral", infty: "infinity", leq: "<=", geq: ">=", neq: "!=", to: "->", rightarrow: "->", Rightarrow: "=>", cdot: "dot", times: "times", pm: "plus.minus", in: "in" } as Record<string, string>)[w] ?? w);
-  s = s.replace(/\\(alpha|beta|gamma|delta|epsilon|zeta|eta|theta|lambda|mu|nu|xi|pi|rho|sigma|tau|phi|chi|psi|omega|Gamma|Delta|Theta|Lambda|Pi|Sigma|Phi|Psi|Omega)\b/g, "$1");
-  s = s.replace(/\^\{([^{}]*)\}/g, "^($1)").replace(/_\{([^{}]*)\}/g, "_($1)").replace(/\\text\{([^{}]*)\}/g, '"$1"').replace(/\\,|\;|\\!/g, " ").replace(/\\\\/g, " \\ ").replace(/\{|\}/g, "");
-  return s.replace(/\s+/g, " ").trim();
-}
+/* LaTeX → Typst lives in ~/features/math/latex.ts (one converter for paste, commands and the equation dialog). */

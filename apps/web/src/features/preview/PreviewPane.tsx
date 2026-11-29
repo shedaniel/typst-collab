@@ -1,96 +1,153 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, LocateFixed, Columns2, FileDown, Minus, Moon, Plus, RefreshCw, Maximize2, Fullscreen } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, ArrowLeft, LocateFixed, Columns2, FileDown, Minus, Moon, Plus, RefreshCw, Maximize2, Fullscreen, PanelLeft, Presentation as PresentIcon, Ruler } from "lucide-react";
 import type { CollabSession } from "~/features/collab/session";
 import { useUi } from "~/lib/uiStore";
 import { Tip } from "~/ui/Tooltip";
+import { Menu, useMenu, ContextMenu } from "~/ui/Menu";
 import { useDiagnostics } from "~/features/problems/store";
 import { useWorkspace } from "~/features/workspace/store";
+import { getMeta } from "@typst-collab/shared";
+import { exportPdf, exportPng } from "~/features/export/exportActions";
 import { PageView } from "./pageView";
 import { PreviewEngine } from "./engine";
 import { previewHandle, usePreview } from "./store";
+import { useSourceCursor } from "./sourceCursor";
+import { jumpToSource } from "./mapping/jump";
+import { CursorFollow } from "./mapping/follow";
+import { ScrollSync } from "./sync/scrollSync";
+import { PageOverlays } from "./overlays/overlays";
+import { resolveMargins, type Margins } from "./overlays/geometry";
+import { formatLength } from "./overlays/ruler";
+import { anyOverlay, usePreviewTools, type RulerUnit } from "./tools";
+import { Thumbnails } from "./thumbnails/Thumbnails";
+import { Presentation } from "./present/Presentation";
+import { stepZoom } from "./zoom";
+import type { DocPoint } from "./mapping/lspJump";
 import "./preview.css";
 
-import { ContextMenu } from "~/ui/Menu";
-import { getMeta } from "@typst-collab/shared";
-import { exportPdf, exportPng } from "~/features/export/exportActions";
-import { jumpToRenderedText } from "./sourceJump";
-import { useSourceCursor } from "./sourceCursor";
-
-const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+/** Starts presentation mode; not a browser-reserved combo on any platform. */
+export const PRESENT_SHORTCUT = "Shift-Alt-P";
 
 export function PreviewPane({ session, projectId }: { session: CollabSession; projectId: string }) {
   const scroller = useRef<HTMLDivElement>(null);
   const pagesEl = useRef<HTMLDivElement>(null);
-  const view = useRef<PageView | null>(null);
+  const [view, setView] = useState<PageView | null>(null);
   const engine = useRef<PreviewEngine | null>(null);
+  const overlays = useRef<PageOverlays | null>(null);
+  const sync = useRef<ScrollSync | null>(null);
   const zoom = useUi((s) => s.zoom);
   const night = useUi((s) => s.nightPages);
   const setUi = useUi((s) => s.set);
-  const { phase, hasDocument, pages, page, ms, zoomPercent, message, bootReason, backDepth } = usePreview();
+  const { phase, hasDocument, pages, page, ms, zoomPercent, message, bootReason, backDepth, gen } = usePreview();
+  const tools = usePreviewTools();
   const diagnostics = useDiagnostics();
   const goto = useWorkspace((s) => s.goto);
   const [reloadKey, setReloadKey] = useState(0);
   const spread = useUi((s) => s.spread);
   const follow = useUi((s) => s.followCursor);
-  const pending = useRef(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [presenting, setPresenting] = useState<number | null>(null);
+  const [geometry, setGeometry] = useState<(Margins | null)[] | null>(null);
+  const [pointer, setPointer] = useState<DocPoint | null>(null);
+  const toolsMenu = useMenu();
   const projectName = useWorkspaceName(session);
 
   useEffect(() => {
     const store = usePreview.getState();
+    let pending = false;
     const pv = new PageView(scroller.current!, pagesEl.current!, {
       onPages: (n) => store.set({ pages: n, zoomPercent: pv.zoomPercent }),
       onPage: (p) => store.set({ page: p }),
       onError: (m) => console.error("[preview render]", m),
-      onSourceJump: jumpToRenderedText,
+      onSourceJump: (click) => void jumpToSource(click),
       onBack: (d) => store.set({ backDepth: d }),
+      onZoom: (z) => { useUi.getState().set("zoom", Math.round(z * 1000) / 1000); store.set({ zoomPercent: pv.zoomPercent }); },
+      onLayout: () => { overlays.current?.render(overlayState()); usePreview.getState().set({ zoomPercent: pv.zoomPercent }); },
+      onRendered: (g) => store.set({ gen: g }),
+      onUserScroll: () => sync.current?.previewScrolled(),
     });
-    view.current = pv;
+    setView(pv);
+    overlays.current = new PageOverlays(pv);
     pv.setSpread(useUi.getState().spread);
     pv.setZoom(useUi.getState().zoom);
     const eng = new PreviewEngine(session, projectId);
     engine.current = eng;
-    eng.onArtifact((data, action) => { void pv.update(data, action).then(() => { store.set({ zoomPercent: pv.zoomPercent }); if (pending.current) void follow_(); }); });
+    const probe = () => eng.probe();
+    const follower = new CursorFollow(pv, probe);
+    const busy = () => { const ph = usePreview.getState().phase; return ph === "compiling" || ph === "booting"; };
+    // source -> preview: wait for the render that reflects the edit, then (strictly) follow the caret
+    const followNow = () => { if (busy()) { pending = true; return; } pending = false; void follower.run(); };
+    eng.onArtifact((data, action) => { void pv.update(data, action).then(() => { if (pending) followNow(); }); });
     previewHandle.renderPng = (p) => pv.renderPng(p);
-    // source -> preview: wait for the render that reflects the edit, then bring the matching spot into view
-    async function follow_() {
-      if (!useUi.getState().followCursor || pv.userIsBusy) { pending.current = false; return; }
-      const phase = usePreview.getState().phase;
-      if (phase === "compiling" || phase === "booting") { pending.current = true; return; } // layout is about to change
-      pending.current = false;
-      const { query, ratio } = useSourceCursor.getState();
-      const hit = await pv.locate(query, ratio);
-      if (hit && !pv.userIsBusy) pv.revealPoint(hit.page, hit.y, hit.exact);
-    }
-    const unsub = useSourceCursor.subscribe(() => { pending.current = true; if (usePreview.getState().phase !== "compiling") void follow_(); });
-    const unsubPhase = usePreview.subscribe((s, p) => { if (pending.current && p.phase !== s.phase && (s.phase === "idle" || s.phase === "failed")) setTimeout(() => void follow_(), 80); });
+    previewHandle.present = () => setPresenting(usePreview.getState().page);
+    if (usePreviewTools.getState().syncScroll) sync.current = new ScrollSync(pv, scroller.current!, probe);
+    const unsub = useSourceCursor.subscribe(followNow);
+    const unsubPhase = usePreview.subscribe((s, p) => { if (pending && p.phase !== s.phase && (s.phase === "idle" || s.phase === "failed")) setTimeout(followNow, 80); });
     return () => {
       unsub(); unsubPhase();
       previewHandle.renderPng = null;
+      previewHandle.present = null;
+      sync.current?.destroy();
+      sync.current = null;
+      overlays.current = null;
       eng.destroy();
       pv.destroy();
-      view.current = null;
+      setView(null);
       engine.current = null;
     };
   }, [session, projectId, reloadKey]);
 
-  useEffect(() => { view.current?.setSpread(spread); usePreview.getState().set({ zoomPercent: view.current?.zoomPercent ?? 100 }); }, [spread]);
+  useEffect(() => { view?.setSpread(spread); }, [view, spread]);
+  useEffect(() => { view?.setZoom(zoom); }, [view, zoom]);
 
-  useEffect(() => { view.current?.setZoom(zoom); usePreview.getState().set({ zoomPercent: view.current?.zoomPercent ?? 100 }); }, [zoom]);
+  // synced scroll on/off
+  useEffect(() => {
+    if (!view || !scroller.current) return;
+    if (tools.syncScroll && !sync.current) sync.current = new ScrollSync(view, scroller.current, () => engine.current?.probe() ?? Promise.resolve(null));
+    if (!tools.syncScroll && sync.current) { sync.current.destroy(); sync.current = null; }
+  }, [view, tools.syncScroll]);
+
+  // page margins for the guides: probed once per rendered document while a guide needs them
+  const needGeometry = tools.margins || tools.baseline;
+  useEffect(() => {
+    if (!needGeometry || !view || !gen) return;
+    let alive = true;
+    const t = window.setTimeout(() => {
+      void engine.current?.probe().then((r) => {
+        if (!alive) return;
+        const sizes = view.pageSizes;
+        setGeometry(r?.pages ? sizes.map((s, i) => { const g = r.pages!.find((p) => p.p === i + 1); return g ? resolveMargins(g, s.w, s.h) : null; }) : null);
+      });
+    }, 250);
+    return () => { alive = false; window.clearTimeout(t); };
+  }, [needGeometry, view, gen]);
+
+  const overlayState = useCallback(() => {
+    const t = usePreviewTools.getState();
+    return { margins: t.margins, bleed: t.bleed, baseline: t.baseline, ruler: t.ruler, unit: t.unit, geometry: geometryRef.current };
+  }, []);
+  const geometryRef = useRef(geometry);
+  geometryRef.current = geometry;
+  useEffect(() => { overlays.current?.render(overlayState()); }, [view, gen, geometry, tools.margins, tools.bleed, tools.baseline, tools.ruler, tools.unit, overlayState]);
+
+  // presentation shortcut (also while the editor has focus)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === "KeyP" && e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && usePreview.getState().hasDocument) { e.preventDefault(); setPresenting(usePreview.getState().page); }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
 
   const errors = useMemo(() => diagnostics.filter((d) => d.severity === "error"), [diagnostics]);
   const warnings = diagnostics.length - errors.length;
   const first = errors[0];
   const stale = phase === "failed" && hasDocument;
 
-  const stepZoom = (dir: 1 | -1) => {
-    const cur = (view.current?.zoomPercent ?? 100) / 100;
-    const next = dir > 0 ? ZOOM_STEPS.find((z) => z > cur + 0.01) : [...ZOOM_STEPS].reverse().find((z) => z < cur - 0.01);
-    if (next) setUi("zoom", next);
-  };
+  const zoomStep = (dir: 1 | -1) => setUi("zoom", stepZoom((view?.zoomPercent ?? 100) / 100, dir));
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    const pv = view.current;
+    const pv = view;
     if (pv && e.altKey && e.key === "ArrowLeft") { e.preventDefault(); pv.back(); return; }
     if (!pv || e.metaKey || e.ctrlKey || e.altKey) return;
     const cur = usePreview.getState().page;
@@ -99,45 +156,80 @@ export function PreviewPane({ session, projectId }: { session: CollabSession; pr
     else if (e.key === "PageUp" || (e.key === "ArrowLeft" && !spread)) go(Math.max(1, cur - (spread ? 2 : 1)));
     else if (e.key === "Home") go(1);
     else if (e.key === "End") go(pv.pageCount);
-    else if (e.key === "+" || e.key === "=") { e.preventDefault(); stepZoom(1); }
-    else if (e.key === "-") { e.preventDefault(); stepZoom(-1); }
+    else if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomStep(1); }
+    else if (e.key === "-") { e.preventDefault(); zoomStep(-1); }
     else if (e.key === "0") { e.preventDefault(); setUi("zoom", "fit"); }
   };
 
-  const onWheel = (e: React.WheelEvent) => {
-    if (!(e.ctrlKey || e.metaKey)) return;
-    e.preventDefault();
-    stepZoom(e.deltaY < 0 ? 1 : -1);
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (!tools.ruler || !view) return;
+    const at = view.pointAt(e.clientX, e.clientY);
+    overlays.current?.setCursor(at);
+    setPointer(at);
   };
+  const onPointerLeave = () => { overlays.current?.setCursor(null); setPointer(null); };
+
+  const units: RulerUnit[] = ["pt", "mm", "in"];
+  const guidesOn = anyOverlay(tools);
 
   return (
-    <section className="pv" aria-label="Preview">
+    <section className={`pv${night ? " is-night" : ""}`} aria-label="Preview">
       <div className="pv__bar">
         <div className="pv__status" role="status" aria-live="polite">
           <StatusChip phase={phase} boot={bootReason} ms={ms} errors={errors.length} warnings={warnings} />
         </div>
         <div className="pv__tools">
-          {backDepth > 0 && <Tip label="Back to where you were" shortcut="Alt-ArrowLeft"><button type="button" className="btn btn--sm pv__back" onClick={() => view.current?.back()}><ArrowLeft size={13} /> Back</button></Tip>}
+          {backDepth > 0 && <Tip label="Back to where you were" shortcut="Alt-ArrowLeft"><button type="button" className="btn btn--sm pv__back" onClick={() => view?.back()}><ArrowLeft size={13} /> Back</button></Tip>}
+          <Tip label={tools.thumbnails ? "Hide page thumbnails" : "Show page thumbnails"}><button type="button" className={`icon-btn icon-btn--sm${tools.thumbnails ? " is-on" : ""}`} aria-label="Page thumbnails" aria-pressed={tools.thumbnails} onClick={() => tools.toggle("thumbnails")}><PanelLeft size={14} /></button></Tip>
           <span className="pv__page tnum" aria-label={`Page ${page} of ${pages}`}>{pages ? `${page} / ${pages}` : "–"}</span>
           <span className="pv__sep" />
-          <Tip label="Zoom out"><button type="button" className="icon-btn icon-btn--sm" aria-label="Zoom out" onClick={() => stepZoom(-1)}><Minus size={15} /></button></Tip>
-          <button type="button" className="pv__zoom tnum" onClick={() => setUi("zoom", zoom === "fit" ? 1 : "fit")} aria-label={`Zoom ${zoomPercent}%. Click to ${zoom === "fit" ? "use 100%" : "fit width"}`}>{zoomPercent}%</button>
-          <Tip label="Zoom in"><button type="button" className="icon-btn icon-btn--sm" aria-label="Zoom in" onClick={() => stepZoom(1)}><Plus size={15} /></button></Tip>
-          <Tip label="Fit width"><button type="button" className={`icon-btn icon-btn--sm${zoom === "fit" ? " is-on" : ""}`} aria-label="Fit width" aria-pressed={zoom === "fit"} onClick={() => setUi("zoom", "fit")}><Maximize2 size={14} /></button></Tip>
+          <Tip label="Zoom out" shortcut="-"><button type="button" className="icon-btn icon-btn--sm" aria-label="Zoom out" onClick={() => zoomStep(-1)}><Minus size={15} /></button></Tip>
+          <Tip label={zoom === "fit" ? "Actual size" : "Fit width"} desc="Pinch or Ctrl/Cmd-scroll to zoom at the pointer"><button type="button" className="pv__zoom tnum" onClick={() => setUi("zoom", zoom === "fit" ? 1 : "fit")} aria-label={`Zoom ${zoomPercent}%. Click to ${zoom === "fit" ? "use 100%" : "fit width"}`}>{zoomPercent}%</button></Tip>
+          <Tip label="Zoom in" shortcut="+"><button type="button" className="icon-btn icon-btn--sm" aria-label="Zoom in" onClick={() => zoomStep(1)}><Plus size={15} /></button></Tip>
+          <Tip label="Fit width" shortcut="0"><button type="button" className={`icon-btn icon-btn--sm${zoom === "fit" ? " is-on" : ""}`} aria-label="Fit width" aria-pressed={zoom === "fit"} onClick={() => setUi("zoom", "fit")}><Maximize2 size={14} /></button></Tip>
           <Tip label="Fit whole page"><button type="button" className={`pv__extra icon-btn icon-btn--sm${zoom === "page" ? " is-on" : ""}`} aria-label="Fit whole page" aria-pressed={zoom === "page"} onClick={() => setUi("zoom", "page")}><Fullscreen size={14} /></button></Tip>
           <Tip label="Two-page spread"><button type="button" className={`pv__extra icon-btn icon-btn--sm${spread ? " is-on" : ""}`} aria-label="Two-page spread" aria-pressed={spread} onClick={() => setUi("spread", !spread)}><Columns2 size={14} /></button></Tip>
           <span className="pv__sep" />
+          <Tip label="Page guides & sync" desc="Margins, bleed, baseline grid, ruler, synced scroll"><button ref={toolsMenu.ref} type="button" className={`icon-btn icon-btn--sm${guidesOn || tools.syncScroll ? " is-on" : ""}`} aria-label="Page guides and sync" aria-haspopup="menu" aria-expanded={toolsMenu.open} onClick={toolsMenu.toggle}><Ruler size={14} /></button></Tip>
+          <Tip label="Present" shortcut={PRESENT_SHORTCUT} desc="Full screen, one page at a time"><button type="button" className="icon-btn icon-btn--sm" aria-label="Present" disabled={!hasDocument} onClick={() => setPresenting(page)}><PresentIcon size={14} /></button></Tip>
           <Tip label="Dim pages for dark rooms"><button type="button" className={`pv__extra icon-btn icon-btn--sm${night ? " is-on" : ""}`} aria-label="Night pages" aria-pressed={night} onClick={() => setUi("nightPages", !night)}><Moon size={14} /></button></Tip>
-          <Tip label="Download PDF"><button type="button" className="icon-btn icon-btn--sm" aria-label="Download PDF" onClick={() => void exportPdf(projectId, projectName)}><FileDown size={14} /></button></Tip>
-          <Tip label={follow ? "Follow cursor: on" : "Follow cursor: off"} desc="Scrolls the preview to where you are typing"><button type="button" className={`pv__extra icon-btn icon-btn--sm${follow ? " is-on" : ""}`} aria-label="Follow cursor" aria-pressed={follow} onClick={() => setUi("followCursor", !follow)}><LocateFixed size={14} /></button></Tip>
+          <Tip label="Download PDF"><button type="button" className="pv__extra icon-btn icon-btn--sm" aria-label="Download PDF" onClick={() => void exportPdf(projectId, projectName)}><FileDown size={14} /></button></Tip>
+          <Tip label={follow ? "Follow cursor: on" : "Follow cursor: off"} desc="Scrolls to the text you are typing, only when it can be located exactly"><button type="button" className={`pv__extra icon-btn icon-btn--sm${follow ? " is-on" : ""}`} aria-label="Follow cursor" aria-pressed={follow} onClick={() => setUi("followCursor", !follow)}><LocateFixed size={14} /></button></Tip>
           <Tip label="Recompile"><button type="button" className="icon-btn icon-btn--sm" aria-label="Recompile" onClick={() => engine.current?.refresh()}><RefreshCw size={14} className={phase === "compiling" ? "spin" : ""} /></button></Tip>
         </div>
       </div>
+      <Menu
+        open={toolsMenu.open} onClose={toolsMenu.close} anchor={toolsMenu.ref} placement="bottom-end" label="Page guides and sync"
+        items={[
+          { heading: "Guides" },
+          { id: "margins", label: "Page & margins", hint: geometry === null && tools.margins && hasDocument ? "Margins unavailable" : undefined, checked: tools.margins, onSelect: () => tools.toggle("margins") },
+          { id: "bleed", label: "Bleed (3 mm)", checked: tools.bleed, onSelect: () => tools.toggle("bleed") },
+          { id: "baseline", label: "Baseline grid (8 pt)", checked: tools.baseline, onSelect: () => tools.toggle("baseline") },
+          { id: "ruler", label: "Ruler & coordinates", checked: tools.ruler, onSelect: () => tools.toggle("ruler") },
+          { heading: "Units" },
+          ...units.map((u) => ({ id: `unit-${u}`, label: u === "pt" ? "Points" : u === "mm" ? "Millimetres" : "Inches", checked: tools.unit === u, onSelect: () => tools.set("unit", u) })),
+          { separator: true },
+          { id: "sync", label: "Synced scrolling", hint: "Editor ↔ preview", checked: tools.syncScroll, onSelect: () => tools.toggle("syncScroll") },
+          { id: "thumbs", label: "Page thumbnails", checked: tools.thumbnails, onSelect: () => tools.toggle("thumbnails") },
+        ]}
+      />
 
       <div className="pv__stage">
-        <div ref={scroller} className={`pv__scroll${night ? " is-night" : ""}${stale ? " is-stale" : ""}`} tabIndex={0} role="region" aria-label="Document pages. Arrow keys, Page Up and Page Down move between pages; plus and minus zoom." onWheel={onWheel} onKeyDown={onKeyDown} onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }); }}>
-          <div ref={pagesEl} className="pv__pages" />
+        <div className="pv__body">
+          {tools.thumbnails && view && hasDocument && <Thumbnails view={view} onGo={(n) => view.goToPage(n)} />}
+          <div
+            ref={scroller} className={`pv__scroll${stale ? " is-stale" : ""}${tools.ruler ? " is-measuring" : ""}`} tabIndex={0} role="region"
+            aria-label="Document pages. Arrow keys, Page Up and Page Down move between pages; plus and minus zoom. Cmd or Ctrl-click text to open its source."
+            onKeyDown={onKeyDown} onPointerMove={onPointerMove} onPointerLeave={onPointerLeave} onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }); }}
+          >
+            <div ref={pagesEl} className="pv__pages" />
+          </div>
         </div>
+        {tools.ruler && pointer && (
+          <div className="pv__coords tnum" aria-hidden="true">
+            <span>p {pointer.page}</span><span>x {formatLength(pointer.x, tools.unit)}</span><span>y {formatLength(pointer.y, tools.unit)}</span>
+          </div>
+        )}
         {!hasDocument && <PreviewEmpty phase={phase} message={message} firstError={first?.message} onRetry={() => setReloadKey((k) => k + 1)} />}
         {hasDocument && first && (
           <div className="pv__overlay" role="alert">
@@ -153,17 +245,21 @@ export function PreviewPane({ session, projectId }: { session: CollabSession; pr
       <ContextMenu
         point={menu} onClose={() => setMenu(null)}
         items={[
-          { id: "in", label: "Zoom in", shortcut: "+", onSelect: () => stepZoom(1) },
-          { id: "out", label: "Zoom out", shortcut: "-", onSelect: () => stepZoom(-1) },
+          { id: "in", label: "Zoom in", shortcut: "+", onSelect: () => zoomStep(1) },
+          { id: "out", label: "Zoom out", shortcut: "-", onSelect: () => zoomStep(-1) },
           { id: "fit", label: "Fit width", shortcut: "0", checked: zoom === "fit", onSelect: () => setUi("zoom", "fit") },
           { id: "page", label: "Fit whole page", checked: zoom === "page", onSelect: () => setUi("zoom", "page") },
           { id: "spread", label: "Two-page spread", checked: spread, onSelect: () => setUi("spread", !spread) },
           { separator: true },
+          { id: "present", label: "Present from this page", shortcut: PRESENT_SHORTCUT, disabled: !hasDocument, onSelect: () => setPresenting(page) },
           { id: "pdf", label: "Download PDF", onSelect: () => void exportPdf(projectId, projectName) },
           { id: "png", label: `Save page ${page} as PNG`, disabled: !hasDocument, onSelect: () => void exportPng(projectName) },
           { id: "re", label: "Recompile", onSelect: () => engine.current?.refresh() },
         ]}
       />
+      {presenting !== null && view && (
+        <Presentation view={view} startPage={presenting} onClose={(p) => { setPresenting(null); view.goToPage(p, false); scroller.current?.focus({ preventScroll: true }); }} />
+      )}
     </section>
   );
 }

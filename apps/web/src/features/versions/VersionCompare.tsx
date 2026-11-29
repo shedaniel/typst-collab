@@ -12,6 +12,8 @@ import { FileIcon } from "~/features/files/fileIcons";
 import { editorTheme } from "~/features/editor/extensions/theme";
 import { typstLanguage } from "~/features/editor/extensions/language";
 import type { CollabSession } from "~/features/collab/session";
+import { Tip } from "~/ui/Tooltip";
+import { PagesView } from "./pagediff/PagesView";
 
 interface FileChange { path: string; status: "added" | "removed" | "modified"; added: number; removed: number; before: string; after: string }
 
@@ -46,6 +48,7 @@ interface Props { session: CollabSession; projectId: string; version: VersionSum
 export default function VersionCompare({ session, projectId, version, onBack, onRestore }: Props) {
   const full = useAsync(() => api.version(projectId, version.id), [projectId, version.id]);
   const [picked, setPicked] = useState<string | null>(null);
+  const [view, setView] = useState<"text" | "pages">("text");
 
   const changes = useMemo(() => (full.data ? computeChanges(full.data, currentText(session)) : []), [full.data, session]);
   const assetDiff = useMemo(() => {
@@ -67,20 +70,26 @@ export default function VersionCompare({ session, projectId, version, onBack, on
           <strong>{version.label ?? "Snapshot"}</strong>
           <span className="vcmp__when">{absoluteTime(version.createdAt)}</span>
         </div>
+        <div className="segmented vcmp__modes" role="group" aria-label="Compare">
+          <Tip label="Text" desc="Line-by-line changes of the source files"><button type="button" aria-pressed={view === "text"} onClick={() => setView("text")}>Text</button></Tip>
+          <Tip label="Pages" desc="Compile both and compare the rendered pages"><button type="button" aria-pressed={view === "pages"} onClick={() => setView("pages")}>Pages</button></Tip>
+        </div>
         <button type="button" className="btn btn--sm btn--primary" onClick={onRestore}><RotateCcw size={14} /> Restore this version</button>
       </div>
 
       {full.loading && <div className="vlist__loading"><span className="spinner" /> Comparing</div>}
       {full.error && <p className="field__error" role="alert">Couldn’t load this version: {full.error.message}</p>}
 
-      {full.data && changes.length === 0 && (
+      {full.data && view === "pages" && <PagesView session={session} projectId={projectId} version={version} full={full.data} />}
+
+      {full.data && view === "text" && changes.length === 0 && (
         <div className="vcmp__same">
           <p className="vcmp__same-title">Identical to the current text</p>
           <p>No text file differs from this snapshot.{assetDiff.added + assetDiff.removed + assetDiff.changed > 0 ? ` ${assetDiff.added + assetDiff.removed + assetDiff.changed} asset${assetDiff.added + assetDiff.removed + assetDiff.changed === 1 ? "" : "s"} differ.` : ""}</p>
         </div>
       )}
 
-      {full.data && changes.length > 0 && (
+      {full.data && view === "text" && changes.length > 0 && (
         <div className="vcmp__grid">
           <nav className="vcmp__files" aria-label="Changed files">
             {changes.map((c) => (

@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { AlertCircle, AlertTriangle, CheckCircle2, X } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, Upload, X } from "lucide-react";
 import { basename } from "@typst-collab/shared";
 import { useDiagnostics } from "./store";
 import { useWorkspace } from "~/features/workspace/store";
@@ -7,6 +7,9 @@ import { useLsp } from "~/features/editor/lsp/store";
 import { usePreview } from "~/features/preview/store";
 import { useUi } from "~/lib/uiStore";
 import { useSpellRuntime } from "~/features/spell/store";
+import { Tip } from "~/ui/Tooltip";
+import { missingAssetOf } from "~/features/preview/fileErrors";
+import { reuploadAsset, useMissingAssets } from "~/features/assets/missing";
 import "./problems.css";
 
 export type PanelView = "problems" | "references" | "spelling";
@@ -20,6 +23,8 @@ export function ProblemsPanel({ view, onView }: { view: PanelView; onView(v: Pan
   const errors = diagnostics.filter((d) => d.severity === "error").length;
   const spelling = useSpellRuntime((s) => s.items);
   const active = useWorkspace((s) => s.active);
+  const projectId = useMissingAssets((s) => s.projectId);
+  const busy = useMissingAssets((s) => s.busy);
 
   const groups = useMemo(() => {
     const m = new Map<string, typeof diagnostics>();
@@ -45,14 +50,24 @@ export function ProblemsPanel({ view, onView }: { view: PanelView; onView(v: Pan
             <div key={file} className="problems__group">
               <div className="problems__file" title={file}>{basename(file)}<span className="problems__dir">{file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : ""}</span></div>
               {list.map((d, i) => (
+                <div key={i} className="problem-row">
+                <Tip label={`${d.file ?? "project"}:${d.line}:${d.column}`} desc={[d.message, ...(d.hints ?? []).map((h) => `hint: ${h}`)].join("\n")} side="top">
                 <button
-                  key={i} type="button" className={`problem problem--${d.severity}`} disabled={!d.file}
+                  type="button" className={`problem problem--${d.severity}`} disabled={!d.file}
                   onClick={() => d.file && goto({ path: d.file, line: d.line, column: d.column, endLine: d.endLine, endColumn: d.endColumn })}
                 >
                   {d.severity === "error" ? <AlertCircle size={14} aria-label="Error" /> : <AlertTriangle size={14} aria-label="Warning" />}
                   <span className="problem__msg">{d.message}{d.hints?.map((h, k) => <span key={k} className="problem__hint">hint: {h}</span>)}</span>
                   <span className="problem__loc tnum">{d.line}:{d.column}</span>
                 </button>
+                </Tip>
+                {(() => {
+                  const asset = missingAssetOf(d.message);
+                  return asset && projectId ? (
+                    <button type="button" className="btn btn--sm problem__action" disabled={busy.has(asset)} onClick={() => reuploadAsset(projectId, asset)}><Upload size={13} aria-hidden="true" /> Re-upload</button>
+                  ) : null;
+                })()}
+                </div>
               ))}
             </div>
           ))

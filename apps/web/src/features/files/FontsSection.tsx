@@ -7,6 +7,8 @@ import { toast } from "~/lib/toasts";
 import { Tip } from "~/ui/Tooltip";
 import { AvailableFonts } from "~/features/fonts/AvailableFonts";
 import { deletePath } from "./fileOps";
+import { FileCard } from "./FileCard";
+import { HoverCard } from "~/ui/HoverCard";
 import { uploadFiles } from "./uploads";
 
 interface Props { projectId: string; entries: TreeEntry[] }
@@ -67,6 +69,7 @@ function FontRow({ projectId, entry }: { projectId: string; entry: TreeEntry }) 
   }, [projectId, entry.path, entry.updatedAt, entry.size]);
 
   return (
+    <HoverCard placement="right-start" content={<FileCard projectId={projectId} entry={entry} isMain={false} viewers={[]} />}>
     <li className="frow">
       <div className="frow__text">
         <div className="frow__family" title={faces?.map((f) => `${f.family} ${f.style}`).join("\n")}>
@@ -76,5 +79,6 @@ function FontRow({ projectId, entry }: { projectId: string; entry: TreeEntry }) 
       </div>
       <Tip label="Remove font"><button type="button" className="icon-btn icon-btn--sm frow__rm" aria-label={`Remove ${basename(entry.path)}`} onClick={() => void deletePath(projectId, entry.path, false)}><Trash2 size={14} /></button></Tip>
     </li>
+    </HoverCard>
   );
 }

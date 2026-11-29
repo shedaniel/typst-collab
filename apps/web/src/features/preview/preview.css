@@ -3,6 +3,7 @@
 .pv__tools { display: flex; align-items: center; gap: 2px; flex: none; }
 .pv__status { min-width: 0; overflow: hidden; }
 @container (max-width: 520px) { .pv__extra, .pv__sep { display: none; } .pv__page { min-width: 0; } }
+@container (max-width: 680px) { .chip__ms { display: none; } }
 .pv__sep { width: 1px; height: 16px; background: var(--line); margin: 0 6px; }
 .pv__page { font-size: 12px; color: var(--ink-2); padding: 0 4px; min-width: 44px; text-align: center; }
 .pv__zoom { min-width: 46px; height: 24px; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--ink-2); font-size: 12px; font-weight: 550; }
@@ -17,6 +18,7 @@
 .chip--busy .spinner { width: 12px; height: 12px; border-width: 1.5px; }
 
 .pv__stage { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+.pv__body { flex: 1; min-height: 0; display: flex; }
 /* Errors float over the pages: they never push or resize the document underneath. */
 .pv__overlay { position: absolute; z-index: 5; top: 10px; left: 12px; right: 12px; display: grid; justify-items: center; gap: 6px; pointer-events: none; animation: err-in 200ms var(--ease); }
 .pv__error { pointer-events: auto; display: flex; align-items: center; gap: 9px; width: 100%; max-width: 560px; padding: 8px 12px; border: 1px solid color-mix(in oklch, var(--error) 35%, var(--line)); border-radius: var(--r-md); background: color-mix(in oklch, var(--error-soft) 94%, var(--paper)); color: var(--error); text-align: left; font-size: 12.5px; box-shadow: var(--shadow-2); }
@@ -27,13 +29,14 @@
 .pv__stale { pointer-events: none; padding: 2px 10px; border-radius: 10px; background: color-mix(in oklch, var(--ink) 78%, transparent); color: var(--paper); font-size: 11px; font-weight: 550; letter-spacing: 0.01em; }
 @keyframes err-in { from { opacity: 0; transform: translateY(-4px); } }
 
-.pv__scroll { flex: 1; min-height: 0; overflow: auto; position: relative; scrollbar-gutter: stable; scroll-behavior: smooth; overscroll-behavior: contain; }
+.pv__scroll { flex: 1; min-width: 0; min-height: 0; overflow: auto; touch-action: pan-x pan-y; position: relative; scrollbar-gutter: stable; scroll-behavior: smooth; overscroll-behavior: contain; }
 .pv__scroll.is-stale .pv__pages { opacity: 0.82; filter: saturate(0.8); }
 .pv__pages { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 28px; min-width: min-content; transition: opacity var(--t-med), filter var(--t-med); }
 .pv-page { position: relative; flex: none; background: #fff; box-shadow: var(--page-shadow); border-radius: 1px; }
+.pv-paint { position: absolute; inset: 0; }
 .pv-canvas { display: block; width: 100%; height: 100%; }
-.pv__scroll.is-night .pv-canvas { filter: invert(0.9) hue-rotate(180deg); }
-.pv__scroll.is-night .pv-page { background: #1b1d22; }
+.pv.is-night .pv-canvas { filter: invert(0.9) hue-rotate(180deg); }
+.pv.is-night .pv-page { background: #1b1d22; }
 
 .pv__empty { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 32px; text-align: center; color: var(--ink-2); background: var(--desk); }
 .pv__empty h3 { font-family: var(--font-serif); font-size: 21px; font-weight: 500; color: var(--ink); }
@@ -62,5 +65,28 @@
 @keyframes pv-target { 0% { opacity: 0; transform: scale(1.15); } 12% { opacity: 1; transform: scale(1); } 70% { opacity: 1; } 100% { opacity: 0; } }
 .pv__back { margin-right: 4px; }
 
-.pv-follow { position: absolute; left: 0; width: 4px; height: 22px; z-index: 3; border-radius: 0 3px 3px 0; background: var(--accent); pointer-events: none; animation: pv-follow 1.4s var(--ease) forwards; }
-@keyframes pv-follow { 0% { opacity: 0; transform: translateX(-4px); } 15% { opacity: 1; transform: none; } 75% { opacity: 1; } 100% { opacity: 0; } }
+/* where the caret's text is rendered: a soft highlighter stroke over the line, then gone */
+.pv-follow { position: absolute; z-index: 3; border-radius: 3px; pointer-events: none; background: color-mix(in oklch, var(--accent) 22%, transparent); box-shadow: inset 0 -2px 0 color-mix(in oklch, var(--accent) 70%, transparent); mix-blend-mode: multiply; animation: pv-follow 1.5s var(--ease) forwards; }
+@keyframes pv-follow { 0% { opacity: 0; } 12% { opacity: 1; } 70% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pv-follow, .pv-target { animation-duration: 2.4s; animation-timing-function: steps(1, end); } }
+
+/* page guides: one SVG per page in pt coordinates, sized with the page box; never interactive, never affects layout */
+.pv-ov { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.pv-guides { position: absolute; left: calc(var(--out) * var(--px-per-pt) * -1px); top: calc(var(--out) * var(--px-per-pt) * -1px); width: calc(100% + var(--out) * var(--px-per-pt) * 2px); height: calc(100% + var(--out) * var(--px-per-pt) * 2px); overflow: visible; }
+.pv-guides * { vector-effect: non-scaling-stroke; fill: none; stroke-width: 1px; }
+.pv-guides .g-page { stroke: oklch(0.55 0.02 260 / 0.55); }
+.pv-guides .g-margin { stroke: oklch(0.62 0.2 330 / 0.55); stroke-dasharray: 4 3; }
+.pv-guides .g-body { fill: oklch(0.62 0.2 330 / 0.035); stroke: none; }
+.pv-guides .g-bleed { stroke: oklch(0.6 0.21 25 / 0.75); stroke-dasharray: 6 3; }
+.pv-guides .g-base { stroke: oklch(0.65 0.12 220 / 0.26); }
+.pv-guides .g-rule { fill: oklch(0.98 0.005 80 / 0.86); stroke: none; }
+.pv-guides .g-tick { stroke: oklch(0.35 0.01 260 / 0.75); }
+.pv-guides text { fill: oklch(0.35 0.01 260 / 0.9); stroke: none; font-family: var(--font-ui); font-variant-numeric: tabular-nums; }
+.pv.is-night .pv-guides { filter: invert(0.9) hue-rotate(180deg); }
+.pv__scroll.is-measuring .pv-page { cursor: crosshair; }
+.pv-cross { position: absolute; inset: 0; }
+.pv-cross i, .pv-cross b { position: absolute; background: oklch(0.62 0.2 330 / 0.5); }
+.pv-cross i { left: var(--cx); top: 0; bottom: 0; width: 1px; }
+.pv-cross b { top: var(--cy); left: 0; right: 0; height: 1px; }
+.pv__coords { position: absolute; z-index: 6; right: 18px; bottom: 10px; display: flex; gap: 10px; padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 550; color: var(--ink-2); background: color-mix(in oklch, var(--surface) 92%, transparent); box-shadow: var(--shadow-1), 0 0 0 1px var(--line); pointer-events: none; }
+.pv__coords span:first-child { color: var(--ink-3); }

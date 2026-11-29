@@ -8,6 +8,8 @@ import { CodeEditor } from "./CodeEditor";
 import { EditorTabs } from "./EditorTabs";
 import { AssetViewer, Placeholder } from "./FileViewers";
 import { FormatToolbar } from "./FormatToolbar";
+import { Breadcrumbs } from "./Breadcrumbs";
+import { StickyHeadings } from "./StickyHeadings";
 import { useUi } from "~/lib/uiStore";
 
 export function EditorPane({ session, projectId }: { session: CollabSession; projectId: string }) {
@@ -32,7 +34,8 @@ export function EditorPane({ session, projectId }: { session: CollabSession; pro
     <section className="editor" aria-label="Editor">
       <EditorTabs mainFile={mainFile} />
       {showToolbar && ytext && <FormatToolbar />}
-      <div className="editor__body">{body}</div>
+      {ytext && <Breadcrumbs />}
+      <div className="editor__body">{body}{ytext && <StickyHeadings />}</div>
     </section>
   );
 }

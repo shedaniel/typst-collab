@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "typecheck": "tsc -p . --noEmit"
+    "typecheck": "tsc -p . --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -48,6 +49,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
+    "tex2typst": "0.6.2",
     "y-codemirror.next": "^0.3.6",
     "y-protocols": "^1.0.7",
     "y-websocket": "^3.1.0",
@@ -60,8 +62,10 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "happy-dom": "^21.0.4",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
+    "vitest": "5.1.2",
     "vscode-languageserver-protocol": "^3.18.7"
   }
 }

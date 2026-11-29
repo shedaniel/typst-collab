@@ -12,10 +12,13 @@ import { editorBridge } from "./bridge";
 import { useLsp } from "./lsp/store";
 import { refreshOutline } from "./lsp/features";
 import { useEditorStatus } from "./status";
+import { useKeymap } from "~/lib/keymap";
 import { ySyncAnnotation } from "y-codemirror.next";
 import { emitSourceCursor } from "~/features/preview/sourceCursor";
 
 const undoManagers = new WeakMap<Y.Text, Y.UndoManager>();
+/** The editor's undo manager for a file (lets features group an edit into exactly one undo step). */
+export const undoManagerOf = (ytext: Y.Text) => undoManagers.get(ytext) ?? null;
 const viewStates = new Map<string, { anchor: number; head: number; scrollTop: number }>();
 let vimModule: Promise<Extension> | null = null;
 let consumedJump = 0;
@@ -43,6 +46,7 @@ export function CodeEditor({ session, path, ytext, projectId }: Props) {
   const lspStatus = useLsp((s) => s.status);
   const lspClient = useLsp((s) => s.client);
   const jump = useWorkspace((s) => s.jump);
+  const keymapVersion = useKeymap((s) => s.version);
   void projectId;
 
   useEffect(() => {
@@ -75,8 +79,27 @@ export function CodeEditor({ session, path, ytext, projectId }: Props) {
     if (saved) {
       const len = view.state.doc.length;
       view.dispatch({ selection: EditorSelection.single(Math.min(saved.anchor, len), Math.min(saved.head, len)) });
-      requestAnimationFrame(() => { view.scrollDOM.scrollTop = saved.scrollTop; });
+      requestAnimationFrame(() => { view.scrollDOM.scrollTop = saved.scrollTop; onScroll(); });
     }
+    const onScroll = () => {
+      const st = view.scrollDOM.scrollTop;
+      useEditorStatus.getState().set({ scrolled: st > 2, topLine: st <= 2 ? 1 : view.state.doc.lineAt(view.lineBlockAtHeight(Math.max(0, st - view.documentPadding.top)).from).number });
+    };
+    view.scrollDOM.addEventListener("scroll", onScroll, { passive: true });
+    onScroll(); // a new file starts unscrolled: clear whatever the previous one left behind
+    // The pinned-heading bar can grow right after a keyboard move scrolled the caret up: nudge the caret out from under
+    // it. Only after typing/navigation keys, never after a wheel or drag scroll (that would drag the user back).
+    let lastKey = 0;
+    const onKey = () => { lastKey = performance.now(); };
+    view.contentDOM.addEventListener("keydown", onKey);
+    const unsubSticky = useEditorStatus.subscribe((s, prev) => {
+      if (s.stickyHeight <= prev.stickyHeight || performance.now() - lastKey > 400) return;
+      requestAnimationFrame(() => {
+        const head = view.state.selection.main.head;
+        const c = view.coordsAtPos(head);
+        if (c && c.top < view.scrollDOM.getBoundingClientRect().top + s.stickyHeight - 1) view.dispatch({ effects: EditorView.scrollIntoView(head, { y: "nearest" }) });
+      });
+    });
     editorBridge.attach(view, path);
     session.setFile(path);
     void refreshOutline(view);
@@ -84,12 +107,15 @@ export function CodeEditor({ session, path, ytext, projectId }: Props) {
 
     return () => {
       window.clearTimeout(outlineTimer.id);
+      view.scrollDOM.removeEventListener("scroll", onScroll);
+      unsubSticky();
+      view.contentDOM.removeEventListener("keydown", onKey);
       viewStates.set(path, { anchor: view.state.selection.main.anchor, head: view.state.selection.main.head, scrollTop: view.scrollDOM.scrollTop });
       if (editorBridge.view === view) editorBridge.attach(null, null);
       view.destroy();
       viewRef.current = null;
     };
-  }, [path, ytext, session]);
+  }, [path, ytext, session, keymapVersion]);
 
   useEffect(() => { // preferences
     const view = viewRef.current;

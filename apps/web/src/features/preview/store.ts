@@ -16,13 +16,20 @@ interface PreviewState {
   bootReason: "start" | "fonts" | null;
   /** How many link jumps can be undone with Back. */
   backDepth: number;
+  /** document generation shown by the page view (bumps on every applied artifact) */
+  gen: number;
   set(p: Partial<Omit<PreviewState, "set">>): void;
 }
 
 export const usePreview = create<PreviewState>((set) => ({
-  phase: "booting", hasDocument: false, ok: true, pages: 0, page: 1, ms: null, zoomPercent: 100, message: null, bootReason: null, backDepth: 0,
+  phase: "booting", hasDocument: false, ok: true, pages: 0, page: 1, ms: null, zoomPercent: 100, message: null, bootReason: null, backDepth: 0, gen: 0,
   set: (p) => set(p),
 }));
 
 /** The live page view, so export/shortcut code can ask for a PNG without owning the DOM. */
-export const previewHandle = { renderPng: null as null | ((page: number) => Promise<Blob | null>), currentPage: () => usePreview.getState().page };
+export const previewHandle = {
+  renderPng: null as null | ((page: number) => Promise<Blob | null>),
+  currentPage: () => usePreview.getState().page,
+  /** opens presentation mode (set while a preview is mounted) */
+  present: null as null | (() => void),
+};

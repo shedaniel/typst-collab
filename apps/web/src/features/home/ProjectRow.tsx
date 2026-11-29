@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { Download, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import type { ProjectSummary } from "@typst-collab/shared";
 import { Avatar } from "~/ui/Avatar";
+import { HoverCard } from "~/ui/HoverCard";
+import { formatIp } from "~/lib/ip";
 import { Menu, useMenu } from "~/ui/Menu";
 import { confirmDialog } from "~/ui/confirm";
 import { api, errorMessage, exportUrl } from "~/lib/api";
@@ -57,7 +59,9 @@ export function ProjectRow({ project, onChange, onDeleted }: Props) {
             onKeyDown={(e) => { if (e.key === "Enter") void commit(); if (e.key === "Escape") { setDraft(project.name); setRenaming(false); } }}
           />
         ) : (
-          <Link to={`/p/${project.id}`} className="prow__name">{project.name}</Link>
+          <HoverCard placement="bottom-start" content={<ProjectCard project={project} />}>
+            <Link to={`/p/${project.id}`} className="prow__name">{project.name}</Link>
+          </HoverCard>
         )}
         <span className="prow__leader" aria-hidden="true" />
       </div>
@@ -81,5 +85,21 @@ export function ProjectRow({ project, onChange, onDeleted }: Props) {
         ]}
       />
     </li>
+  );
+}
+
+function ProjectCard({ project }: { project: ProjectSummary }) {
+  const ed = project.lastEditor;
+  return (
+    <div className="hcard__body">
+      <div className="hcard__title">{project.name}</div>
+      <dl className="hcard__meta">
+        <dt>Created</dt><dd>{absoluteTime(project.createdAt)}</dd>
+        <dt>Edited</dt><dd>{absoluteTime(project.updatedAt)}</dd>
+        <dt>Files</dt><dd className="tnum">{project.fileCount}</dd>
+        <dt>Main file</dt><dd>{project.mainFile}</dd>
+        {ed && <><dt>Last editor</dt><dd className="hcard__viewer"><Avatar identity={ed} size={16} />{ed.name}{ed.ip ? <span className="hcard__sub"> · {formatIp(ed.ip).text}</span> : null}</dd></>}
+      </dl>
+    </div>
   );
 }
