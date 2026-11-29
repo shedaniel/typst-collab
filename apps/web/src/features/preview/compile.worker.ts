@@ -7,14 +7,44 @@ import type { BootEvent, StepError } from "./bootProgress";
 import { normalizeDiagnostic, type RawDiagnostic } from "./diagnostics";
 import { explainFileErrors } from "./fileErrors";
 import { parseProbe, parseRegions, probeSource, PROBE_LABEL, PROBE_PATH } from "./overlays/geometry";
+import { isFatalWasmError, WasmTrace } from "./recovery";
 
 declare const self: DedicatedWorkerGlobalScope;
 const post = (m: FromWorker, transfer: Transferable[] = []) => self.postMessage(m, transfer);
 
-/** `@preview` packages come through the server's caching proxy, never packages.typst.org directly. */
+/**
+ * Every call into the compiler wasm goes through `trace.run` (strictly one at a time; the message chain below
+ * guarantees it, the trace proves it). Once a call failed in a way that leaves the instance poisoned, the worker
+ * refuses all further work and reports `fatal`, and the engine replaces it.
+ */
+const trace = new WasmTrace(50);
+let poisoned: string | null = null;
+
+/**
+ * `@preview` packages come through the server's caching proxy, never packages.typst.org directly. The registry is
+ * called synchronously from inside a compile: an exception here (a sync XHR network error, a corrupt archive) would
+ * unwind through Rust frames and leave the compiler's borrow flags set forever, so it must never throw.
+ */
 class ServerPackageRegistry extends FetchPackageRegistry {
   override resolvePath(spec: { name: string; version: string }) {
     return `${self.location.origin}/api/packages/preview/${spec.name}-${spec.version}.tar.gz`;
+  }
+  override resolve(spec: Parameters<FetchPackageRegistry["resolve"]>[0], ctx: Parameters<FetchPackageRegistry["resolve"]>[1]) {
+    return trace.callback(`package ${spec.name}:${spec.version}`, () => super.resolve(spec, ctx), undefined);
+  }
+}
+
+/** Runs one call into the compiler; a poisoning failure marks the worker dead. */
+async function wasm<T>(op: string, fn: () => T | Promise<T>): Promise<T> {
+  if (poisoned) throw new Error(poisoned);
+  try {
+    return await trace.run(op, fn);
+  } catch (e) {
+    if (isFatalWasmError(e)) {
+      poisoned = `${op}: ${reason(e)}`;
+      wlog(`FATAL in ${op}: ${reason(e)}`);
+    }
+    throw e;
   }
 }
 
@@ -29,7 +59,6 @@ let server: IncrementalServer | null = null;
 let releaseServer: (() => void) | null = null;
 let freshServer = true;
 let bootToken = 0;
-let fontKey = "";
 
 const abs = (p: string) => "/" + p;
 
@@ -203,24 +232,38 @@ async function loadFonts(refs: AssetRef[]): Promise<Uint8Array[]> {
   return out.filter((b): b is Uint8Array => !!b);
 }
 
+let serverDone: Promise<void> | null = null;
+
+/** Frees the previous compiler (after its incremental server): a font change must not leak a whole compiler + fonts. */
+async function disposeCompiler() {
+  const old = compiler;
+  compiler = null;
+  releaseServer?.();
+  releaseServer = null;
+  server = null;
+  await serverDone?.catch(() => undefined); // its `finally` frees the incremental server
+  serverDone = null;
+  const raw = (old as unknown as { compiler?: { free(): void } } | null)?.compiler;
+  if (raw) await wasm("compiler.free", () => raw.free());
+}
+
 async function boot(why: "start" | "fonts") {
   const token = ++bootToken;
   post({ t: "booting", reason: why });
-  releaseServer?.();
-  server = null;
+  await disposeCompiler();
   const [module, fontData] = await Promise.all([compilerModule(), loadFonts(fontRefs)]);
   const c = createTypstCompiler();
   const am = new MemoryAccessModel();
   const t0 = Date.now();
   try {
-    await c.init({
+    await wasm("compiler.init", () => c.init({
       getModule: () => ({ module_or_path: module }) as unknown as string,
       beforeBuild: [
         initOptions.loadFonts(fontData, { assets: false }),
         initOptions.withAccessModel(am),
         initOptions.withPackageRegistry(new ServerPackageRegistry(am)),
       ],
-    });
+    }));
   } catch (e) {
     emit({ t: "fail", step: "compiler", at: Date.now(), error: { reason: `The compiler could not start: ${reason(e)}` } });
     throw e;
@@ -229,23 +272,49 @@ async function boot(why: "start" | "fonts") {
   if (token !== bootToken) return;
   compiler = c;
   freshServer = true;
-  await new Promise<void>((ready) => {
-    void c.withIncrementalServer((s) => new Promise<void>((release) => { server = s; releaseServer = release; ready(); }));
+  await wasm("incr_server.create", () => new Promise<void>((ready) => {
+    serverDone = c.withIncrementalServer((s) => new Promise<void>((release) => { server = s; releaseServer = release; ready(); }));
+  }));
+  await wasm("map.all", () => {
+    for (const [p, t] of text) c.mapShadow(abs(p), enc.encode(t));
+    for (const [p, a] of assets) if (a.bytes) c.mapShadow(abs(p), a.bytes);
   });
-  for (const [p, t] of text) c.mapShadow(abs(p), enc.encode(t));
-  for (const [p, a] of assets) if (a.bytes) c.mapShadow(abs(p), a.bytes);
+}
+
+/**
+ * Whether a font set needs a new compiler. Fonts are only ever added: when the sources stop needing a big pack font
+ * (CJK, emoji) it stays loaded, so typing and deleting one character does not reboot the compiler twice. A removed
+ * project font does need a reboot (it must stop being used).
+ */
+let loadedFonts = new Set<string>();
+function fontsChange(next: AssetRef[]): AssetRef[] | null {
+  const want = new Set(next.map((f) => f.hash));
+  const missing = next.some((f) => !loadedFonts.has(f.hash));
+  const droppedProject = [...loadedFonts].some((h) => !h.startsWith("pack:") && !want.has(h));
+  if (!missing && !droppedProject && compiler) return null;
+  // keep the pack fonts that are loaded already, take the project fonts as given now
+  const keep = fontRefs.filter((f) => f.hash.startsWith("pack:") && !want.has(f.hash));
+  return [...next, ...keep];
 }
 
 let assetsReported = false;
 
 async function sync(m: Extract<ToWorker, { t: "sync" }>) {
   if (m.paths) knownPaths = new Set(m.paths);
-  const nextFontKey = m.fonts.map((f) => f.hash).sort().join(",");
-  if (nextFontKey !== fontKey || !compiler) { const why = compiler ? "fonts" : "start"; fontKey = nextFontKey; fontRefs = m.fonts; await boot(why); }
+  const fonts = fontsChange(m.fonts);
+  if (fonts) {
+    const why = compiler ? "fonts" : "start";
+    fontRefs = fonts;
+    loadedFonts = new Set(fonts.map((f) => f.hash));
+    trace.note(`boot (${why}): ${fonts.length} fonts`);
+    await boot(why);
+  }
   const c = compiler!;
-  for (const p of m.removeText) { text.delete(p); c.unmapShadow(abs(p)); }
-  for (const [p, t] of Object.entries(m.text)) { text.set(p, t); c.mapShadow(abs(p), enc.encode(t)); }
-  for (const p of m.removeAssets) { assets.delete(p); c.unmapShadow(abs(p)); }
+  await wasm("map.sync", () => {
+    for (const p of m.removeText) { text.delete(p); c.unmapShadow(abs(p)); }
+    for (const [p, t] of Object.entries(m.text)) { text.set(p, t); c.mapShadow(abs(p), enc.encode(t)); }
+    for (const p of m.removeAssets) { assets.delete(p); c.unmapShadow(abs(p)); }
+  });
   const entries = Object.entries(m.assets);
   const report = !assetsReported;
   assetsReported = true;
@@ -264,8 +333,9 @@ async function sync(m: Extract<ToWorker, { t: "sync" }>) {
     if (bytes) done++; else failed++;
     tick();
     assets.set(p, { hash: ref.hash, bytes });
-    if (bytes) c.mapShadow(abs(p), bytes); else c.unmapShadow(abs(p));
   }));
+  // mapped after all downloads, in one call: never between the awaits above
+  await wasm("map.assets", () => { for (const [p] of entries) { const a = assets.get(p)!; if (a.bytes) c.mapShadow(abs(p), a.bytes); else c.unmapShadow(abs(p)); } });
   tick.flush();
   if (report) emit({ t: "done", step: "assets", at: Date.now(), note: failed ? `${failed} missing from storage` : entries.length ? `${entries.length} files` : "none" });
 }
@@ -286,8 +356,11 @@ async function compile(id: number, main: string) {
   emit({ t: "start", step: "compile", at: Date.now() }); // the first compile only: later starts are ignored once it is done
   const action = freshServer ? "reset" : "merge";
   try {
-    if (freshServer) server.reset();
-    const res = await c.compile({ mainFilePath: abs(main), incrementalServer: server, diagnostics: "full", format: 0 as never });
+    const srv = server;
+    const res = await wasm("compile", () => {
+      if (freshServer) srv.reset();
+      return c.compile({ mainFilePath: abs(main), incrementalServer: srv, diagnostics: "full", format: 0 as never });
+    });
     if (!knownPaths.size) knownPaths = new Set([...text.keys(), ...assets.keys()]);
     const missing = new Set([...assets].filter(([, a]) => !a.bytes).map(([p]) => p));
     const diagnostics = explainFileErrors(((res.diagnostics ?? []) as unknown as RawDiagnostic[]).map(normalizeDiagnostic), { known: knownPaths, missing, sources: text });
@@ -297,20 +370,28 @@ async function compile(id: number, main: string) {
     post({ t: "compiled", id, ok, data, action, diagnostics, ms: Math.round(performance.now() - started), missing: [...missing] }, data ? [data.buffer as ArrayBuffer] : []);
   } catch (e) {
     freshServer = true;
-    post({ t: "crash", id, message: e instanceof Error ? e.message : String(e) });
+    crash(id, e);
   }
+}
+
+function crash(id: number | null, e: unknown) {
+  post({ t: "crash", id, message: reason(e), fatal: !!poisoned, trace: poisoned ? trace.lines() : undefined });
 }
 
 /** Runs the geometry probe against the current sources: two queries, never touching the incremental preview state. */
 async function probe(id: number, main: string) {
   const c = compiler;
   if (!c) { post({ t: "probe", id, pages: null, regions: null }); return; }
-  c.mapShadow(PROBE_PATH, enc.encode(probeSource(main)));
   let value: unknown = null;
   try {
     // (the driver's own `query` neither compiles first nor parses correctly in 0.7: drive the world directly)
-    value = await c.runWithWorld({ mainFilePath: PROBE_PATH }, async (world) => { await world.compile(); return world.query({ selector: `<${PROBE_LABEL}>`, field: "value" }); });
-  } catch { /* the document does not compile right now */ }
+    value = await wasm("probe", () => {
+      c.mapShadow(PROBE_PATH, enc.encode(probeSource(main)));
+      return c.runWithWorld({ mainFilePath: PROBE_PATH }, async (world) => { await world.compile(); return world.query({ selector: `<${PROBE_LABEL}>`, field: "value" }); });
+    });
+  } catch (e) {
+    if (poisoned) { post({ t: "probe", id, pages: null, regions: null }); throw e; } // otherwise: the document does not compile right now
+  }
   const pages = parseProbe(value), regions = parseRegions(value);
   post({ t: "probe", id, pages, regions });
 }
@@ -321,14 +402,18 @@ const SNIPPET_PATH = "/__typst_collab_snippet__.typ";
 async function snippet(id: number, source: string) {
   const c = compiler;
   if (!c) { post({ t: "snippet", id, data: null, error: "The compiler is not ready." }); return; }
-  c.mapShadow(SNIPPET_PATH, enc.encode(source));
   try {
-    const res = await c.compile({ mainFilePath: SNIPPET_PATH, diagnostics: "full", format: 0 as never });
+    const res = await wasm("snippet", () => {
+      c.mapShadow(SNIPPET_PATH, enc.encode(source));
+      try { return c.compile({ mainFilePath: SNIPPET_PATH, diagnostics: "full", format: 0 as never }); }
+      finally { c.unmapShadow(SNIPPET_PATH); }
+    });
     const errors = ((res.diagnostics ?? []) as unknown as RawDiagnostic[]).map(normalizeDiagnostic).filter((d) => d.severity === "error");
     const data = res.result ?? null;
     post({ t: "snippet", id, data: errors.length ? null : data, error: errors[0]?.message ?? (data ? null : "No output") }, data && !errors.length ? [data.buffer as ArrayBuffer] : []);
-  } finally {
-    c.unmapShadow(SNIPPET_PATH);
+  } catch (e) {
+    post({ t: "snippet", id, data: null, error: reason(e) });
+    if (poisoned) throw e;
   }
 }
 
@@ -339,12 +424,13 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
   // Serialise: a sync must finish before the compile that follows it starts.
   chain = chain.then(async () => {
     try {
+      if (poisoned) throw new Error(poisoned); // a poisoned instance does nothing more: the engine replaces this worker
       if (m.t === "sync") await sync(m);
       else if (m.t === "probe") await probe(m.id, m.main);
       else if (m.t === "snippet") await snippet(m.id, m.source);
       else await compile(m.id, m.main);
     } catch (err) {
-      post({ t: "crash", id: m.t === "sync" ? null : m.id, message: err instanceof Error ? err.message : String(err) });
+      crash(m.t === "sync" || (poisoned && m.t !== "compile") ? null : m.id, err);
     }
   });
 };

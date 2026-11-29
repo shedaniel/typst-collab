@@ -259,6 +259,24 @@ describe.skipIf(!haveTinymist)("tinymist bridge (real tinymist)", () => {
     }
   }, 60_000);
 
+  test("a burst of jump requests does not queue up: superseded ones are answered at once (latest wins)", async () => {
+    const text = "#set page(width: 300pt, height: 200pt)\n// a comment: renders nowhere, so every lookup misses\nBody text.\n";
+    const { client } = await open({ "main.typ": text });
+    try {
+      didOpen(client, "main.typ", text);
+      await client.request("typstCollab/jumpFromCursor", { uri: "file:///project/main.typ", line: 2, character: 1 }); // starts the preview task
+      const t0 = Date.now();
+      const burst = Array.from({ length: 30 }, (_, i) => client.request("typstCollab/jumpFromCursor", { uri: "file:///project/main.typ", line: 1, character: 3 + (i % 5) }));
+      const answers = await Promise.all(burst);
+      // without latest-wins this took 30 x the miss timeout (~27 s): past the browser client's 12 s request timeout,
+      // so most answers arrived for requests the client had already dropped ("response for non-existent request")
+      expect(Date.now() - t0).toBeLessThan(4000);
+      expect(answers.every((a) => Array.isArray(a.result))).toBe(true);
+    } finally {
+      client.close();
+    }
+  }, 60_000);
+
   test("a crashing language server closes the socket with a reason", async () => {
     const before = tinymistPids();
     const { client } = await open({ "main.typ": "= x\n" });

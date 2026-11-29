@@ -43,12 +43,16 @@ export class PreviewJumps {
   private onShow: ((p: SourcePoint) => void) | null = null;
   private onJump: ((p: DocPoint[]) => void) | null = null;
   private disposed = false;
+  /** Latest-wins per kind: a request still waiting in the queue when a newer one of its kind arrives is answered empty. */
+  private latest = { click: 0, cursor: 0 };
 
   constructor(private readonly host: JumpHost) {}
 
   /** Source location of a point on a page (null if nothing there, e.g. whitespace). */
   fromClick(at: DocPoint): Promise<SourcePoint | null> {
+    const gen = ++this.latest.click;
     return this.serial(async () => {
+      if (gen !== this.latest.click) return null;
       const ws = await this.ensure();
       if (!ws) return null;
       const answer = new Promise<SourcePoint | null>((resolve) => {
@@ -62,7 +66,9 @@ export class PreviewJumps {
 
   /** Rendered positions of a source position (absolute path, 0-based line/character); empty if it renders nowhere. */
   fromCursor(path: string, line: number, character: number): Promise<DocPoint[]> {
+    const gen = ++this.latest.cursor;
     return this.serial(async () => {
+      if (gen !== this.latest.cursor) return [];
       if (!(await this.ensure())) return [];
       const timeout = this.answered ? ANSWER_TIMEOUT_MS : FIRST_ANSWER_TIMEOUT_MS;
       const answer = new Promise<DocPoint[]>((resolve) => {

@@ -17,8 +17,33 @@ function client() {
   return status === "ready" ? client : null;
 }
 
-/** Where in the sources is this point of the document? null = unavailable or nothing there. */
-export async function sourceAt(at: DocPoint): Promise<SourcePoint | null | undefined> {
+/**
+ * At most one request per kind on the wire; a newer call replaces a queued one (latest wins). Follow-cursor and
+ * synced scroll fire on every caret move and scroll tick: without this, requests piled up behind the server's
+ * one-at-a-time jump queue until the LSP client's 12 s timeout dropped them, and their late answers were logged as
+ * "Received a response for non-existent request".
+ */
+export function latestOnly<A, R>(send: (arg: A) => Promise<R>, superseded: R): (arg: A) => Promise<R> {
+  let inFlight = false;
+  let queued: { arg: A; resolve(r: R): void } | null = null;
+  const run = async (arg: A): Promise<R> => {
+    inFlight = true;
+    try { return await send(arg); }
+    finally {
+      inFlight = false;
+      const next = queued;
+      queued = null;
+      if (next) void run(next.arg).then(next.resolve);
+    }
+  };
+  return (arg) => {
+    if (!inFlight) return run(arg);
+    queued?.resolve(superseded);
+    return new Promise<R>((resolve) => { queued = { arg, resolve }; });
+  };
+}
+
+const clickRequest = latestOnly(async (at: DocPoint): Promise<SourcePoint | null | undefined> => {
   const c = client();
   if (!c) return undefined;
   try {
@@ -26,10 +51,9 @@ export async function sourceAt(at: DocPoint): Promise<SourcePoint | null | undef
     const path = r ? uriToPath(r.uri) : null;
     return r && path ? { path, line: r.line, character: r.character } : null;
   } catch { return undefined; }
-}
+}, null);
 
-/** Where is this source position rendered? [] = nowhere (code, comment…); undefined = mapping unavailable. */
-export async function pointsFor(src: SourcePoint): Promise<DocPoint[] | undefined> {
+const cursorRequest = latestOnly(async (src: SourcePoint): Promise<DocPoint[] | undefined> => {
   const c = client();
   if (!c) return undefined;
   try {
@@ -37,4 +61,10 @@ export async function pointsFor(src: SourcePoint): Promise<DocPoint[] | undefine
     const r = await c.request<{ uri: string; line: number; character: number }, DocPoint[] | null>("typstCollab/jumpFromCursor", { uri: pathToUri(src.path), line: src.line, character: src.character });
     return Array.isArray(r) ? r : undefined;
   } catch { return undefined; }
-}
+}, []);
+
+/** Where in the sources is this point of the document? null = nothing there (or superseded); undefined = unavailable. */
+export const sourceAt = (at: DocPoint) => clickRequest(at);
+
+/** Where is this source position rendered? [] = nowhere (code, comment…, or superseded); undefined = mapping unavailable. */
+export const pointsFor = (src: SourcePoint) => cursorRequest(src);

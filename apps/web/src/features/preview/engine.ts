@@ -13,6 +13,7 @@ import { createCompileWorker, takeWarmWorker } from "./warm";
 import { getFontPack, type FontPackResult, type PackFont } from "~/features/fonts/fontPack";
 import { assetRef, fontSet } from "./sources";
 import { useMissingAssets } from "~/features/assets/missing";
+import { RecoveryPolicy } from "./recovery";
 
 const DEBOUNCE_MS = 120;
 const MAX_WAIT_MS = 450;
@@ -46,25 +47,26 @@ export class PreviewEngine {
   private probeCache: { seq: number; result: Promise<ProbeResult | null> } | null = null;
   private snippets = new Map<number, (r: SnippetResult) => void>();
 
+  private recovery = new RecoveryPolicy(3, 60_000, 400);
+  private recoverTimer = 0;
+  /** between a crash and the first compile of the replacement worker */
+  private recovering = false;
+  private destroyed = false;
+
   /** The engine of the workspace on screen (snippet previews from dialogs and palettes go through it). */
   static current: PreviewEngine | null = null;
 
-  constructor(private session: CollabSession, private projectId: string) {
+  constructor(private session: CollabSession, private projectId: string, private spawnWorker: () => Worker = createCompileWorker) {
     PreviewEngine.current = this;
     const adopted = takeWarmWorker();
-    this.worker = adopted ?? createCompileWorker();
+    this.worker = adopted ?? spawnWorker();
     this.ready = !!adopted; // a warmed worker has long since said "ready"
     const steps = useBoot.getState().state.steps;
     const keep = adopted ? (["compiler", "fonts"] as const).filter((id) => steps[id].status === "active" || steps[id].status === "done") : [];
     const now = Date.now();
     bootDispatch({ t: "reset", at: now, keep: [...keep] });
     bootLog.page(`preview engine for ${projectId} (${adopted ? "adopted the warm worker" : "new worker"})`);
-    this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.onMessage(e.data);
-    this.worker.onerror = (e) => {
-      const reason = e.message || "The preview worker failed to start.";
-      bootDispatch({ t: "fail", step: useBoot.getState().state.steps.compiler.status === "done" ? "compile" : "compiler", at: Date.now(), error: { reason } });
-      usePreview.getState().set({ phase: "crashed", message: reason });
-    };
+    this.attach(this.worker);
     usePreview.getState().set({ phase: "booting", hasDocument: false, ok: true, pages: 0, ms: null, message: null });
 
     const doc = session.doc;
@@ -101,6 +103,74 @@ export class PreviewEngine {
     void getFontPack().then((p) => this.onPack(p));
     this.worker.postMessage({ t: "warm", fonts: [] } satisfies ToWorker); // the compiler download starts now, not after the font list
     if (session.isSynced) this.schedule();
+  }
+
+  private attach(worker: Worker) {
+    worker.onmessage = (e: MessageEvent<FromWorker>) => { if (worker === this.worker) this.onMessage(e.data); };
+    worker.onerror = (e) => {
+      if (worker !== this.worker) return;
+      const reason = e.message || "The preview worker failed to start.";
+      if (!usePreview.getState().hasDocument && useBoot.getState().state.steps.compiler.status !== "done") {
+        // the very first start failed (download, wasm compile): the boot panel explains it; Retry restarts
+        bootDispatch({ t: "fail", step: "compiler", at: Date.now(), error: { reason } });
+        usePreview.getState().set({ phase: "crashed", message: reason });
+        return;
+      }
+      this.recover(`worker error: ${reason}`);
+    };
+  }
+
+  /**
+   * Replace a broken compiler: a new worker (= a fresh wasm instance; a trapped one must never be reused), all
+   * sources and assets re-sent, recompiled. The last good render stays on screen meanwhile. Automatic attempts back
+   * off exponentially and stop after a few within a minute; then the preview shows "Engine stopped" with Retry.
+   */
+  private recover(reason: string, trace?: string[]) {
+    if (this.destroyed) return;
+    const delay = this.recovery.next(Date.now());
+    console.debug("[preview] engine recovery", { reason, attempt: delay === null ? "exhausted" : `in ${delay} ms` });
+    bootLog.page(`engine recovery (${delay === null ? "giving up" : `restart in ${delay} ms`}): ${reason}`);
+    for (const line of trace ?? []) bootLog.worker(`trace ${line}`);
+    if (trace?.length) console.debug("[preview] last wasm calls before the crash:\n" + trace.join("\n"));
+    this.replaceWorker(null);
+    if (delay === null) {
+      usePreview.getState().set({ phase: "crashed", message: reason });
+      console.error("[preview]", reason);
+      return;
+    }
+    this.recovering = true;
+    usePreview.getState().set({ phase: "booting", bootReason: "recover" });
+    window.clearTimeout(this.recoverTimer);
+    this.recoverTimer = window.setTimeout(() => this.replaceWorker(this.spawnWorker()), delay);
+  }
+
+  /** Retry after the automatic recovery gave up (or on demand): a fresh worker now, budget reset. */
+  restart() {
+    this.recovery.reset();
+    window.clearTimeout(this.recoverTimer);
+    this.recovering = true;
+    usePreview.getState().set({ phase: "booting", bootReason: "recover", message: null });
+    this.replaceWorker(this.spawnWorker());
+  }
+
+  private replaceWorker(next: Worker | null) {
+    this.worker.onmessage = null;
+    this.worker.onerror = null;
+    this.worker.terminate();
+    for (const r of this.probes.values()) r(null);
+    this.probes.clear();
+    for (const r of this.snippets.values()) r({ data: null, error: "The preview engine is restarting." });
+    this.snippets.clear();
+    this.probeCache = null;
+    this.sentText.clear();
+    this.sentAssets.clear();
+    this.inFlight = false;
+    this.ready = false;
+    this.dirty = true;
+    if (!next) { this.worker = { postMessage() {}, terminate() {} } as unknown as Worker; return; } // until the backoff ends
+    this.worker = next;
+    this.attach(next);
+    if (this.pack) this.post({ t: "warm", fonts: fontSet(this.pack, [], []) });
   }
 
   private setOffline(value: boolean) {
@@ -201,7 +271,7 @@ export class PreviewEngine {
   private onMessage(m: FromWorker) {
     const store = usePreview.getState();
     switch (m.t) {
-      case "booting": store.set({ phase: "booting", bootReason: m.reason }); break;
+      case "booting": store.set({ phase: "booting", bootReason: this.recovering ? "recover" : m.reason }); break;
       case "boot": case "log": handleBootMessage(m); break;
       case "ready":
         this.ready = true;
@@ -209,6 +279,7 @@ export class PreviewEngine {
         break;
       case "compiled": {
         this.inFlight = false;
+        if (this.recovering) { this.recovering = false; bootLog.page(`engine recovered (${m.ok ? "compiled" : "compiled with errors"})`); console.debug("[preview] engine recovered"); }
         useProblems.getState().setCompile(this.projectId, m.diagnostics);
         useMissingAssets.getState().setCompiled(this.projectId, m.missing);
         bootDispatch({ t: "done", step: "compile", at: Date.now(), note: `${m.ms} ms` });
@@ -226,9 +297,11 @@ export class PreviewEngine {
         this.snippets.delete(m.id);
         break;
       case "crash":
-        if (m.id != null && this.probes.has(m.id)) { this.probes.get(m.id)!(null); this.probes.delete(m.id); break; }
-        if (m.id != null && this.snippets.has(m.id)) { this.snippets.get(m.id)!({ data: null, error: m.message }); this.snippets.delete(m.id); break; }
+        if (m.id != null && this.probes.has(m.id)) { this.probes.get(m.id)!(null); this.probes.delete(m.id); if (!m.fatal) break; }
+        if (m.id != null && this.snippets.has(m.id)) { this.snippets.get(m.id)!({ data: null, error: m.message }); this.snippets.delete(m.id); if (!m.fatal) break; }
         this.inFlight = false;
+        // once the compiler has worked, any crash (a poisoned instance, a failed compile call) is repaired automatically
+        if (m.fatal || store.hasDocument || useBoot.getState().state.steps.compiler.status === "done") { this.recover(m.message, m.trace); break; }
         if (!STEP_ORDER.some((id) => useBoot.getState().state.steps[id].status === "failed")) bootDispatch({ t: "fail", step: "compile", at: Date.now(), error: { reason: m.message } });
         store.set({ phase: "crashed", message: m.message });
         console.error("[preview]", m.message);
@@ -237,6 +310,8 @@ export class PreviewEngine {
   }
 
   destroy() {
+    this.destroyed = true;
+    window.clearTimeout(this.recoverTimer);
     window.clearTimeout(this.timer);
     this.unobserve();
     this.worker.terminate();

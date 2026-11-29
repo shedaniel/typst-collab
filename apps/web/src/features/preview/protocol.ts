@@ -27,4 +27,5 @@ export type FromWorker =
   | { t: "compiled"; id: number; ok: boolean; /** artifact for the renderer; absent when compilation failed */ data: Uint8Array | null; /** "reset" replaces the document, "merge" patches it */ action: "reset" | "merge"; diagnostics: Diagnostic[]; ms: number; /** assets whose content could not be fetched from storage */ missing: string[] }
   | { t: "probe"; id: number; pages: RawPageGeometry[] | null; regions: DocRegions | null }
   | { t: "snippet"; id: number; data: Uint8Array | null; error: string | null }
-  | { t: "crash"; id: number | null; message: string };
+  /** `fatal`: the wasm instance is poisoned (trap, broken borrow): the engine must replace the worker. `trace`: last wasm calls. */
+  | { t: "crash"; id: number | null; message: string; fatal?: boolean; trace?: string[] };

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, LocateFixed, Columns2, FileDown, Minus, Moon, Plus, RefreshCw, Maximize2, Fullscreen, PanelLeft, Presentation as PresentIcon, Ruler } from "lucide-react";
+import { AlertTriangle, ArrowLeft, LocateFixed, Columns2, FileDown, Minus, Moon, Plus, RefreshCw, Maximize2, Fullscreen, PanelLeft, Presentation as PresentIcon, Ruler, Copy } from "lucide-react";
+import { toast } from "~/lib/toasts";
 import type { CollabSession } from "~/features/collab/session";
 import { useUi } from "~/lib/uiStore";
 import { Tip } from "~/ui/Tooltip";
@@ -24,7 +25,7 @@ import { Presentation } from "./present/Presentation";
 import { stepZoom } from "./zoom";
 import type { DocPoint } from "./mapping/lspJump";
 import { BootPanel } from "./BootPanel";
-import { useBoot, useBootClock } from "./bootStore";
+import { collectDiagnostics, useBoot, useBootClock } from "./bootStore";
 import { summarize } from "./bootProgress";
 import { resetFontPack } from "~/features/fonts/fontPack";
 import "./preview.css";
@@ -235,7 +236,18 @@ export function PreviewPane({ session, projectId }: { session: CollabSession; pr
           </div>
         )}
         {!hasDocument && <PreviewEmpty phase={phase} message={message} firstError={first?.message} onRetry={() => { resetFontPack(); if (session.connection !== "connected") session.provider.connect(); setReloadKey((k) => k + 1); }} />}
-        {hasDocument && first && (
+        {hasDocument && phase === "crashed" && (
+          <div className="pv__overlay" role="alert">
+            <div className="pv__error pv__error--engine">
+              <AlertTriangle size={14} aria-hidden="true" />
+              <span className="pv__error-msg" title={message ?? undefined}>The preview engine stopped after repeated restarts</span>
+              <button type="button" className="btn btn--sm" onClick={() => engine.current?.restart()}><RefreshCw size={13} /> Retry</button>
+              <button type="button" className="btn btn--sm" onClick={copyDiagnostics}><Copy size={13} /> Copy diagnostics</button>
+            </div>
+            <span className="pv__stale">Showing last successful compile</span>
+          </div>
+        )}
+        {hasDocument && first && phase !== "crashed" && (
           <div className="pv__overlay" role="alert">
             <button type="button" className="pv__error" onClick={() => first.file && goto({ path: first.file, line: first.line, column: first.column, endLine: first.endLine, endColumn: first.endColumn })}>
               <AlertTriangle size={14} aria-hidden="true" />
@@ -280,6 +292,10 @@ function useWorkspaceName(session: CollabSession) {
   return name;
 }
 
+function copyDiagnostics() {
+  void navigator.clipboard?.writeText(collectDiagnostics()).then(() => toast.success("Diagnostics copied"), () => toast.error("Couldn’t copy", "Select the text in the console instead (filter: preview)."));
+}
+
 function StatusChip({ phase, boot, hasDocument, ms, errors, warnings }: { phase: string; boot: string | null; hasDocument: boolean; ms: number | null; errors: number; warnings: number }) {
   const bootState = useBoot((s) => s.state);
   const now = useBootClock(!hasDocument);
@@ -289,7 +305,7 @@ function StatusChip({ phase, boot, hasDocument, ms, errors, warnings }: { phase:
     const text = sum.health === "slow" ? `${sum.chip}, slow connection?` : sum.chip;
     return <Tip label={sum.focus ? `${sum.focus.id}: ${sum.focus.status}` : "Starting"} desc="Details are in the preview panel."><span className={`chip ${cls}`}>{sum.health === "failed" ? <span className="chip__dot" /> : <span className="spinner" />}{text}{bootState.offline ? " · offline" : ""}</span></Tip>;
   }
-  if (phase === "booting") return <span className="chip chip--busy"><span className="spinner" />{boot === "fonts" ? "Loading fonts" : "Starting typesetter"}</span>;
+  if (phase === "booting") return <span className="chip chip--busy"><span className="spinner" />{boot === "fonts" ? "Loading fonts" : boot === "recover" ? "Restarting typesetter" : "Starting typesetter"}</span>;
   if (phase === "compiling") return <span className="chip chip--busy"><span className="spinner" />Compiling</span>;
   if (phase === "crashed") return <span className="chip chip--error">Engine stopped</span>;
   if (errors) return <span className="chip chip--error"><span className="chip__dot" />{errors} {errors === 1 ? "error" : "errors"}</span>;

@@ -118,3 +118,6 @@
 .pvboot__note { font-size: 11.5px; color: var(--ink-faint); overflow-wrap: anywhere; }
 .pvboot__offline { max-width: 44ch; font-size: 12.5px; color: var(--ink-3); }
 .pvboot__actions { display: flex; gap: 8px; }
+.pv__error--engine { cursor: default; gap: 8px; }
+.pv__error--engine:hover { background: color-mix(in oklch, var(--error-soft) 94%, var(--paper)); }
+.pv__error--engine .btn { flex: none; }

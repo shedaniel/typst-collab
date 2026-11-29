@@ -13,7 +13,7 @@ interface PreviewState {
   zoomPercent: number;
   message: string | null;
   /** Why the compiler is busy starting: "fonts" shows a small loading-fonts note. */
-  bootReason: "start" | "fonts" | null;
+  bootReason: "start" | "fonts" | "recover" | null;
   /** How many link jumps can be undone with Back. */
   backDepth: number;
   /** document generation shown by the page view (bumps on every applied artifact) */

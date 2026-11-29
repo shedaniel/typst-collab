@@ -23,16 +23,21 @@ export const exclusive = <T>(fn: () => Promise<T> | T): Promise<T> => {
 };
 
 /**
- * A render session that lives until `release()`; for long-lived views. The session is freed only after every queued
- * call against the shared renderer has finished.
+ * A render session that lives until `release()`; for long-lived views. Creating and freeing a session are calls into
+ * the renderer too, so both happen under the lock: never while another view's (async) render holds a borrow on it.
  */
 export async function openSession(): Promise<{ renderer: TypstRenderer; session: RenderSession; release(): void }> {
   const renderer = await getRenderer();
-  return new Promise((resolve) => {
-    void renderer.runWithSession(async (session) => {
-      await new Promise<void>((release) => resolve({ renderer, session, release: () => void exclusive(release) }));
+  return exclusive(() => new Promise((resolve, reject) => {
+    let free!: () => void;
+    const held = new Promise<void>((r) => { free = r; });
+    // resolves once the session is freed (runWithSession frees it after the callback returns)
+    const done: Promise<unknown> = renderer.runWithSession(async (session) => {
+      resolve({ renderer, session, release: () => void exclusive(async () => { free(); await done.catch(() => undefined); }) });
+      await held;
     });
-  });
+    done.catch(reject); // a failed create must not keep the lock forever
+  }));
 }
 
 /** Rasterise one page of a session to a canvas (caller holds the lock). */

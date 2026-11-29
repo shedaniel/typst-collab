@@ -151,9 +151,9 @@ export class PageView {
   }
 
   /** Apply a compiler artifact. "reset" replaces the document, "merge" patches it incrementally. */
-  update(data: Uint8Array, action: "reset" | "merge"): Promise<void> {
+  async update(data: Uint8Array, action: "reset" | "merge"): Promise<void> {
+    await this.ready; // (outside the lock: getting the session takes the lock itself)
     return exclusive(async () => {
-      await this.ready;
       if (this.destroyed || !this.renderer || !this.session) return;
       try {
         this.renderer.manipulateData({ renderSession: this.session, action, data });
