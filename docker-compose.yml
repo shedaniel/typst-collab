@@ -1,7 +1,11 @@
 # typst-collab: `docker compose up -d --build` is all you need.
 # Configuration comes from the optional `.env` file (copy `.env.example`); every variable has a default.
 #
-# NO AUTHENTICATION: anyone who can reach port ${APP_PORT} can read/edit every project. Internal networks only.
+# NO AUTHENTICATION: anyone who can reach the app can read/edit every project. Internal networks only.
+#
+# Ports: this file publishes NOTHING (Coolify-friendly). `docker compose up` also auto-loads docker-compose.override.yml,
+# which publishes the app on ${APP_PORT:-3000} and the MinIO console on ${MINIO_CONSOLE_PORT:-9001}. Passing `-f docker-compose.yml`
+# explicitly skips that override (this is what Coolify does).
 
 # Fixed project name => volumes are `typst-collab_app-data` / `typst-collab_minio-data`, whatever the checkout directory is called.
 # The local dev stack (scripts/dev.sh + docker-compose.dev.yml) uses a different project name, so `down -v` on one never touches the other.
@@ -29,10 +33,14 @@ services:
         - FONT_PACK
     image: typst-collab:local
     restart: unless-stopped
-    ports:
-      - "${APP_PORT:-3000}:3000"
+    # No host port is published here, so this file is safe for platforms that route traffic themselves
+    # (Coolify, Traefik, Caddy, ...): point them at the service `app`, port ${APP_INTERNAL_PORT:-3000}.
+    # Plain `docker compose up` additionally loads docker-compose.override.yml, which publishes ${APP_PORT:-3000}.
+    expose:
+      - "${APP_INTERNAL_PORT:-3000}"
     environment:
-      PORT: "3000"
+      # Port the server listens on inside the container (configurable; Coolify: use the same value in the domain setting).
+      PORT: "${APP_INTERNAL_PORT:-3000}"
       DATA_DIR: /data
       # Public base URL used in the "Connect AI agent" snippets (MCP URL). Empty = derive from the request.
       PUBLIC_URL: "${PUBLIC_URL:-}"
@@ -53,7 +61,7 @@ services:
       minio-init:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      test: ["CMD", "bun", "-e", "fetch(`http://127.0.0.1:$${process.env.PORT||3000}/api/health`).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -78,11 +86,10 @@ services:
       MINIO_ROOT_USER: "${MINIO_ROOT_USER:-typstcollab}"
       MINIO_ROOT_PASSWORD: "${MINIO_ROOT_PASSWORD:-change-me-minio-secret}"
       MINIO_REGION: "${S3_REGION:-us-east-1}"
-    ports:
-      # Admin console. The S3 API (9000) is only reachable inside the compose network by default.
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
-      # Uncomment to expose the S3 API on the host (e.g. for `mc`, backups, or local `bun run dev`):
-      # - "${MINIO_API_PORT:-9000}:9000"
+    # Ports are published by docker-compose.override.yml (local `docker compose up`); nothing is published here.
+    expose:
+      - "9000"
+      - "9001"
     volumes:
       - minio-data:/bitnami/minio/data
     healthcheck:

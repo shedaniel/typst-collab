@@ -101,7 +101,8 @@ Everything is configured through environment variables; with Docker Compose put 
 
 | Variable | Default | Description |
 |---|---|---|
-| `APP_PORT` | `3000` | Host port for the web UI / API / MCP |
+| `APP_PORT` | `3000` | Host port for the web UI / API / MCP (published by `docker-compose.override.yml`, i.e. plain `docker compose up`) |
+| `APP_INTERNAL_PORT` | `3000` | Port the server listens on inside the container. Reverse proxies / Coolify route to this port |
 | `PUBLIC_URL` | _(empty)_ | Public base URL, used for the "Connect AI agent" snippets and PDF links, e.g. `http://typst.lan:3000` |
 | `APP_MEM_LIMIT` | `2g` | Memory limit of the app container |
 | `MINIO_ROOT_USER` | `typstcollab` | MinIO root user (also used as the app's S3 access key by default). **Change it.** |
@@ -263,10 +264,22 @@ Layout: `packages/shared` (types, path rules, Yjs layout), `apps/server` (Hono s
 
 typst-collab has **no authentication or authorization**. Everyone with network access can read, modify and delete all projects, call the MCP tools and see collaborators' IP addresses. This is intentional for internal deployments.
 
-- Do **not** publish the ports to the internet. Bind to an internal interface if needed (e.g. `"10.0.0.5:3000:3000"` in `docker-compose.yml`).
+- Do **not** publish the ports to the internet. Bind to an internal interface if needed (e.g. `"10.0.0.5:3000:3000"` in `docker-compose.override.yml`).
 - If you need remote access, put it behind a VPN (WireGuard, Tailscale) or a reverse proxy that authenticates users (OAuth2 Proxy, Authelia, Cloudflare Access, ...). The proxy must pass WebSocket upgrades (`/ws/*`) and set `X-Forwarded-For` (used to display client IPs).
 - Change `MINIO_ROOT_PASSWORD` before first start, and do not publish the MinIO ports.
 - The image runs as a non-root user; the MinIO image is frozen (see [MinIO image](#minio-image)).
+
+## Deploying on Coolify (or any reverse-proxy platform)
+
+`docker-compose.yml` publishes **no host ports**, so it works as-is with Coolify, Traefik, Caddy or Portainer; the host-port mappings live in `docker-compose.override.yml`, which only plain `docker compose up` loads (Coolify runs `docker compose -f docker-compose.yml ...`, which skips it).
+
+1. In Coolify create a **Docker Compose** resource from this repository (compose file: `docker-compose.yml`).
+2. Set the domain of the **`app`** service, including the container port, e.g. `https://typst.example.com:3000`. The port after the domain is `APP_INTERNAL_PORT` (default `3000`).
+3. To use a different port, set `APP_INTERNAL_PORT` (e.g. `8080`) in the resource's environment variables and use the same number in the domain. The server (`PORT`), the health check and the exposed port all follow it.
+4. Set `PUBLIC_URL` to the public URL (e.g. `https://typst.example.com`) so the MCP snippets show the right address, and change `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`.
+5. Leave `minio` without a domain: it only needs to be reachable from `app` inside the compose network. Persistent volumes (`app-data`, `minio-data`) are created by Coolify automatically.
+
+WebSockets (`/ws/yjs/*`, `/ws/lsp/*`) and the MCP endpoint (`/mcp`) work through Coolify's proxy without extra configuration. Remember there is no authentication; protect the domain with Coolify's access controls, a VPN or an authenticating proxy if it is reachable from outside your network.
 
 ## Troubleshooting
 

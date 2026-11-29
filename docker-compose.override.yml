@@ -1,0 +1,12 @@
+# Local / bare-metal convenience: publish ports on the host.
+# `docker compose up` loads this file automatically; `docker compose -f docker-compose.yml ...` (e.g. Coolify) does not.
+services:
+  app:
+    ports:
+      # host port : container port (APP_INTERNAL_PORT, default 3000)
+      - "${APP_PORT:-3000}:${APP_INTERNAL_PORT:-3000}"
+  minio:
+    ports:
+      # MinIO admin console. The S3 API (9000) stays internal; uncomment to expose it (mc, backups, local `bun run dev`):
+      - "${MINIO_CONSOLE_PORT:-9001}:9001"
+      # - "${MINIO_API_PORT:-9000}:9000"
