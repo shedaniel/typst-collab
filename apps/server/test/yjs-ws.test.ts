@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as Y from "yjs";
 import { WebsocketProvider } from "y-websocket";
 import { getFiles, getMainFile } from "@typst-collab/shared";
+import * as decoding from "lib0/decoding";
+import * as encoding from "lib0/encoding";
 import { serve } from "../src/core/app";
+import { stampIp } from "../src/core/yjs-ws";
 import { makeCore, sleep, until, type TestCore } from "./helpers";
 
 let core: TestCore;
@@ -80,6 +83,32 @@ describe("y-websocket interop", () => {
     await until(() => names(a).join() === "Alice");
   });
 
+  test("server stamps the real connection IP into awareness; spoofed values never reach peers", async () => {
+    const ipOf = (c: ReturnType<typeof client>, name: string) =>
+      ([...c.provider.awareness.getStates().values()].find((s) => (s as { user?: { name: string } }).user?.name === name) as { user: { ip?: string; color: string } } | undefined)?.user;
+    const mk = (extra?: Record<string, string>) => {
+      const doc = new Y.Doc();
+      const provider = new WebsocketProvider(url(), projectId, doc, { WebSocketPolyfill: class extends WebSocket { constructor(u: string | URL, p?: string | string[]) { super(u, { headers: extra } as never); void p; } } as never, disableBc: true });
+      providers.push(provider);
+      return { doc, provider, synced: new Promise<void>((r) => provider.once("synced", () => r())) };
+    };
+    const liar = mk({ "x-forwarded-for": "::ffff:10.1.2.3, 192.168.0.1" }), watcher = mk({ "x-real-ip": "10.9.9.9" });
+    await Promise.all([liar.synced, watcher.synced]);
+    liar.provider.awareness.setLocalStateField("user", { name: "Liar", icon: "fox", color: "#112233", ip: "6.6.6.6" });
+    watcher.provider.awareness.setLocalStateField("user", { name: "Watcher", icon: "owl", color: "#445566" });
+
+    await until(() => ipOf(watcher, "Liar") !== undefined && ipOf(liar, "Watcher") !== undefined);
+    expect(ipOf(watcher, "Liar")).toMatchObject({ ip: "10.1.2.3", color: "#112233" }); // corrected + rest untouched
+    expect(ipOf(liar, "Watcher")?.ip).toBe("10.9.9.9");                                // missing ip filled in
+    await until(() => ipOf(liar, "Liar")?.ip === "10.1.2.3");                          // sender sees its corrected entry
+    // later updates (cursor moves) stay corrected and are not clobbered by the echo
+    liar.provider.awareness.setLocalStateField("file", "main.typ");
+    liar.provider.awareness.setLocalStateField("user", { name: "Liar", icon: "fox", color: "#112233", ip: "7.7.7.7" });
+    await until(() => (watcher.provider.awareness.getStates().get(liar.provider.awareness.clientID) as { file?: string } | undefined)?.file === "main.typ");
+    expect(ipOf(watcher, "Liar")?.ip).toBe("10.1.2.3");
+    expect(core.store.docs.connectedNames().sort()).toEqual(["Liar", "Watcher"]);
+  });
+
   test("late joiner receives full state and existing awareness", async () => {
     const a = client(projectId, "Alice");
     await a.synced;
@@ -131,5 +160,29 @@ describe("y-websocket interop", () => {
     expect(a.provider.wsconnected).toBe(true);
     await core.store.deleteProject(projectId);
     await until(() => !a.provider.wsconnected);
+  });
+});
+
+describe("stampIp", () => {
+  const enc = (entries: [number, number, unknown][]) => {
+    const e = encoding.createEncoder();
+    encoding.writeVarUint(e, entries.length);
+    for (const [id, clock, st] of entries) { encoding.writeVarUint(e, id); encoding.writeVarUint(e, clock); encoding.writeVarString(e, JSON.stringify(st)); }
+    return encoding.toUint8Array(e);
+  };
+  const dec = (u: Uint8Array) => {
+    const d = decoding.createDecoder(u);
+    return Array.from({ length: decoding.readVarUint(d) }, () => [decoding.readVarUint(d), decoding.readVarUint(d), JSON.parse(decoding.readVarString(d))] as [number, number, unknown]);
+  };
+
+  test("overrides user.ip, passes removals and non-user states through, drops foreign client ids", () => {
+    const r = stampIp(enc([[1, 5, { user: { name: "a", ip: "9.9.9.9" }, file: "x" }], [2, 3, null], [3, 1, { cursor: 1 }], [4, 2, { user: { name: "b" } }]]), "10.0.0.1", (id) => id !== 4);
+    expect(dec(r.stamped)).toEqual([[1, 5, { user: { name: "a", ip: "10.0.0.1" }, file: "x" }], [2, 3, null], [3, 1, { cursor: 1 }]]);
+    expect(dec(r.echo!)).toEqual([[1, 6, { user: { name: "a", ip: "10.0.0.1" }, file: "x" }]]); // clock + 1 so the sender accepts it
+  });
+
+  test("no echo when already correct; unknown ip removes a spoofed value", () => {
+    expect(stampIp(enc([[1, 1, { user: { name: "a", ip: "10.0.0.1" } }]]), "10.0.0.1").echo).toBeNull();
+    expect(dec(stampIp(enc([[1, 1, { user: { name: "a", ip: "6.6.6.6" } }]]), undefined).stamped)).toEqual([[1, 1, { user: { name: "a" } }]]);
   });
 });

@@ -249,6 +249,17 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
     return new Response(res.body, { status: 200, headers });
   });
 
+  // content-addressed bytes of any asset the project or one of its versions references (version previews / diffs)
+  app.get(`${P}/blobs/:hash`, async (c) => {
+    const hash = c.req.param("hash");
+    const etag = `"${hash}"`;
+    const headers = new Headers({ "content-type": "application/octet-stream", etag, "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff" });
+    if (c.req.header("if-none-match")?.split(",").some((t) => t.trim() === etag)) return new Response(null, { status: 304, headers });
+    const body = await core.getBlobByHash(c.req.param("id"), hash);
+    if (!body) throw new NotFoundError("Blob not found");
+    return new Response(body, { status: 200, headers });
+  });
+
   // ---- versions
   app.get(`${P}/versions`, async (c) => {
     const kind = c.req.query("kind"); // optional filter, e.g. ?kind=agent for agent-session baselines

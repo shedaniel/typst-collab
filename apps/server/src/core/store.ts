@@ -4,7 +4,7 @@ import * as Y from "yjs";
 import {
   DEFAULT_MAIN_FILE, MAX_ASSET_BYTES, MAX_TEXT_BYTES, TEXT_EXTENSIONS, getAssets, getDirs, getFiles, getMainFile, getMeta, getThreads,
   guessMime, isTextPath, isTypstPath, normalizePath, readThread, resolveAnchor,
-  createThread as createThreadIn, addThreadMessage, setThreadResolved, acceptSuggestion as acceptSuggestionIn,
+  createThread as createThreadIn, addThreadMessage, setThreadResolved, acceptSuggestion as acceptSuggestionIn, captureThreadRanges, retargetThreads,
   type ActivityEvent, type AssetMeta, type ClientIdentity, type CommentThread, type ProjectSummary, type SuggestionPayload, type TemplateSummary,
   type ThreadKind, type TreeEntry, type Version, type VersionSummary,
 } from "@typst-collab/shared";
@@ -352,6 +352,8 @@ export class ProjectStoreImpl implements ProjectStore {
         pairs.push({ map: kind === "file" ? "files" : "assets", from: f, to: t });
       }
       for (const pr of pairs) normalizePath(pr.to); // validate lengths before mutating
+      const textMoves = new Map(pairs.filter((p) => p.map === "files").map((p) => [p.from, p.to]));
+      const threadRanges = captureThreadRanges(l.doc, textMoves.keys()); // comment anchors follow the file (see collab.ts)
       for (const pr of pairs) {
         if (pr.map === "files") {
           const src = files.get(pr.from);
@@ -367,6 +369,7 @@ export class ProjectStoreImpl implements ProjectStore {
           dirs.set(pr.to, true);
         }
       }
+      retargetThreads(l.doc, textMoves, threadRanges);
       const main = getMainFile(l.doc);
       if (main === f || main.startsWith(f + "/")) getMeta(l.doc).set("mainFile", t + main.slice(f.length));
       return kind;
@@ -451,6 +454,15 @@ export class ProjectStoreImpl implements ProjectStore {
     const p = normalizePath(path);
     const meta = this.with(projectId, (l) => getAssets(l.doc).get(p));
     return meta ? this.blobs.getBytes(blobKey(projectId, meta.hash)) : null;
+  }
+
+  /** Bytes of a blob by content hash, only if the live doc or a stored version of this project references it. */
+  async getBlobByHash(projectId: string, hash: string) {
+    if (!/^[0-9a-f]{64}$/.test(hash)) return null;
+    this.requireProject(projectId);
+    const live = this.with(projectId, (l) => [...getAssets(l.doc).values()].some((m) => m.hash === hash));
+    if (!live && !this.versions.referencedHashes(projectId).has(hash)) return null;
+    return this.blobs.get(blobKey(projectId, hash));
   }
 
   // --------------------------------------------------------------- versions

@@ -6,6 +6,7 @@ import { applyAwarenessUpdate, encodeAwarenessUpdate, removeAwarenessStates } fr
 import type { DocConn, DocManager, LoadedDoc } from "./docs";
 import type { ProjectsRepo } from "./repo";
 import { log } from "./log";
+import { ipFromRequest } from "./identity";
 import { upgradeWebSocket } from "./ws";
 
 // y-websocket message types
@@ -24,6 +25,41 @@ const awarenessMessage = (l: LoadedDoc, clients: number[]) => {
   return encoding.toUint8Array(e);
 };
 
+/**
+ * Force `state.user.ip` to the connection's real address in an awareness update (clients cannot be trusted to report it).
+ * Entries rejected by `accept` are dropped: y-websocket clients reflect every awareness update they receive back to the
+ * server, so a connection may only speak for client ids it owns (otherwise it would stamp *its* IP onto other people).
+ * `stamped` is applied/broadcast; `echo` (clock + 1, only when something was corrected) goes back to the sender, because a
+ * y-protocols client ignores updates for its own client id unless the clock is newer.
+ */
+export function stampIp(update: Uint8Array, ip: string | undefined, accept: (clientId: number) => boolean = () => true): { stamped: Uint8Array; echo: Uint8Array | null } {
+  const dec = decoding.createDecoder(update);
+  const entries: { id: number; clock: number; raw: string; fixed: string | null }[] = [];
+  for (let n = decoding.readVarUint(dec); n > 0; n--) {
+    const id = decoding.readVarUint(dec), clock = decoding.readVarUint(dec), raw = decoding.readVarString(dec);
+    if (!accept(id)) continue;
+    const state = JSON.parse(raw) as { user?: { ip?: string } } | null;
+    let fixed: string | null = null;
+    const user = state && typeof state === "object" ? state.user : undefined;
+    if (user && typeof user === "object" && !Array.isArray(user) && user.ip !== ip) {
+      if (ip === undefined) delete user.ip; else user.ip = ip;
+      fixed = JSON.stringify(state);
+    }
+    entries.push({ id, clock, raw, fixed });
+  }
+  const encode = (list: { id: number; clock: number; json: string }[]) => {
+    const e = encoding.createEncoder();
+    encoding.writeVarUint(e, list.length);
+    for (const x of list) { encoding.writeVarUint(e, x.id); encoding.writeVarUint(e, x.clock); encoding.writeVarString(e, x.json); }
+    return encoding.toUint8Array(e);
+  };
+  const corrected = entries.filter((x) => x.fixed !== null);
+  return {
+    stamped: encode(entries.map((x) => ({ id: x.id, clock: x.clock, json: x.fixed ?? x.raw }))),
+    echo: corrected.length ? encode(corrected.map((x) => ({ id: x.id, clock: x.clock + 1, json: x.fixed! }))) : null,
+  };
+}
+
 /** Install doc -> peers broadcast handlers once per loaded doc. */
 function bind(l: LoadedDoc) {
   if (l.bound) return;
@@ -39,7 +75,7 @@ function bind(l: LoadedDoc) {
       for (const id of removed) conn.controlled.delete(id);
     }
     const msg = awarenessMessage(l, [...added, ...updated, ...removed]);
-    for (const c of l.conns) c.send(msg);
+    for (const c of l.conns) if (c !== origin) c.send(msg); // the sender's own copy is handled in onMessage
   });
 }
 
@@ -54,6 +90,7 @@ export function yjsWsHandlers(docs: DocManager, repo: ProjectsRepo) {
     const projectId = c.req.param("projectId")!;
     let l: LoadedDoc | undefined;
     let conn: DocConn | undefined;
+    const ip = ipFromRequest(c.req.raw, (c.env as { server?: unknown } | undefined)?.server);
     return {
       onOpen(_evt, ws) {
         try {
@@ -86,9 +123,18 @@ export function yjsWsHandlers(docs: DocManager, repo: ProjectsRepo) {
               if (encoding.length(enc) > 1) conn.send(encoding.toUint8Array(enc));
               break;
             }
-            case MSG_AWARENESS:
-              applyAwarenessUpdate(l.awareness, decoding.readVarUint8Array(dec), conn);
+            case MSG_AWARENESS: {
+              const owned = conn.controlled;
+              const { stamped, echo } = stampIp(decoding.readVarUint8Array(dec), ip, (id) => owned.has(id) || !l!.awareness.getStates().has(id));
+              applyAwarenessUpdate(l.awareness, stamped, conn);
+              if (echo) {
+                const e = encoding.createEncoder();
+                encoding.writeVarUint(e, MSG_AWARENESS);
+                encoding.writeVarUint8Array(e, echo);
+                conn.send(encoding.toUint8Array(e));
+              }
               break;
+            }
             case MSG_QUERY_AWARENESS:
               conn.send(awarenessMessage(l, [...l.awareness.getStates().keys()]));
               break;

@@ -234,6 +234,31 @@ describe.skipIf(!haveTinymist)("tinymist bridge (real tinymist)", () => {
     }
   }, 60_000);
 
+  test("source <-> preview jumps use Typst's own mapping (headless preview task)", async () => {
+    const text = "#set page(width: 300pt, height: 200pt, margin: 20pt)\n= Hello world\n\nSome *bold* text here.\n\nAnother paragraph.\n";
+    const { client } = await open({ "main.typ": text });
+    try {
+      didOpen(client, "main.typ", text);
+      await client.diagnosticsFor("file:///project/main.typ", () => true).catch(() => []);
+      // cursor in line 5 ("Another paragraph.") -> a point on page 1 below the heading
+      const cur = await client.request("typstCollab/jumpFromCursor", { uri: "file:///project/main.typ", line: 5, character: 3 });
+      expect(cur.result.length).toBeGreaterThan(0);
+      const at = cur.result[0];
+      expect(at.page).toBe(1);
+      expect(at.y).toBeGreaterThan(40);
+      // clicking just above that baseline lands in the same line
+      const hit = await client.request("typstCollab/jumpFromClick", { page: 1, x: at.x + 8, y: at.y - 3 });
+      expect(hit.result).toMatchObject({ uri: "file:///project/main.typ", line: 5 });
+      // nothing there: null, quickly
+      const miss = await client.request("typstCollab/jumpFromClick", { page: 1, x: 290, y: 190 });
+      expect(miss.result).toBeNull();
+      expect(client.serverRequests.map((r) => r.method)).not.toContain("window/showDocument");
+      expect(client.notifications.map((n) => n.method)).not.toContain("tinymist/documentOutline");
+    } finally {
+      client.close();
+    }
+  }, 60_000);
+
   test("a crashing language server closes the socket with a reason", async () => {
     const before = tinymistPids();
     const { client } = await open({ "main.typ": "= x\n" });

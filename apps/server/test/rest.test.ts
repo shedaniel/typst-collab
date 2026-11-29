@@ -117,6 +117,22 @@ describe("assets", () => {
     expect(svg.status).toBe(200);
     expect((await call(`/api/projects/${p.id}/assets/logo.svg`)).headers.get("content-security-policy")).toContain("sandbox");
   });
+
+  test("blobs by hash: live or versioned only", async () => {
+    const p = await mk();
+    const other = await mk("Other");
+    const a = new Uint8Array([1, 2, 3, 4]);
+    const meta = await (await call(`/api/projects/${p.id}/assets/a.png`, { method: "PUT", headers: { ...headers, "content-type": "image/png" }, body: a })).json();
+    const live = await call(`/api/projects/${p.id}/blobs/${meta.hash}`);
+    expect(live.status).toBe(200);
+    expect(new Uint8Array(await live.arrayBuffer())).toEqual(a);
+    expect((await call(`/api/projects/${other.id}/blobs/${meta.hash}`)).status).toBe(404); // not referenced there
+    expect((await call(`/api/projects/${p.id}/blobs/not-a-hash`)).status).toBe(404);
+    await call(`/api/projects/${p.id}/versions`, jsonReq("POST", { label: "with a" }));
+    await call(`/api/projects/${p.id}/assets/a.png`, { method: "PUT", headers: { ...headers, "content-type": "image/png" }, body: new Uint8Array([9, 9]) });
+    const old = await call(`/api/projects/${p.id}/blobs/${meta.hash}`); // replaced live, still in the version
+    expect(new Uint8Array(await old.arrayBuffer())).toEqual(a);
+  });
 });
 
 describe("versions", () => {

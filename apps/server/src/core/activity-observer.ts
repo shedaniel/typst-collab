@@ -92,7 +92,7 @@ export function observeActivity(l: LoadedDoc, docs: DocManager, activity: Activi
           if (created.has(id)) continue;
           for (const item of ev.changes.added) {
             for (const msg of item.content.getContent() as ThreadMessage[]) {
-              if (msg?.text) out.push({ threadId: id, detail: `replied: “${clip(msg.text)}”`, actor: msg.author ?? origActor });
+              if (msg?.text && !msg.editedAt) out.push({ threadId: id, detail: `replied: “${clip(msg.text)}”`, actor: msg.author ?? origActor });
             }
           }
         }
