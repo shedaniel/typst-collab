@@ -44,6 +44,19 @@ RUN set -eu; \
     /out/typst --version; /out/tinymist --version | head -1
 
 # ---------------------------------------------------------------------------
+# Stage 1b: font pack (open-licence fonts; see FONTS-LICENSES.md). FONT_PACK=basic|full.
+#   scripts/fetch-fonts.sh builds this stage for local development (`--target fonts-export`).
+# ---------------------------------------------------------------------------
+FROM debian:trixie-slim AS fonts
+ARG FONT_PACK=basic
+COPY scripts/font-pack.sh scripts/fonts.sha256 /build/scripts/
+COPY FONTS-LICENSES.md /build/
+RUN bash /build/scripts/font-pack.sh /out/typst-collab "${FONT_PACK}"
+
+FROM scratch AS fonts-export
+COPY --from=fonts /out/typst-collab/ /
+
+# ---------------------------------------------------------------------------
 # Stage 2: workspace manifests only -> cache-friendly dependency layers
 # ---------------------------------------------------------------------------
 FROM oven/bun:${BUN_TAG} AS manifests
@@ -78,13 +91,15 @@ FROM oven/bun:${BUN_TAG}-slim AS runtime
 
 # Optional extra system fonts for server-side PDF export / tinymist, e.g.
 #   --build-arg EXTRA_FONT_PACKAGES="fonts-noto-cjk fonts-noto-color-emoji"
-# (typst embeds Libertinus Serif, New Computer Modern and DejaVu Sans Mono already.)
+# (on top of the font pack, see FONT_PACK; typst also embeds Libertinus Serif, New Computer Modern and DejaVu Sans Mono.)
 ARG EXTRA_FONT_PACKAGES=""
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tini ca-certificates ${EXTRA_FONT_PACKAGES} \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=tools /out/typst /out/tinymist /usr/local/bin/
+# Font pack (own layer: only rebuilt when the pack changes, not on code changes).
+COPY --from=fonts /out/typst-collab /usr/share/fonts/typst-collab
 
 ENV NODE_ENV=production \
     PORT=3000 \
@@ -93,10 +108,9 @@ ENV NODE_ENV=production \
     WEB_DIST_DIR=/app/apps/web/dist \
     TYPST_BIN=/usr/local/bin/typst \
     TINYMIST_BIN=/usr/local/bin/tinymist \
+    FONT_DIR=/usr/share/fonts/typst-collab \
     XDG_CACHE_HOME=/data/cache \
-    XDG_DATA_HOME=/data/share \
-    TYPST_PACKAGE_CACHE_PATH=/data/typst-packages \
-    TYPST_PACKAGE_PATH=/data/typst-local-packages
+    XDG_DATA_HOME=/data/share
 
 WORKDIR /app
 # Dependencies first (rarely change), then sources, then the built SPA.

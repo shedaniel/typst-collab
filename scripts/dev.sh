@@ -38,10 +38,14 @@ export S3_FORCE_PATH_STYLE=true
 export TYPST_BIN="$TOOLS_DIR/typst"
 export TINYMIST_BIN="$TOOLS_DIR/tinymist"
 ENV
+  [ -d "$TOOLS_DIR/fonts" ] && echo "export FONT_DIR=\"$TOOLS_DIR/fonts\""
+  return 0
 }
 
 up() {
   "$ROOT/scripts/fetch-tools.sh"
+  # font pack (docker build of the fonts stage; skipped with SKIP_FONTS=1)
+  [ "${SKIP_FONTS:-0}" = 1 ] || "$ROOT/scripts/fetch-fonts.sh"
   "${COMPOSE[@]}" up -d minio minio-init
   # wait for the one-shot bucket creation
   for _ in $(seq 1 60); do

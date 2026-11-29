@@ -21,6 +21,8 @@ services:
         - TYPST_VERSION
         - TINYMIST_VERSION
         - EXTRA_FONT_PACKAGES
+        # Preloaded font pack: basic (default) or full (all Noto scripts + complete CJK collections, +~250 MB).
+        - FONT_PACK
     image: typst-collab:local
     restart: unless-stopped
     ports:

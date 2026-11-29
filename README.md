@@ -16,7 +16,7 @@
 - **Live preview**: Typst compiled to WebAssembly in the browser (`@myriaddreamin/typst.ts`), incremental vector rendering, compile errors surfaced in place.
 - **Projects**: open project list, templates (article, report, CV, letter, slides, ...), ZIP import/export, PDF export, images / fonts / PDFs as assets stored in S3 (MinIO).
 - **Version history**: automatic and named snapshots, diff view, one-click restore.
-- **Packages**: `@preview` packages are proxied and cached by the server; custom fonts per project.
+- **Packages and fonts**: `@preview` packages are proxied and cached by the server. A preloaded [font pack](#fonts) (New Computer Modern Sans/Mono/Math, Libertinus, Inter, Noto incl. CJK and emoji, STIX Two, Source/Fira/IBM Plex families, ...) plus custom fonts per project.
 - **AI agents over MCP**: a Streamable-HTTP MCP endpoint (`/mcp`) to read and edit files, compile, and *see* rendered pages as images. Agent edits appear live to human collaborators.
 - **Single `docker compose up`**: app, MinIO and bucket bootstrap included. Multi-arch images (amd64 and arm64).
 
@@ -115,9 +115,11 @@ Everything is configured through environment variables; with Docker Compose put 
 | `S3_FORCE_PATH_STYLE` | `true` | Path-style addressing (required for MinIO) |
 | `PACKAGE_CACHE_DIR` | `/data/packages` | Cache of `@preview` package archives served to browsers |
 | `TYPST_VERSION` / `TINYMIST_VERSION` | `0.14.2` / `0.14.20` | **Build-time**: toolchain versions baked into the image. Defaults live in [`scripts/versions.env`](scripts/versions.env) |
-| `EXTRA_FONT_PACKAGES` | _(empty)_ | **Build-time**: extra apt font packages for server-side export, e.g. `fonts-noto-cjk fonts-noto-color-emoji` |
+| `FONT_PACK` | `basic` | **Build-time**: `basic` or `full`, see [Fonts](#fonts) |
+| `FONT_DIR` | `/usr/share/fonts/typst-collab` | Directory of the font pack (passed to `typst`/`tinymist` as `--font-path`, listed at `/api/fonts/default`). Set in the image; in development `<repo>/.tools/fonts` is used if it exists; empty disables the pack |
+| `EXTRA_FONT_PACKAGES` | _(empty)_ | **Build-time**: extra apt font packages installed as system fonts, e.g. `fonts-noto-cjk-extra` |
 
-Set inside the image (rarely changed): `PORT=3000`, `DATA_DIR=/data`, `WEB_DIST_DIR=/app/apps/web/dist`, `TYPST_BIN`, `TINYMIST_BIN`. The app image runs as a non-root user (`bun`), under `tini`, with a health check on `/api/health`.
+Set inside the image (rarely changed): `PORT=3000`, `DATA_DIR=/data`, `WEB_DIST_DIR=/app/apps/web/dist`, `FONT_DIR`, `TYPST_BIN`, `TINYMIST_BIN`. The app image runs as a non-root user (`bun`), under `tini`, with a health check on `/api/health`.
 
 Using an external S3 (AWS S3, Cloudflare R2, Garage, SeaweedFS, ...): set all `S3_*` variables in `.env`, create the bucket yourself, and start only the app: `docker compose up -d --build --no-deps app`.
 
@@ -141,6 +143,19 @@ MinIO stopped publishing community Docker images: `minio/minio` on Docker Hub an
 - The community console of recent MinIO releases is reduced to administration (users, buckets, settings) and has no object browser; use `mc` for browsing objects.
 
 Alternatives: set `MINIO_IMAGE` to your own mirror/build (`go build` from [github.com/minio/minio](https://github.com/minio/minio) at a release tag works; the `minio` service uses `entrypoint: minio` and mounts its volume at `/bitnami/minio/data`, adapt if your image differs), or use any other S3 server as described above.
+
+## Fonts
+
+The image ships a preloaded **font pack**, so documents using common families compile without `unknown font family` warnings, on the server (PDF export, MCP, language server) and in the browser preview. The fonts are fetched and checksum-verified while the image is built (they are not stored in git); licences are in [`FONTS-LICENSES.md`](FONTS-LICENSES.md) and in `/usr/share/fonts/typst-collab/licenses/`. Almost everything is SIL OFL 1.1 or the GUST Font License (Roboto: Apache 2.0).
+
+| Pack | Image growth | Contents |
+|---|---|---|
+| `basic` (default) | about 170 MB, about 400 files | **New Computer Modern** (Roman and Book 10/08, **Sans**, Mono, Math, Sans Math), Latin Modern (incl. Caps, Math), TeX Gyre (+ Math), Libertinus (Serif, Sans, Mono, Math), STIX Two (Text, Math), Inter, Noto Sans / Serif / Sans Mono / Math / Symbols / Color Emoji, Noto Sans CJK SC (Regular, Bold), Source Serif 4, Source Sans 3, Source Code Pro, JetBrains Mono, Fira Code, Fira Sans, EB Garamond, Cormorant Garamond, Lato, Roboto, Lora, Merriweather, IBM Plex Sans / Serif / Mono |
+| `full` | about 250 MB, about 680 files | everything in `basic`, plus all Noto scripts (Arabic, Devanagari, Thai, ...), Inter Display, and the complete Noto Sans / Serif CJK collections (SC, TC, JP, KR, HK; Regular and Bold) instead of the single SC OTF |
+
+Choose at build time: `FONT_PACK=full docker compose up -d --build` (or set `FONT_PACK=full` in `.env`). Only `.ttf`, `.otf` and `.ttc` are used (Typst does not read WOFF). Family names are the ones Typst uses (`font: "New Computer Modern Sans"`); the list is available at `GET /api/fonts/default` and the files at `/api/fonts/files/<file>`.
+
+Project fonts (the `fonts/` folder of a project) take precedence over the pack when family names collide. For local development run `scripts/fetch-fonts.sh [basic|full]` (needs Docker; installs into `.tools/fonts`, picked up automatically). The pack recipe is [`scripts/font-pack.sh`](scripts/font-pack.sh); checksums of the upstream downloads are in `scripts/fonts.sha256` (a rolling upstream such as CTAN can change; review the change, then re-run with `FONTS_UPDATE_SUMS=1` to refresh them).
 
 ## Connecting AI agents (MCP)
 
@@ -217,13 +232,14 @@ Requirements: [Bun](https://bun.sh) (1.3+), Docker (for MinIO).
 
 ```bash
 bun install
-scripts/dev.sh run      # starts MinIO (docker), fetches typst + tinymist into .tools/, runs `bun run dev`
+scripts/dev.sh run      # starts MinIO (docker), fetches typst + tinymist + the font pack into .tools/, runs `bun run dev`
 ```
 
 or step by step:
 
 ```bash
 scripts/fetch-tools.sh                          # typst + tinymist (pinned versions) -> .tools/
+scripts/fetch-fonts.sh                          # font pack (via docker) -> .tools/fonts   (FONT_PACK=full for the big one)
 scripts/dev.sh up                               # MinIO with the S3 API on localhost:9000 + bucket
 eval "$(scripts/dev.sh env)"                    # PATH, S3_*, TYPST_BIN, ...
 bun run dev                                     # server (watch) + web (vite)
@@ -254,14 +270,14 @@ typst-collab has **no authentication or authorization**. Everyone with network a
 - **`app` stays in "waiting" / MinIO errors**: check `docker compose logs minio minio-init`. If you changed `MINIO_ROOT_USER/PASSWORD` *after* the first start, the old credentials are stored in the `minio-data` volume: either change them back, or delete the volume (`docker compose down -v`, destroys data) / change the credentials with `mc admin user`.
 - **`access denied` / signature errors from the app**: `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` must match the MinIO root credentials (they default to them). Set `S3_FORCE_PATH_STYLE=true` for MinIO.
 - **Preview and exported PDF differ / "unknown function"**: the browser and the server run different Typst versions. Check `TYPST_VERSION` against [Typst version pinning](#typst-version-pinning).
-- **Missing glyphs (CJK, emoji) in PDF export**: the image only ships Typst's embedded fonts. Upload fonts into a project's `fonts/` folder (used by the preview and by the server), or build with `EXTRA_FONT_PACKAGES="fonts-noto-cjk fonts-noto-color-emoji"`.
+- **`unknown font family: ...`**: the family is not in the [font pack](#fonts) (check `GET /api/fonts/default`) nor in the project's `fonts/` folder. Upload the font files into the project's `fonts/` folder (used by the preview and by the server). Traditional Chinese / Japanese / Korean fonts are in the `full` pack (`FONT_PACK=full docker compose build app`); the `basic` pack has Noto Sans CJK SC (Regular + Bold) only.
 - **`@preview` packages fail to download**: the server (and `typst` / `tinymist`) fetch packages from `https://packages.typst.org` on first use, so the app container needs outbound HTTPS (configure the proxy for the container if needed: `HTTPS_PROXY` in `docker-compose.yml`).
 - **Air-gapped installs**: pre-seed the caches on a connected machine and copy them into the `app-data` volume:
   - browser-facing proxy cache `PACKAGE_CACHE_DIR` (`/data/packages`): files named `<name>-<version>.tar.gz` fetched from `https://packages.typst.org/preview/` plus `index.json`;
-  - server-side `typst` / `tinymist` cache `TYPST_PACKAGE_CACHE_PATH` (`/data/typst-packages`): the layout of `typst`'s own cache (`preview/<name>/<version>/...`; run `typst compile` on a connected machine and copy `~/.cache/typst/packages/`).
+  - server-side `typst` / `tinymist` cache `<PACKAGE_CACHE_DIR>/typst` (`/data/packages/typst`): the layout of `typst`'s own cache (`preview/<name>/<version>/...`; run `typst compile` on a connected machine and copy `~/.cache/typst/packages/`).
 
   ```bash
   docker run --rm -v typst-collab_app-data:/data -v "$PWD/seed":/seed alpine sh -c \
-    'mkdir -p /data/packages /data/typst-packages && cp -r /seed/packages/. /data/packages/ && cp -r /seed/typst-packages/. /data/typst-packages/ && chown -R 1000:1000 /data'
+    'mkdir -p /data/packages/typst && cp -r /seed/packages/. /data/packages/ && cp -r /seed/typst-packages/. /data/packages/typst/ && chown -R 1000:1000 /data'
   ```
 - **Logs**: `docker compose logs -f app`. Health: `curl http://localhost:3000/api/health`.
