@@ -1,0 +1,15 @@
+{
+  "name": "typst-collab",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "dev": "bun run --filter '@typst-collab/*' dev",
+    "dev:server": "bun run --cwd apps/server dev",
+    "dev:web": "bun run --cwd apps/web dev",
+    "build": "bun run --cwd apps/web build",
+    "typecheck": "bun run --filter '@typst-collab/*' typecheck",
+    "test": "bun run --filter '@typst-collab/*' test"
+  }
+}

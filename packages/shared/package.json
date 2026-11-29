@@ -1,0 +1,10 @@
+{
+  "name": "@typst-collab/shared",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc -p . --noEmit", "test": "bun test" },
+  "dependencies": { "yjs": "^13.6.27" },
+  "devDependencies": { "typescript": "^5.9.0", "@types/bun": "latest" }
+}

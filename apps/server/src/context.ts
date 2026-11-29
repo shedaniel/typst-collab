@@ -1,0 +1,118 @@
+/**
+ * CONTRACT between server modules. `core` (db, S3, Yjs, REST) implements these; `compile`, `mcp`, `lsp` consume them.
+ * Do not change signatures without updating docs/ARCHITECTURE.md and telling the other module owners.
+ */
+import type {
+  AssetMeta, ClientIdentity, ProjectSummary, TemplateSummary, TreeEntry, Version, VersionKind, VersionSummary,
+} from "@typst-collab/shared";
+
+export interface AppConfig {
+  port: number;                 // PORT, default 3000
+  dataDir: string;              // DATA_DIR, default ./data  (sqlite db, workspaces, package cache)
+  publicUrl: string | null;     // PUBLIC_URL, e.g. http://typst.lan:3000 – used to render MCP connect snippets
+  s3: { endpoint: string; region: string; bucket: string; accessKeyId: string; secretAccessKey: string; forcePathStyle: boolean };
+  typstBin: string;             // TYPST_BIN, default "typst"
+  tinymistBin: string;          // TINYMIST_BIN, default "tinymist"
+  packageCacheDir: string;      // PACKAGE_CACHE_DIR, default <dataDir>/packages
+  webDistDir: string | null;    // WEB_DIST_DIR – built SPA to serve (null in dev)
+}
+
+export type ChangeEvent =
+  | { kind: "text"; path: string; origin: "client" | "server" | "restore" }
+  | { kind: "asset"; path: string }
+  | { kind: "tree" }   // create/rename/delete of files or dirs, mainFile change
+  ;
+
+/** A project's materialized on-disk copy, kept in sync with the live Y.Doc while leased. */
+export interface WorkspaceLease {
+  /** Absolute directory: text files + assets (incl. fonts/) laid out exactly as in the project. */
+  dir: string;
+  /** Resolves once every pending change has been written to disk. */
+  flush(): Promise<void>;
+  release(): void;
+}
+
+export interface TextEdit {
+  /** Exact substring to find; must occur exactly once unless `replaceAll`. */
+  oldText: string;
+  newText: string;
+  replaceAll?: boolean;
+}
+
+export interface ProjectStore {
+  // ---- projects
+  listProjects(): Promise<ProjectSummary[]>;
+  getProject(id: string): Promise<ProjectSummary | null>;
+  createProject(input: { name: string; templateId?: string; creator?: ClientIdentity }): Promise<ProjectSummary>;
+  renameProject(id: string, name: string): Promise<ProjectSummary>;
+  deleteProject(id: string): Promise<void>;
+  listTemplates(): TemplateSummary[];
+
+  // ---- files (all go through the live Y.Doc so connected humans see changes instantly)
+  tree(projectId: string): Promise<TreeEntry[]>;
+  /** null if missing. Throws if path is an asset. */
+  readText(projectId: string, path: string): Promise<string | null>;
+  /** Create or replace. Applies a minimal diff to the Y.Text (preserves collaborators' cursors). */
+  writeText(projectId: string, path: string, content: string, actor?: ClientIdentity): Promise<void>;
+  /** Apply search/replace edits atomically; throws EditError if oldText not found / ambiguous. */
+  editText(projectId: string, path: string, edits: TextEdit[], actor?: ClientIdentity): Promise<string>;
+  createDir(projectId: string, path: string): Promise<void>;
+  /** Works for files, assets and directories (moves children). Throws if destination exists. */
+  move(projectId: string, from: string, to: string, actor?: ClientIdentity): Promise<void>;
+  /** Files, assets or directories (recursive). */
+  remove(projectId: string, path: string, actor?: ClientIdentity): Promise<void>;
+  setMainFile(projectId: string, path: string): Promise<void>;
+  readAll(projectId: string): Promise<{ mainFile: string; files: Record<string, string>; assets: Record<string, AssetMeta> }>;
+
+  // ---- assets (binary, S3-backed, content-addressed)
+  putAsset(projectId: string, path: string, data: Uint8Array, mime?: string, actor?: ClientIdentity): Promise<AssetMeta>;
+  getAsset(projectId: string, path: string): Promise<{ meta: AssetMeta; body: ReadableStream<Uint8Array>; } | null>;
+  getAssetBytes(projectId: string, path: string): Promise<Uint8Array | null>;
+
+  // ---- versions
+  listVersions(projectId: string): Promise<VersionSummary[]>;
+  getVersion(projectId: string, versionId: string): Promise<Version | null>;
+  createVersion(projectId: string, input: { label?: string; kind?: VersionKind; author?: ClientIdentity }): Promise<VersionSummary>;
+  restoreVersion(projectId: string, versionId: string, author?: ClientIdentity): Promise<void>;
+
+  // ---- sync + subscriptions
+  /** Lease the on-disk workspace (used by `typst` CLI and tinymist). */
+  acquireWorkspace(projectId: string): Promise<WorkspaceLease>;
+  /** Subscribe to changes (any origin). Returns unsubscribe. Keeps the doc loaded while subscribed. */
+  subscribe(projectId: string, listener: (e: ChangeEvent) => void): Promise<() => void>;
+  /**
+   * Show a transient collaborator in the project's awareness (e.g. an MCP agent that just edited).
+   * Entry disappears `ttlMs` after the last call. No-op if nobody is connected.
+   */
+  announcePresence(projectId: string, identity: ClientIdentity, opts?: { file?: string; ttlMs?: number }): void;
+}
+
+export interface CompileOptions {
+  format: "pdf" | "png" | "svg";
+  /** 1-based page numbers; default all (pdf ignores). */
+  pages?: number[];
+  ppi?: number; // png, default 144
+  /** override entry file */
+  main?: string;
+}
+export type CompileOutput =
+  | { result: import("@typst-collab/shared").CompileResult; files: undefined }
+  | { result: import("@typst-collab/shared").CompileResult; files: { name: string; mime: string; data: Uint8Array }[] };
+
+export interface CompileService {
+  compile(projectId: string, opts: CompileOptions): Promise<CompileOutput>;
+  /** Fast check: diagnostics only (no artifacts). */
+  check(projectId: string, main?: string): Promise<import("@typst-collab/shared").CompileResult>;
+}
+
+/** Everything modules get from the composition root (apps/server/src/index.ts). */
+export interface AppContext {
+  config: AppConfig;
+  store: ProjectStore;
+  compile: CompileService;
+  /** Resolve the caller identity: from request headers (X-Collab-Name/Icon/Color) + remote IP. */
+  identityFromRequest(req: Request, server?: unknown): ClientIdentity;
+}
+
+/** Each of these modules exports one function of this shape; composition root calls them. */
+export type Mount = (app: import("hono").Hono, ctx: AppContext) => void | Promise<void>;
