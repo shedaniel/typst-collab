@@ -30,7 +30,7 @@ export class CursorFollow {
 
   async run(): Promise<void> {
     const cur = useSourceCursor.getState();
-    if (!useUi.getState().followCursor || !cur.active || !cur.path || this.pv.userIsBusy) return;
+    if (!useUi.getState().followCursor || !cur.active || !cur.path || this.pv.userIsBusy || this.pv.holding) return;
     const seq = ++this.seq;
     let exact = true;
     let points = await pointsFor({ path: cur.path, line: cur.line, character: cur.character });
@@ -42,6 +42,6 @@ export class CursorFollow {
     const target = pickTarget(points, ctx, { exact, last: this.last, currentPage: this.pv.currentPage });
     if (!target || sameTarget(target, this.last)) return;
     this.last = target;
-    if (!this.pv.userIsBusy) this.pv.revealPoint(target, true);
+    if (!this.pv.userIsBusy && !this.pv.holding) this.pv.revealPoint(target, true);
   }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { EditorState, EditorSelection, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import * as Y from "yjs";
@@ -15,13 +15,46 @@ import { useEditorStatus } from "./status";
 import { useKeymap } from "~/lib/keymap";
 import { ySyncAnnotation } from "y-codemirror.next";
 import { emitSourceCursor } from "~/features/preview/sourceCursor";
+import { editorPositions, makeEditorPos, resolveEditorPos } from "./viewPositions";
 
 const undoManagers = new WeakMap<Y.Text, Y.UndoManager>();
 /** The editor's undo manager for a file (lets features group an edit into exactly one undo step). */
 export const undoManagerOf = (ytext: Y.Text) => undoManagers.get(ytext) ?? null;
-const viewStates = new Map<string, { anchor: number; head: number; scrollTop: number }>();
 let vimModule: Promise<Extension> | null = null;
 let consumedJump = 0;
+
+/** Where the viewport and the selection are right now, in a form that survives edits (see viewPositions.ts). */
+function captureView(view: EditorView, ytext: Y.Text) {
+  const st = view.scrollDOM.scrollTop, pad = view.documentPadding.top;
+  const h = st - pad;
+  const block = h <= 0 ? null : view.lineBlockAtHeight(h);
+  const sel = view.state.selection.main;
+  return makeEditorPos(ytext, { topIndex: block ? Math.min(block.from, ytext.length) : 0, dy: block ? h - block.top : h, anchor: Math.min(sel.anchor, ytext.length), head: Math.min(sel.head, ytext.length) });
+}
+
+/**
+ * Put the saved top line back, before the first paint and again as line heights settle (fonts, wrapping, measured heights).
+ * Anchored to a document position, not raw pixels. Any manual scroll or key press by the user ends it.
+ */
+function restoreScroll(view: EditorView, topIndex: number, dy: number): { cancel(): void; pending(): boolean } {
+  let live = true;
+  const apply = () => {
+    if (!live) return;
+    view.requestMeasure({
+      key: "restore-scroll",
+      read: (v) => v.lineBlockAt(Math.min(topIndex, v.state.doc.length)).top + v.documentPadding.top + dy,
+      write: (y, v) => { if (live) v.scrollDOM.scrollTop = Math.max(0, y); },
+    });
+  };
+  const stop = () => { live = false; };
+  for (const ev of ["wheel", "touchstart", "mousedown", "keydown"]) view.scrollDOM.addEventListener(ev, stop, { once: true, passive: true });
+  apply();
+  requestAnimationFrame(apply);
+  void document.fonts?.ready.then(apply);
+  const timers = [setTimeout(apply, 120), setTimeout(apply, 400), setTimeout(stop, 900)];
+  // while it is pending the view is not where the user left it yet: do not save over the position being restored
+  return { cancel: () => { live = false; timers.forEach(clearTimeout); }, pending: () => live };
+}
 
 const loadVim = () => (vimModule ??= import("@replit/codemirror-vim").then((m) => m.vim({ status: false })));
 
@@ -47,23 +80,27 @@ export function CodeEditor({ session, path, ytext, projectId }: Props) {
   const lspClient = useLsp((s) => s.client);
   const jump = useWorkspace((s) => s.jump);
   const keymapVersion = useKeymap((s) => s.version);
-  void projectId;
 
-  useEffect(() => {
+  // a layout effect: the saved position is applied before the first paint, so there is no flash of the top of the file
+  useLayoutEffect(() => {
     const prefs = useUi.getState();
     const lsp = useLsp.getState();
     const outlineTimer = { id: 0 };
     const onDoc = EditorView.updateListener.of((u) => {
+      if (u.selectionSet) remember();
       if ((u.selectionSet || u.docChanged) && u.transactions.some((tr) => !tr.annotation(ySyncAnnotation))) emitSourceCursor(u.view);
       if (!u.docChanged) return;
       if (u.transactions.some((t) => t.isUserEvent("input") || t.isUserEvent("delete"))) { useWorkspace.getState().pin(path); if (useWorkspace.getState().following != null) useWorkspace.getState().follow(null); }
       window.clearTimeout(outlineTimer.id);
       outlineTimer.id = window.setTimeout(() => void refreshOutline(u.view), 700);
     });
+    const saved = editorPositions.get(projectId, path);
+    const where = saved ? resolveEditorPos(saved, ytext) : null;
     const view = new EditorView({
       parent: host.current!,
       state: EditorState.create({
         doc: ytext.toString(),
+        selection: where ? EditorSelection.single(where.anchor, where.head) : undefined,
         extensions: [
           buildExtensions({
             path, ytext, awareness: session.awareness, undoManager: undoManagerFor(ytext),
@@ -75,17 +112,17 @@ export function CodeEditor({ session, path, ytext, projectId }: Props) {
       }),
     });
     viewRef.current = view;
-    const saved = viewStates.get(path);
-    if (saved) {
-      const len = view.state.doc.length;
-      view.dispatch({ selection: EditorSelection.single(Math.min(saved.anchor, len), Math.min(saved.head, len)) });
-      requestAnimationFrame(() => { view.scrollDOM.scrollTop = saved.scrollTop; onScroll(); });
-    }
+    const restoring = where && !jumpPending(path) ? restoreScroll(view, where.topIndex, where.dy) : null;
     const onScroll = () => {
       const st = view.scrollDOM.scrollTop;
       useEditorStatus.getState().set({ scrolled: st > 2, topLine: st <= 2 ? 1 : view.state.doc.lineAt(view.lineBlockAtHeight(Math.max(0, st - view.documentPadding.top)).from).number });
     };
-    view.scrollDOM.addEventListener("scroll", onScroll, { passive: true });
+    // Keep the latest position as it changes (one capture per frame): by the time an unmounting view's cleanup runs, React may
+    // already have detached it, and a detached scroller reads scrollTop 0.
+    let saveRaf = 0;
+    const remember = () => { if (saveRaf) return; saveRaf = requestAnimationFrame(() => { saveRaf = 0; if (view.dom.isConnected && !restoring?.pending()) editorPositions.set(projectId, path, captureView(view, ytext)); }); };
+    const onScrollSave = () => { onScroll(); remember(); };
+    view.scrollDOM.addEventListener("scroll", onScrollSave, { passive: true });
     onScroll(); // a new file starts unscrolled: clear whatever the previous one left behind
     // The pinned-heading bar can grow right after a keyboard move scrolled the caret up: nudge the caret out from under
     // it. Only after typing/navigation keys, never after a wheel or drag scroll (that would drag the user back).
@@ -107,15 +144,18 @@ export function CodeEditor({ session, path, ytext, projectId }: Props) {
 
     return () => {
       window.clearTimeout(outlineTimer.id);
-      view.scrollDOM.removeEventListener("scroll", onScroll);
+      const wasRestoring = !!restoring?.pending();
+      restoring?.cancel();
+      cancelAnimationFrame(saveRaf);
+      view.scrollDOM.removeEventListener("scroll", onScrollSave);
       unsubSticky();
       view.contentDOM.removeEventListener("keydown", onKey);
-      viewStates.set(path, { anchor: view.state.selection.main.anchor, head: view.state.selection.main.head, scrollTop: view.scrollDOM.scrollTop });
+      if (view.dom.isConnected && !wasRestoring) editorPositions.set(projectId, path, captureView(view, ytext)); // else the last capture stands
       if (editorBridge.view === view) editorBridge.attach(null, null);
       view.destroy();
       viewRef.current = null;
     };
-  }, [path, ytext, session, keymapVersion]);
+  }, [path, ytext, session, keymapVersion, projectId]);
 
   useEffect(() => { // preferences
     const view = viewRef.current;

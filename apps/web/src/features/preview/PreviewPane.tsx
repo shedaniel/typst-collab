@@ -25,6 +25,7 @@ import { Presentation } from "./present/Presentation";
 import { stepZoom } from "./zoom";
 import type { DocPoint } from "./mapping/lspJump";
 import { BootPanel } from "./BootPanel";
+import { previewProjectPositions, previewTabPositions, type PreviewPos } from "./previewPositions";
 import { collectDiagnostics, useBoot, useBootClock } from "./bootStore";
 import { summarize } from "./bootProgress";
 import { resetFontPack } from "~/features/fonts/fontPack";
@@ -82,14 +83,45 @@ export function PreviewPane({ session, projectId }: { session: CollabSession; pr
     const busy = () => { const ph = usePreview.getState().phase; return ph === "compiling" || ph === "booting"; };
     // source -> preview: wait for the render that reflects the edit, then (strictly) follow the caret
     const followNow = () => { if (busy()) { pending = true; return; } pending = false; void follower.run(); };
-    eng.onArtifact((data, action) => { void pv.update(data, action).then(() => { if (pending) followNow(); }); });
+    // Saved positions. The preview shows the whole document, so "where it was" is kept per editor tab (restored when that tab
+    // is shown again) and per project (restored when the project or the preview pane comes back). Restoring holds off
+    // follow-cursor / synced scroll for a moment, and never recompiles anything: it only scrolls (and zooms if the tab had another zoom).
+    let armed = false;
+    const restore = (pos: PreviewPos) => { useUi.getState().set("zoom", pos.zoom); useUi.getState().set("spread", pos.spread); pv.restoreViewport(pos); pv.hold(600); };
+    const saveProject = () => { if (!armed) return; const here = pv.viewport(); if (here) previewProjectPositions.set(projectId, "", here); };
+    // one capture per frame while scrolling: when the pane unmounts its DOM may already be detached (offsets read 0), so the
+    // last capture made while it was on screen is what stands
+    let saveTimer = 0;
+    const saveSoon = () => { if (saveTimer) return; saveTimer = requestAnimationFrame(() => { saveTimer = 0; if (scroller.current?.isConnected) saveProject(); }); };
+    scroller.current!.addEventListener("scroll", saveSoon, { passive: true });
+    eng.onArtifact((data, action) => {
+      void pv.update(data, action).then(() => {
+        if (!armed && pv.pageCount) {
+          armed = true;
+          const pos = previewProjectPositions.peek(projectId, "");
+          if (pos) restore(pos);
+        }
+        if (pending) followNow();
+      });
+    });
+    const unsubUi = useUi.subscribe((s, prev) => { if (s.zoom !== prev.zoom || s.spread !== prev.spread) saveSoon(); });
+    const unsubTabs = useWorkspace.subscribe((s, prev) => {
+      if (s.projectId !== projectId || s.active === prev.active || !armed) return;
+      const here = pv.viewport();
+      if (prev.active && here) previewTabPositions.set(projectId, prev.active, here); // the position this tab leaves behind
+      const next = s.active ? previewTabPositions.peek(projectId, s.active) : undefined;
+      if (next && pv.pageCount) restore(next); // a tab never visited leaves the preview where it is
+    });
     previewHandle.renderPng = (p) => pv.renderPng(p);
     previewHandle.present = () => setPresenting(usePreview.getState().page);
     if (usePreviewTools.getState().syncScroll) sync.current = new ScrollSync(pv, scroller.current!, probe);
     const unsub = useSourceCursor.subscribe(followNow);
     const unsubPhase = usePreview.subscribe((s, p) => { if (pending && p.phase !== s.phase && (s.phase === "idle" || s.phase === "failed")) setTimeout(followNow, 80); });
     return () => {
-      unsub(); unsubPhase();
+      unsub(); unsubPhase(); unsubTabs(); unsubUi();
+      cancelAnimationFrame(saveTimer);
+      scroller.current?.removeEventListener("scroll", saveSoon);
+      if (armed && scroller.current?.isConnected) { const here = pv.viewport(); if (here) { previewProjectPositions.set(projectId, "", here); const a = useWorkspace.getState().active; if (a) previewTabPositions.set(projectId, a, here); } }
       previewHandle.renderPng = null;
       previewHandle.present = null;
       sync.current?.destroy();

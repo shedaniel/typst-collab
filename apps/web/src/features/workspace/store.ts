@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { editorPositions } from "~/features/editor/viewPositions";
+import { previewTabPositions } from "~/features/preview/previewPositions";
 
 export interface JumpTarget {
   path: string;
@@ -111,16 +113,19 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     closeOthers(path) { commit({ tabs: [path], active: path }); },
     renamePath(from, to) {
       const map = (p: string) => (under(p, from) ? to + p.slice(from.length) : p);
-      const { tabs, active } = get();
+      const { tabs, active, projectId } = get();
+      if (projectId) { editorPositions.rename(projectId, from, to); previewTabPositions.rename(projectId, from, to); } // saved positions move with the file
       commit({ tabs: tabs.map(map), active: active ? map(active) : null });
     },
     removePath(path) {
-      const { tabs, active } = get();
+      const { tabs, active, projectId } = get();
+      if (projectId) { editorPositions.removeUnder(projectId, path); previewTabPositions.removeUnder(projectId, path); }
       const next = tabs.filter((t) => !under(t, path));
       commit({ tabs: next, active: active && under(active, path) ? next[next.length - 1] ?? null : active });
     },
     reconcile(existing) {
-      const { tabs, active } = get();
+      const { tabs, active, projectId } = get();
+      if (projectId) { const keep = (p: string) => existing.has(p); editorPositions.prune(projectId, keep); previewTabPositions.prune(projectId, keep); }
       const next = tabs.filter((t) => existing.has(t));
       if (next.length === tabs.length && (!active || existing.has(active))) return;
       commit({ tabs: next, active: active && existing.has(active) ? active : next[next.length - 1] ?? null });

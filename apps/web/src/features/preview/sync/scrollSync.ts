@@ -45,7 +45,7 @@ export class ScrollSync {
   }
 
   private onEditorScroll = () => {
-    if (performance.now() < this.quietEditorUntil) return;
+    if (performance.now() < this.quietEditorUntil || this.pv.holding) return;
     this.throttle("editor", () => this.editorToPreview());
   };
 
@@ -53,7 +53,7 @@ export class ScrollSync {
     if (this.timers[side]) return;
     this.timers[side] = window.setTimeout(async () => {
       this.timers[side] = 0;
-      if (this.busy[side]) return;
+      if (this.busy[side] || this.pv.holding) return;
       this.busy[side] = true;
       try { await fn(); } finally { this.busy[side] = false; }
     }, THROTTLE_MS);

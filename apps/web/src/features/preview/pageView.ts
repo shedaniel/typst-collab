@@ -1,3 +1,4 @@
+import { locateViewport, scrollTopFor, type PreviewPos } from "./previewPositions";
 import type { RenderSession, TypstRenderer } from "@myriaddreamin/typst.ts";
 import { drawPage, exclusive, openSession } from "./renderer";
 import { buildPageText, indexOfWord, norm, yAt, type PageText } from "./mapping/textMatch";
@@ -113,6 +114,7 @@ export class PageView {
   private textIndex = new Map<number, PageText>();
   private indexGen = -1;
   private lastUserInput = 0;
+  private holdUntil = 0;
   private hovering = false;
   private gestureBase = 1;
   private touch: { dist: number; zoom: number } | null = null;
@@ -194,6 +196,28 @@ export class PageView {
   get pxPerPt() { return this.scale; }
   /** The overlay layer of a page (absolute, inset 0, pointer-events none), for guides and rulers. */
   overlayOf(page: number): HTMLDivElement | null { return this.slots[page - 1]?.ov ?? null; }
+
+  /* ---- saved positions ---- */
+
+  /** Keep follow-cursor and synced scroll from moving the view for `ms` (a position was just restored); manual input ends it. */
+  hold(ms: number) { this.holdUntil = performance.now() + ms; }
+  get holding() { return performance.now() < this.holdUntil; }
+
+  private pageTops() { return this.slots.map((s) => s.el.offsetTop); }
+
+  /** Where the viewport is, as page + offset within the page (not raw pixels) plus zoom and spread. */
+  viewport(): PreviewPos | null {
+    const loc = locateViewport(this.scroller.scrollTop, this.pageTops(), this.scale, PAD);
+    return loc ? { ...loc, zoom: this.zoom, spread: this.spread } : null;
+  }
+
+  /** Put the viewport back: zoom and spread first (layout is synchronous), then the page offset. No recompile, no re-render of unchanged pages. */
+  restoreViewport(pos: PreviewPos) {
+    if (pos.spread !== this.spread) this.setSpread(pos.spread);
+    this.setZoom(pos.zoom);
+    const top = scrollTopFor(pos, this.pageTops(), this.scale);
+    if (top != null) this.scroller.scrollTo({ top, behavior: "instant" });
+  }
 
   goToPage(n: number, smooth = true) {
     const slot = this.slots[Math.max(0, Math.min(this.slots.length - 1, n - 1))];
@@ -450,7 +474,7 @@ export class PageView {
     };
   }
 
-  private markUserInput = () => { this.lastUserInput = performance.now(); };
+  private markUserInput = () => { this.lastUserInput = performance.now(); this.holdUntil = 0; }; // a manual scroll ends a restore's hold
   private onEnter = () => { this.hovering = true; };
   private onLeave = () => { this.hovering = false; };
 
