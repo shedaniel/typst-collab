@@ -85,7 +85,8 @@ export function AgentArt() {
 export function ExportArt() {
   return (
     <div className="art art--export" aria-hidden="true">
-      {["PDF/A", "PNG", "SVG", "ZIP"].map((l, i) => <span key={l} className={`art__chip${i === 0 ? " is-on" : ""}`}>{l}</span>)}
+      {["PDF/A", "PDF/UA", "PNG", "SVG", "ZIP"].map((l, i) => <span key={l} className={`art__chip${i === 0 ? " is-on" : ""}`}>{l}</span>)}
+      <span className="art__range">pages 2-5, 8</span>
     </div>
   );
 }
@@ -104,7 +105,7 @@ export function WritingArt() {
   return (
     <div className="art art--writing" aria-hidden="true">
       <p className="art__prose">A <span className="art__squiggle">recieved</span> draft, <span className="art__mark">commented</span>.</p>
-      <div className="art__meta"><span className="art__chip">1,240 words</span><span className="art__bubble">Tighten this?</span></div>
+      <div className="art__meta"><span className="art__chip">1,240 words</span><span className="art__share" aria-hidden="true"><i style={{ flexGrow: 5, background: you.color }} /><i style={{ flexGrow: 3, background: ada.color }} /><i style={{ flexGrow: 2, background: bot.color }} /></span></div>
     </div>
   );
 }
@@ -200,7 +201,8 @@ export function PackagesArt() {
 export function ToolsArt() {
   return (
     <div className="art art--tools" aria-hidden="true">
-      {["read_file", "edit_file", "compile", "render_page"].map((t) => <code key={t} className="art__tool-name">{t}</code>)}
+      {["read_file", "replace_lines", "compile", "render_page", "locate", "add_comment"].map((t) => <code key={t} className="art__tool-name">{t}</code>)}
+      <small className="art__count">37 tools</small>
     </div>
   );
 }
@@ -220,6 +222,7 @@ export function ComposeArt() {
       <div className="art__svc"><b>app</b><small>bun + tinymist</small></div>
       <span className="art__join" />
       <div className="art__svc"><b>minio</b><small>S3 storage</small></div>
+      <span className="art__coolify">Coolify-ready</span>
     </div>
   );
 }
@@ -228,6 +231,163 @@ export function PrivateArt() {
   return (
     <div className="art art--private" aria-hidden="true">
       <div className="art__net"><b>your network</b><div className="art__people-row"><Avatar identity={you} size={20} /><Avatar identity={ada} size={20} /><Avatar identity={kai} size={20} /></div><small>no accounts · no outside calls</small></div>
+    </div>
+  );
+}
+
+/* ---- added with the later features ---- */
+
+export function MathArt() {
+  return (
+    <div className="art art--math" aria-hidden="true">
+      <div className="art__symgrid">{["α", "β", "Σ", "∫", "≤", "→", "∞", "∂"].map((s) => <i key={s}>{s}</i>)}</div>
+      <div className="art__eq"><code className="art__code">$ sum_(i=1)^n i $</code><b>Σᵢ i</b><small>{"from LaTeX: \\sum_i i"}</small></div>
+    </div>
+  );
+}
+
+export function PasteArt() {
+  return (
+    <div className="art art--paste" aria-hidden="true">
+      <div className="art__srcs">{["HTML", "Markdown", "Cells"].map((s) => <span key={s} className="art__chip">{s}</span>)}</div>
+      <span className="art__arrow">→</span>
+      <div className="art__codebox"><code>= Results</code><code>- first item</code><code>*bold* and _it_</code></div>
+    </div>
+  );
+}
+
+export function BibArt() {
+  return (
+    <div className="art art--bib" aria-hidden="true">
+      <div className="art__addbar"><span>10.1145/3292500.3330701</span><b>Add</b></div>
+      {[["Vaswani et al. (2017)", "cited 3x"], ["Knuth (1984)", "cited 1x"]].map(([t, c], i) => (
+        <div key={t} className={`art__ref${i === 0 ? " is-on" : ""}`}><span>{t}</span><small>{c}</small></div>
+      ))}
+    </div>
+  );
+}
+
+export function StructureArt() {
+  return (
+    <div className="art art--structure" aria-hidden="true">
+      {[[0, "Introduction"], [1, "Background"], [1, "Method"], [0, "Results"]].map(([d, t], i) => (
+        <div key={t as string} style={{ display: "contents" }}>
+          <div className={`art__node${i === 2 ? " is-lift" : ""}`} style={{ marginLeft: (d as number) * 14 }}><i className="art__grip" /><span>{t as string}</span></div>
+          {i === 2 && <span className="art__drop-line" />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function FindArt() {
+  return (
+    <div className="art art--find" aria-hidden="true">
+      <div className="art__findbar"><span className="art__field">the<em className="art__toggles"><u className="is-on">Aa</u><u>ab</u><u>.*</u></em></span><small>3 of 12</small></div>
+      <div className="art__findbar"><span className="art__field art__field--rep">THE</span><b className="art__btn">Replace</b></div>
+      <p className="art__prose art__prose--sm">…and <span className="art__mark art__mark--on">the</span> answers of <span className="art__mark">the</span> study</p>
+    </div>
+  );
+}
+
+export function CommentsArt() {
+  return (
+    <div className="art art--comments" aria-hidden="true">
+      <p className="art__prose art__prose--sm">We <span className="art__mark">recieved</span> the results.</p>
+      <div className="art__thread"><Avatar identity={ada} size={18} /><span className="art__who"><b>Ada</b><small>Suggest: received</small></span><b className="art__btn art__btn--on">Accept</b></div>
+      <span className="art__pin" />
+    </div>
+  );
+}
+
+export function AuthorshipArt() {
+  return (
+    <div className="art art--authors" aria-hidden="true">
+      {[[you.color, 70], [ada.color, 52], [bot.color, 64]].map(([c, w], i) => <div key={i} className="art__tint" style={{ ["--ac" as string]: c as string }}><i style={{ width: `${w}%` }} /></div>)}
+      <div className="art__legend"><span><i style={{ background: you.color }} />You</span><span><i style={{ background: ada.color }} />Ada</span><span><i className="is-bot" style={{ background: bot.color }} />claude-code</span></div>
+    </div>
+  );
+}
+
+export function ActivityArt() {
+  return (
+    <div className="art art--activity" aria-hidden="true">
+      {([[ada, "edited main.typ", "2m"], [bot, "agent session, 3 files", "9m"], [kai, "restored a version", "1h"]] as const).map(([id, t, w]) => (
+        <div key={t} className="art__event"><Avatar identity={id} size={18} /><span>{t}</span><small>{w}</small></div>
+      ))}
+    </div>
+  );
+}
+
+export function VersionsDiffArt() {
+  return (
+    <div className="art art--diff" aria-hidden="true">
+      <div className="art__col"><small>Text</small><i className="art__row" /><i className="art__row art__row--del" /><i className="art__row art__row--add" /></div>
+      <div className="art__col art__col--pages"><small>Pages</small><div className="art__pgs"><span className="art__pg"><i /></span><span className="art__pg is-changed"><i /></span></div></div>
+    </div>
+  );
+}
+
+export function SourceArt() {
+  return (
+    <div className="art art--source" aria-hidden="true">
+      <div className="art__page art__page--fill"><b className="art__h" /><Lines widths={[100, 90, 96]} /><span className="art__target" /><Lines widths={[84, 60]} /></div>
+      <div className="art__mapped"><code className="art__code">main.typ:42</code><small>click a line, land on its source</small></div>
+    </div>
+  );
+}
+
+export function PageToolsArt() {
+  return (
+    <div className="art art--ptools" aria-hidden="true">
+      <div className="art__thumbs">{[0, 1, 2].map((i) => <span key={i} className={`art__thumb${i === 1 ? " is-on" : ""}`} />)}</div>
+      <div className="art__page art__page--fill art__page--guides"><span className="art__ruler" /><b className="art__h" /><Lines widths={[100, 94, 98, 60]} /></div>
+    </div>
+  );
+}
+
+export function SnapshotArt() {
+  return (
+    <div className="art art--snap" aria-hidden="true">
+      {[["Before claude-code", true, "9:41"], ["Named: draft 2", false, "9:12"], ["Auto-saved", false, "8:50"]].map(([t, bot_, w]) => (
+        <div key={t as string} className={`art__ver${bot_ ? " is-on" : ""}`}>{bot_ ? <Avatar identity={bot} size={16} /> : <i className="art__dot" />}<span>{t as string}</span><small>{w as string}</small></div>
+      ))}
+    </div>
+  );
+}
+
+export function ReviewArt() {
+  return (
+    <div className="art art--review" aria-hidden="true">
+      {["Intro.typ  +4 -1", "Method.typ  +12 -3"].map((t, i) => (
+        <div key={t} className="art__hunk"><span><i className="art__row art__row--del art__row--short" /><i className="art__row art__row--add" /></span><small>{t}</small><b className={`art__btn${i === 0 ? " art__btn--on" : ""}`}>Revert</b></div>
+      ))}
+    </div>
+  );
+}
+
+export function AgentAuthorsArt() {
+  return (
+    <div className="art art--agentau" aria-hidden="true">
+      {[["claude-code", "#0d9488", 62], ["codex", "#7c3aed", 38]].map(([n, c, p]) => (
+        <div key={n as string} className="art__au"><Avatar identity={{ name: n as string, icon: "robot", color: c as string }} size={18} /><span>{n as string}<em>agent</em></span><i style={{ width: `${p}%`, background: c as string }} /><small>{p as number}%</small></div>
+      ))}
+    </div>
+  );
+}
+
+export function TailnetArt() {
+  return (
+    <div className="art art--tailnet" aria-hidden="true">
+      <div className="art__net"><b>tailnet only</b><div className="art__devices">{["laptop", "phone", "agent"].map((d) => <span key={d} className="art__device">{d}</span>)}</div><small>no published ports</small></div>
+    </div>
+  );
+}
+
+export function UpdateArt() {
+  return (
+    <div className="art art--update" aria-hidden="true">
+      <div className="art__toast"><span className="art__spin" /><span className="art__who"><b>A new version is available</b><small>Reload to update.</small></span><span className="art__later">Later</span><b className="art__btn art__btn--on">Reload</b></div>
     </div>
   );
 }
