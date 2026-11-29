@@ -81,3 +81,4 @@
 .wc-split .wc-bar { height: 6px; border-radius: 3px; }
 .wc-split__text { margin: 0; font-size: 11.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wc-split--empty { font-size: 11.5px; color: var(--ink-3); }
+.wc-au__owner { margin-left: 4px; color: var(--ink-3); font-size: 11.5px; font-weight: 400; white-space: nowrap; }

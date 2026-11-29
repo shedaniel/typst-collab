@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Navigate, useParams } from "react-router-dom";
-import { Ban, Check, Copy, KeyRound, MonitorSmartphone, MoreHorizontal, ShieldCheck, ShieldOff, Trash2, UserPlus } from "lucide-react";
+import { Ban, Check, Copy, HardDrive, KeyRound, MonitorSmartphone, RefreshCw, MoreHorizontal, ShieldCheck, ShieldOff, Trash2, UserPlus } from "lucide-react";
 import type { AdminUser } from "@typst-collab/shared";
 import { NotFound } from "~/app/NotFound";
 import { Avatar } from "~/ui/Avatar";
@@ -9,13 +9,17 @@ import { Menu, useMenu, type MenuItem } from "~/ui/Menu";
 import { toast } from "~/lib/toasts";
 import { errorMessage } from "~/lib/api";
 import { isAdmin, useAuth } from "~/lib/auth";
-import { relativeTime } from "~/lib/time";
+import { formatBytes, relativeTime } from "~/lib/time";
 import { AppBar, ADMIN_SECTIONS } from "./AppBar";
 import { InstanceRoleChip } from "./RoleChip";
 import { adminApi } from "./authApi";
 import { InvitesPanel } from "./AdminInvites";
 import { SettingsPanel } from "./AdminSettings";
+import { AuditPanel } from "./AdminAudit";
+import { ProjectsPanel } from "./AdminProjects";
 import { UserSessionsDialog } from "./UserSessionsDialog";
+import { QuotaDialog } from "./QuotaDialog";
+import { UsageMeter } from "./UsageMeter";
 import "./auth.css";
 
 /** A one-time secret. It lives in this component's state only: never a store, a toast, a log or a URL. */
@@ -94,11 +98,12 @@ function DeleteDialog({ user, users, onClose, onDone }: { user: AdminUser | null
   );
 }
 
-function RowMenu({ user, self, onAction }: { user: AdminUser; self: boolean; onAction(kind: "toggle" | "role" | "reset" | "delete" | "sessions"): void }) {
+function RowMenu({ user, self, onAction }: { user: AdminUser; self: boolean; onAction(kind: "toggle" | "role" | "reset" | "delete" | "sessions" | "limits"): void }) {
   const m = useMenu();
   const items: MenuItem[] = [
     { id: "role", label: user.role === "admin" ? "Make a regular user" : "Make an admin", icon: user.role === "admin" ? <ShieldOff size={14} /> : <ShieldCheck size={14} />, disabled: self, onSelect: () => onAction("role") },
     { id: "toggle", label: user.disabled ? "Enable account" : "Disable account", icon: <Ban size={14} />, disabled: self, onSelect: () => onAction("toggle") },
+    { id: "limits", label: "Storage limits…", icon: <HardDrive size={14} />, onSelect: () => onAction("limits") },
     { id: "sessions", label: "Sessions…", icon: <MonitorSmartphone size={14} />, onSelect: () => onAction("sessions") },
     { id: "reset", label: "Reset password…", icon: <KeyRound size={14} />, onSelect: () => onAction("reset") },
     { separator: true },
@@ -117,6 +122,16 @@ function UsersPanel() {
   const [deleting, setDeleting] = useState<AdminUser | null>(null);
   const [resetting, setResetting] = useState<AdminUser | null>(null);
   const [sessionsOf, setSessionsOf] = useState<AdminUser | null>(null);
+  const [limitsOf, setLimitsOf] = useState<AdminUser | null>(null);
+  const [defaults, setDefaults] = useState<{ storageMb: number; projects: number } | null>(null);
+  const [recounting, setRecounting] = useState(false);
+  useEffect(() => { adminApi.settings().then((s) => setDefaults({ storageMb: s.defaultUserStorageMb, projects: s.defaultUserMaxProjects }), () => undefined); }, []);
+  const recount = async () => {
+    setRecounting(true);
+    try { const r = await adminApi.recomputeUsage(); toast.success("Recounting storage", `${r.scheduled ?? "All"} projects, one after another in the background. Reload in a minute.`); window.setTimeout(load, 4000); }
+    catch (e) { toast.error("Couldn’t start the recount", errorMessage(e)); }
+    finally { setRecounting(false); }
+  };
   const searchRef = useRef<HTMLInputElement>(null);
   const load = useCallback(() => { adminApi.users().then(setUsers, (e) => setError(errorMessage(e))); }, []);
   useEffect(load, [load]);
@@ -125,11 +140,12 @@ function UsersPanel() {
   const patch = async (u: AdminUser, p: Parameters<typeof adminApi.updateUser>[1], ok: string) => {
     try { await adminApi.updateUser(u.id, p); toast.success(ok); load(); } catch (e) { toast.error("Couldn’t update the user", errorMessage(e)); }
   };
-  const act = (u: AdminUser, kind: "toggle" | "role" | "reset" | "delete" | "sessions") => {
+  const act = (u: AdminUser, kind: "toggle" | "role" | "reset" | "delete" | "sessions" | "limits") => {
     if (kind === "toggle") void patch(u, { disabled: !u.disabled }, u.disabled ? `${u.username} can sign in again` : `${u.username} was disabled and signed out`);
     else if (kind === "role") void patch(u, { role: u.role === "admin" ? "user" : "admin" }, `${u.username} is now ${u.role === "admin" ? "a regular user" : "an admin"}`);
     else if (kind === "reset") setResetting(u);
     else if (kind === "sessions") setSessionsOf(u);
+    else if (kind === "limits") setLimitsOf(u);
     else setDeleting(u);
   };
   const doReset = async () => {
@@ -144,21 +160,23 @@ function UsersPanel() {
       <div className="adm__tools">
         <input ref={searchRef} className="input adm__search" type="search" placeholder="Search users" aria-label="Search users" value={q} onChange={(e) => setQ(e.target.value)} />
         <span className="acct__note tnum">{users ? `${shown.length} of ${users.length}` : ""}</span>
-        <button type="button" className="btn btn--primary" style={{ marginLeft: "auto" }} onClick={() => setCreating(true)}><UserPlus size={14} />New user</button>
+        <button type="button" className="btn" style={{ marginLeft: "auto" }} onClick={() => void recount()} disabled={recounting} title="Recount every project’s storage (it also runs hourly)"><RefreshCw size={14} />Recount storage</button>
+        <button type="button" className="btn btn--primary" onClick={() => setCreating(true)}><UserPlus size={14} />New user</button>
       </div>
       {error && <p className="field__error" role="alert">{error}</p>}
       <div className="adm__wrap">
         <table className="adm__table">
-          <thead><tr><th scope="col">User</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col" className="adm__num">Projects</th><th scope="col">Last sign-in</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
+          <thead><tr><th scope="col">User</th><th scope="col">Role</th><th scope="col">Status</th><th scope="col">Storage</th><th scope="col" className="adm__num">Projects</th><th scope="col">Last sign-in</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
           <tbody>
-            {!users && !error && <tr><td colSpan={6} className="acct__note">Loading…</td></tr>}
-            {users && shown.length === 0 && <tr><td colSpan={6} className="acct__note">No users match “{q}”.</td></tr>}
+            {!users && !error && <tr><td colSpan={7} className="acct__note">Loading…</td></tr>}
+            {users && shown.length === 0 && <tr><td colSpan={7} className="acct__note">No users match “{q}”.</td></tr>}
             {shown.map((u) => (
               <tr key={u.id} className={u.disabled ? "is-off" : ""}>
                 <td><div className="adm__user"><Avatar identity={{ name: u.displayName, icon: u.icon, color: u.color }} size={28} live /><div style={{ minWidth: 0 }}><b>{u.displayName}{u.id === me?.id && " (you)"}</b><small>@{u.username}</small></div></div></td>
                 <td><InstanceRoleChip role={u.role} /></td>
                 <td>{u.disabled ? <InstanceRoleChip role={u.role} disabled /> : u.mustChangePassword ? <span className="rolechip rolechip--commenter">Must change password</span> : <span className="rolechip rolechip--editor">Active</span>}</td>
-                <td className="adm__num">{u.projectCount}</td>
+                <td style={{ minWidth: 150 }}>{u.role === "admin" ? <span className="acct__note tnum">{formatBytes(u.usedBytes)}, not limited</span> : <UsageMeter used={u.usedBytes} limit={u.effectiveStorageBytes} label={`Storage of ${u.username}`} compact />}</td>
+                <td className="adm__num">{u.projectCount}{u.effectiveMaxProjects ? ` / ${u.effectiveMaxProjects}` : ""}</td>
                 <td>{u.lastLoginAt ? relativeTime(u.lastLoginAt) : "Never"}</td>
                 <td style={{ textAlign: "right" }}><RowMenu user={u} self={u.id === me?.id} onAction={(k) => act(u, k)} /></td>
               </tr>
@@ -167,6 +185,7 @@ function UsersPanel() {
         </table>
       </div>
       <CreateDialog open={creating} onClose={() => setCreating(false)} onCreated={(u, tmp) => { setCreating(false); load(); toast.success(`Created ${u.username}`); if (tmp) setSecret({ username: u.username, password: tmp, why: "They must change it when they first sign in." }); }} />
+      <QuotaDialog user={limitsOf} defaults={defaults} onClose={() => setLimitsOf(null)} onSaved={() => { setLimitsOf(null); load(); }} />
       <UserSessionsDialog user={sessionsOf} onClose={() => setSessionsOf(null)} onChanged={load} />
       <TempPasswordDialog secret={secret} onClose={() => setSecret(null)} />
       <DeleteDialog user={deleting} users={users ?? []} onClose={() => setDeleting(null)} onDone={() => { setDeleting(null); load(); }} />
@@ -189,7 +208,7 @@ export function AdminPage() {
   return (
     <div className="acct">
       <AppBar area="admin" />
-      <main className="acct__main">{section === "invites" ? <InvitesPanel /> : section === "settings" ? <SettingsPanel /> : <UsersPanel />}</main>
+      <main className="acct__main">{section === "invites" ? <InvitesPanel /> : section === "settings" ? <SettingsPanel /> : section === "projects" ? <ProjectsPanel /> : section === "audit" ? <AuditPanel /> : <UsersPanel />}</main>
     </div>
   );
 }

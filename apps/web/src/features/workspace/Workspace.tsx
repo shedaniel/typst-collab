@@ -15,6 +15,8 @@ import { DowngradeBanner, useWorkspaceAccess } from "~/features/auth/WorkspaceAc
 import { useAccess } from "~/features/auth/access";
 import { AccessEnded } from "~/features/auth/AccessScreens";
 import { useAuth } from "~/lib/auth";
+import { StorageBanner, useProjectStorage } from "~/features/auth/StorageBanner";
+import { watchTyping } from "~/features/auth/typedStash";
 import { startSharesModel } from "~/features/wordcount/sharesModel";
 import { refreshMissingFromServer, useMissingAssets } from "~/features/assets/missing";
 import { startWordCountModel } from "~/features/wordcount/model";
@@ -104,17 +106,19 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
 
   usePresenceSync(session);
   useWorkspaceAccess(session);
+  useProjectStorage(project.id);
   const lost = useAccess((s) => s.lost);
   const endedGuest = useAuth((s) => s.ended);
   useEffect(() => { if (narrow) setDrawer(false); }, [active, narrow]); // opening a file closes the drawer
   useEffect(() => startWordCountModel(session), [session]);
+  useEffect(() => watchTyping(session.doc), [session]);
   useEffect(() => startSharesModel(session), [session]);
   // Everything autosaves through Yjs, so the only thing worth a warning is edits that never reached the server.
   useEffect(() => {
     let unsynced = false;
     const onUpdate = (_u: Uint8Array, origin: unknown) => { if (origin !== session.provider && session.connection !== "connected") unsynced = true; };
     const onSync = (synced: boolean) => { if (synced) unsynced = false; };
-    const onUnload = (e: BeforeUnloadEvent) => { if (unsynced && session.connection !== "connected") { e.preventDefault(); e.returnValue = ""; } };
+    const onUnload = (e: BeforeUnloadEvent) => { if ((unsynced && session.connection !== "connected")) { e.preventDefault(); e.returnValue = ""; } };
     session.doc.on("update", onUpdate);
     session.provider.on("sync", onSync);
     window.addEventListener("beforeunload", onUnload);
@@ -198,6 +202,7 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
             <div className="ws__editor">
               <ConnectionBanner session={session} />
               <DowngradeBanner />
+              <StorageBanner projectId={project.id} projectName={project.name} />
               <FollowBanner people={people} />
               <div className="ws__editor-main">
                 <ErrorBoundary scope="The editor">

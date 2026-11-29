@@ -53,7 +53,7 @@ export class LspConnection {
     this.ws = null;
     this.client.disconnect();
     useProblems.getState().clearLsp(this.projectId);
-    useLsp.getState().set({ status: "idle", client: null, outline: [], serverName: null });
+    useLsp.getState().set({ status: "idle", capped: false, client: null, outline: [], serverName: null });
   }
 
   private setStatus(status: "connecting" | "ready" | "reconnecting" | "unavailable") {
@@ -82,6 +82,7 @@ export class LspConnection {
           if (this.ws !== ws) return;
           this.attempt = 0;
           this.everReady = true;
+          useLsp.getState().set({ capped: false });
           useLsp.getState().set({ serverName: this.client.serverCapabilities ? "tinymist" : null });
           this.setStatus("ready");
         },
@@ -89,14 +90,16 @@ export class LspConnection {
       );
     };
 
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       if (this.ws !== ws) return;
+      // 4429: the account has as many language-server sessions as the server allows. Say so and try again late, not in a tight loop.
+      if (ev.code === 4429) { useLsp.getState().set({ capped: true }); this.attempt = Math.max(this.attempt, BACKOFF.length); }
       this.ws = null;
       if (opened) this.client.disconnect();
       useProblems.getState().clearLsp(this.projectId);
       if (this.stopped) return;
-      const delay = BACKOFF[Math.min(this.attempt++, BACKOFF.length - 1)]!;
-      this.setStatus(this.everReady ? "reconnecting" : this.attempt >= 3 ? "unavailable" : "connecting");
+      const delay = ev.code === 4429 ? 30_000 : BACKOFF[Math.min(this.attempt++, BACKOFF.length - 1)]!;
+      this.setStatus(ev.code === 4429 ? "unavailable" : this.everReady ? "reconnecting" : this.attempt >= 3 ? "unavailable" : "connecting");
       this.timer = window.setTimeout(() => this.open(), delay);
     };
     ws.onerror = () => ws.close();

@@ -18,6 +18,7 @@ const LSP_LABEL: Record<LspStatus, string> = {
 export function StatusBar() {
   const { line, column, selected, vimMode } = useEditorStatus();
   const lsp = useLsp((s) => s.status);
+  const capped = useLsp((s) => s.capped);
   const diagnostics = useDiagnostics();
   const errors = diagnostics.filter((d) => d.severity === "error").length;
   const warnings = diagnostics.length - errors;
@@ -34,10 +35,10 @@ export function StatusBar() {
         </button>
         </Tip>
         <SpellMenu />
-        <Tip label={LSP_LABEL[lsp]} side="top">
-          <span className={`sb-lsp sb-lsp--${lsp}`} role="status" aria-label={LSP_LABEL[lsp]}>
+        <Tip label={capped ? "Too many editor sessions: close a tab" : LSP_LABEL[lsp]} desc={capped ? "Your account has as many language-server sessions as the server allows. Editing continues in basic mode; it retries on its own." : undefined} side="top">
+          <span className={`sb-lsp sb-lsp--${lsp}`} role="status" aria-label={capped ? "Too many editor sessions: close a tab" : LSP_LABEL[lsp]}>
             <span className="sb-lsp__dot" />
-            <span className="sb-lsp__text">{lsp === "ready" ? "tinymist" : lsp === "unavailable" || lsp === "idle" ? "basic mode" : "tinymist…"}</span>
+            <span className="sb-lsp__text">{capped ? "too many tabs" : lsp === "ready" ? "tinymist" : lsp === "unavailable" || lsp === "idle" ? "basic mode" : "tinymist…"}</span>
           </span>
         </Tip>
       </div>

@@ -12,6 +12,7 @@ import { LoginPage } from "~/features/auth/LoginPage";
 import { SetupPage } from "~/features/auth/SetupPage";
 import { AccountPage } from "~/features/auth/AccountPage";
 import { AdminPage } from "~/features/auth/AdminPage";
+import "~/features/auth/limitNotices"; // installs the quota / rate-limit handlers
 import { GuestEntryPage } from "~/features/auth/GuestEntryPage";
 import { InvitePage } from "~/features/auth/InvitePage";
 import { RegisterPage } from "~/features/auth/RegisterPage";

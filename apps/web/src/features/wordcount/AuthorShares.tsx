@@ -4,7 +4,7 @@ import { getAuthors } from "@typst-collab/shared";
 import { Avatar } from "~/ui/Avatar";
 import { Tip } from "~/ui/Tooltip";
 import { useSession, useCollaborators } from "~/features/collab/hooks";
-import { authorIdOf, authorResolver, type Author } from "~/features/authorship/attribution";
+import { agentLabel, authorIdOf, authorResolver, type Author } from "~/features/authorship/attribution";
 import { permanentUsers } from "~/features/authorship/registry";
 import { formatIp } from "~/lib/ip";
 import { authorId } from "~/lib/identity";
@@ -73,9 +73,9 @@ function Row({ r, online }: { r: AuthorShare; online?: { ip?: string } }) {
   const ip = online?.ip ? formatIp(online.ip, false).text : null;
   const name = r.author.name.replace(/ \(agent\)$/, "");
   return (
-    <li className="wc-au" title={`${r.author.name}${ip ? `\n${ip}` : ""}\n${r.words.toLocaleString()} words · ${formatShare(r.share)}`} data-author={r.key} style={{ ["--ac" as string]: r.author.color }}>
+    <li className="wc-au" title={`${r.author.kind === "agent" && r.author.owner ? agentLabel(r.author.name, r.author.owner) : r.author.name}${ip ? `\n${ip}` : ""}\n${r.words.toLocaleString()} words · ${formatShare(r.share)}`} data-author={r.key} style={{ ["--ac" as string]: r.author.color }}>
       <Mark author={r.author} />
-      <span className="wc-au__name"><span className="wc-au__text">{name}</span>{r.author.kind === "agent" && <span className="wc-au__chip">agent</span>}{online && <span className="wc-au__online" role="img" aria-label="online now" />}</span>
+      <span className="wc-au__name"><span className="wc-au__text">{name}</span>{r.author.kind === "agent" && <span className="wc-au__chip">agent</span>}{r.author.kind === "agent" && r.author.owner && <span className="wc-au__owner">— {r.author.owner}</span>}{online && <span className="wc-au__online" role="img" aria-label="online now" />}</span>
       <span className="wc-au__words tnum">{r.words.toLocaleString()}</span>
       <span className="wc-au__pct tnum">{formatShare(r.share)}</span>
     </li>

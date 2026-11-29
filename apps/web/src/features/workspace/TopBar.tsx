@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
-import { History, Bot, PanelLeft, Eye, Pencil, Share2 } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+import { History, Bot, PanelLeft, Eye, Pencil, Share2, Copy } from "lucide-react";
 import type { ProjectSummary } from "@typst-collab/shared";
 import { getMeta } from "@typst-collab/shared";
 import { LogoMark } from "~/app/Logo";
@@ -11,6 +11,7 @@ import { api, errorMessage } from "~/lib/api";
 import { toast } from "~/lib/toasts";
 import { useAuth } from "~/lib/auth";
 import { ShareDialog } from "~/features/auth/ShareDialog";
+import { authApi } from "~/features/auth/authApi";
 import { GuestBadge } from "~/features/auth/GuestMenu";
 import type { CollabSession } from "~/features/collab/session";
 import { useCollaborators } from "~/features/collab/hooks";
@@ -41,6 +42,15 @@ export function TopBar({ project, session, narrow, pane, onPane, onProjectRename
   const accounts = useAuth((s) => s.mode === "accounts");
   const guest = useAuth((s) => s.guest);
   const { canManage } = useCan();
+  const canClone = useAccess((a) => a.canClone);
+  const navigate = useNavigate();
+  const [copying, setCopying] = useState(false);
+  const copyProject = async () => {
+    setCopying(true);
+    try { const p = await authApi.clone(project.id); toast.success(`Copied to your account as “${p.name}”`, p.skipped?.length ? `${p.skipped.length} missing asset${p.skipped.length === 1 ? "" : "s"} were skipped.` : undefined); navigate(`/p/${p.id}`); }
+    catch (e) { toast.error("Couldn’t copy the project", errorMessage(e)); }
+    finally { setCopying(false); }
+  };
   const guestExport = useAuth((s) => s.config?.guestExport);
   const exportAllowed = !guest || guestExport !== false;
   const [shareOpen, setShareOpen] = useState(false);
@@ -74,6 +84,7 @@ export function TopBar({ project, session, narrow, pane, onPane, onProjectRename
         <Tip label="Version history"><button type="button" className="btn btn--ghost btn--sm" aria-label="Version history" onClick={() => setVersionsOpen(true)}><History size={15} /><span className="topbar__btn-label">Versions</span></button></Tip>
         <ActivityButton />
         {!guest && <Tip label="Connect an AI agent over MCP"><button type="button" className="btn btn--ghost btn--sm" aria-label="Connect an AI agent" onClick={() => setConnectOpen(true)}><Bot size={15} /><span className="topbar__btn-label">Agents</span></button></Tip>}
+        {accounts && canClone && !canManage && !guest && <Tip label="Copy to my account" desc="Files and assets, without the history"><button type="button" className="btn btn--ghost btn--sm" aria-label="Copy to my account" disabled={copying} onClick={() => void copyProject()}><Copy size={15} /><span className="topbar__btn-label">{copying ? "Copying…" : "Copy"}</span></button></Tip>}
         {accounts && canManage && !guest && <Tip label="Share this project" desc="People and links"><button type="button" className="btn btn--sm" aria-label="Share" onClick={() => setShareOpen(true)}><Share2 size={14} /><span className="topbar__btn-label">Share</span></button></Tip>}
         {exportAllowed && <ExportMenu projectId={project.id} projectName={project.name} />}
         <SettingsPopover />

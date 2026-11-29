@@ -3,7 +3,7 @@ import { Decoration, EditorView, ViewPlugin, hoverTooltip, showPanel, type Decor
 import type * as Y from "yjs";
 import { getAuthors, YKEY_COLLAB } from "@typst-collab/shared";
 import { authorId } from "~/lib/identity";
-import { authorResolver, computeRuns, runIndexAt, summarize, type Author, type Run } from "./attribution";
+import { agentLabel, authorResolver, computeRuns, runIndexAt, summarize, type Author, type Run } from "./attribution";
 import { permanentUsers } from "./registry";
 import { useAuthorship, isShown } from "./store";
 import "./authorship.css";
@@ -215,7 +215,7 @@ export function authorshipExtension(ytext: Y.Text): Extension {
           dom.className = "cm-author-tip";
           dom.style.setProperty("--ac", a.color);
           dom.appendChild(authorMark(a));
-          dom.appendChild(document.createElement("span")).textContent = `${a.kind === "server" ? "" : "Written by "}${a.name.replace(/ \(agent\)$/, "")}${a.key === authorId() ? " (you)" : ""}`;
+          dom.appendChild(document.createElement("span")).textContent = `${a.kind === "server" ? "" : "Written by "}${a.kind === "agent" && a.owner ? agentLabel(a.name, a.owner) : a.name.replace(/ \(agent\)$/, "")}${a.key === authorId() ? " (you)" : ""}`;
           if (a.kind === "agent") { const chip = dom.appendChild(document.createElement("span")); chip.className = "cm-authors__chip"; chip.textContent = "agent"; }
           return { dom };
         },

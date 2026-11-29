@@ -4,6 +4,7 @@ import type { CollabSession } from "~/features/collab/session";
 import { useConnection } from "~/features/collab/hooks";
 import { Tip } from "~/ui/Tooltip";
 import { endGuestSession, isAccounts } from "~/lib/auth";
+import { useStorageNotice } from "./storageNotice";
 import { noteReadOnly, useAccess, useCan } from "./access";
 import { YJS_READ_ONLY_PREFIX } from "@typst-collab/shared";
 
@@ -15,6 +16,8 @@ export function useWorkspaceAccess(session: CollabSession) {
     const role = denied?.startsWith(YJS_READ_ONLY_PREFIX) ? denied.slice(YJS_READ_ONLY_PREFIX.length) : null;
     useAccess.setState({ denied: role === "viewer" || role === "commenter" ? role : null });
   }, [denied]);
+  // a limit made the server refuse an edit (it reverts it): say so (the banner and the status bar read this)
+  useEffect(() => session.onDenied((r) => { if (isAccounts()) useStorageNotice.getState().droppedBy(r); }), [session]);
   useEffect(() => {
     if (closed === 4401 || closed === 4403 || closed === 4404) {
       useAccess.setState({ lost: closed });

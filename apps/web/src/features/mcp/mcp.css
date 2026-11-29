@@ -10,3 +10,8 @@
 .mcp-fact code { font-family: var(--font-mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
 .mcp-warn { display: flex; gap: 9px; align-items: flex-start; padding: 10px 12px; border-radius: var(--r-sm); background: var(--warn-soft); color: var(--warn); font-size: 12.5px; line-height: 1.5; }
 .mcp-warn svg { flex: none; margin-top: 2px; }
+
+.mcp-token { display: grid; gap: 12px; padding: 14px; margin-bottom: 14px; border: 1px solid var(--line-soft); border-radius: var(--r-md); background: var(--surface); }
+.mcp-token__h { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 650; margin: 12px 0 2px; }
+.mcp-token .mcp-token__h { margin-top: 0; }
+.mcp-token a, .mcp-note a { color: var(--accent-strong); }

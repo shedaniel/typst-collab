@@ -289,3 +289,12 @@
 .art__sheet small { font-size: 8.5px; color: var(--accent-strong); font-weight: 650; }
 .art__to { font-size: 18px; color: var(--ink-3); }
 .art--admin { flex-direction: column; justify-content: center; gap: 6px; }
+.art--quota { flex-direction: column; justify-content: center; gap: 7px; }
+.art__meter { display: grid; gap: 3px; }
+.art__meter span { display: flex; justify-content: space-between; font-size: 10.5px; }
+.art__meter small { color: var(--ink-3); font-family: var(--font-mono); font-size: 9.5px; }
+.art__meter i { display: block; height: 5px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+.art__meter u { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.art__meter.is-high u { background: var(--warn); }
+.art__meter.is-full u { background: var(--error); }
+.art--tokens { flex-direction: column; justify-content: center; gap: 6px; }

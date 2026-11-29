@@ -15,7 +15,7 @@ const ARTS: Record<ArtKey, ReactNode> = {
   stale: <Art.StaleArt />, source: <Art.SourceArt />, ptools: <Art.PageToolsArt />, export: <Art.ExportArt />, assets: <Art.PackagesArt />, templates: <Art.TemplatesArt />,
   tools: <Art.ToolsArt />, connect: <Art.ConnectArt />, snapshots: <Art.SnapshotArt />, review: <Art.ReviewArt />, agentAuthors: <Art.AgentAuthorsArt />,
   compose: <Art.ComposeArt />, tailnet: <Art.TailnetArt />, private: <Art.PrivateArt />, update: <Art.UpdateArt />,
-  roles: <Art.RolesArt />, links: <Art.LinksArt />, guests: <Art.GuestsArt />, invites: <Art.InvitesArt />, copy: <Art.CopyArt />, admin: <Art.AdminArt />,
+  roles: <Art.RolesArt />, links: <Art.LinksArt />, guests: <Art.GuestsArt />, invites: <Art.InvitesArt />, copy: <Art.CopyArt />, admin: <Art.AdminArt />, quotas: <Art.QuotaArt />, tokens: <Art.TokensArt />,
 };
 const ICONS = { users: Users, braces: Braces, zap: Zap, bot: Bot, history: History, server: Server } as const;
 

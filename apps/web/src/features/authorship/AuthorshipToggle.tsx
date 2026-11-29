@@ -4,7 +4,7 @@ import { getAuthors } from "@typst-collab/shared";
 import { Tip } from "~/ui/Tooltip";
 import { useSession } from "~/features/collab/hooks";
 import { authorId } from "~/lib/identity";
-import { currentByAuthorId, authorIdOf } from "./attribution";
+import { currentByAuthorId, authorIdOf, agentLabel } from "./attribution";
 import { useAuthorDirectory } from "./directory";
 import { useAuthorship } from "./store";
 
@@ -24,7 +24,7 @@ export function AuthorshipToggle() {
   const authors = useAuthorList();
   const me = authorId();
   const desc = authors.length
-    ? authors.map(({ id, info }) => `${info.name.replace(/ \(agent\)$/, "")}${id === me ? " (you)" : ""}${info.kind === "agent" ? " · agent" : ""}`).join("\n")
+    ? authors.map(({ id, info }) => (info.kind === "agent" ? agentLabel(info.name, info.ownerName) : `${info.name}${id === me ? " (you)" : ""}`)).join("\n")
     : "Tint text by the person who wrote it";
   return (
     <Tip label={enabled ? "Hide authorship" : "Show authorship"} desc={desc} side="top">

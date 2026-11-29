@@ -454,3 +454,23 @@ export function AdminArt() {
     </div>
   );
 }
+
+export function QuotaArt() {
+  return (
+    <div className="art art--quota" aria-hidden="true">
+      {([["Storage", "412 MB of 1 GB", 40, ""], ["Almost full", "930 MB of 1 GB", 91, "is-high"], ["Full", "1 GB of 1 GB", 100, "is-full"]] as const).map(([l, t, w, c]) => (
+        <div key={l} className={`art__meter ${c}`}><span><b>{l}</b><small>{t}</small></span><i><u style={{ width: `${w}%` }} /></i></div>
+      ))}
+    </div>
+  );
+}
+
+export function TokensArt() {
+  return (
+    <div className="art art--tokens" aria-hidden="true">
+      <div className="art__linkrow"><b className="art__tag art__tag--editor">Write</b><span className="art__who"><b>claude-code</b><small>used 2m ago · 30 days</small></span><b className="art__btn">Revoke</b></div>
+      <div className="art__url"><span>tcp_9fQ…k2x</span><b className="art__btn art__btn--on">Copy token</b></div>
+      <div className="art__event"><Avatar identity={bot} size={18} /><span>claude-code (agent) — shedaniel</span></div>
+    </div>
+  );
+}

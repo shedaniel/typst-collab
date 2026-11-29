@@ -2,6 +2,7 @@ import type {
   ApiErrorBody, AssetMeta, ProjectSummary, TemplateSummary, TreeEntry, Version, VersionSummary,
 } from "@typst-collab/shared";
 import { identityHeaders } from "./identity";
+import { isQuotaCode, isRateCode, limitMessage, retryAfterSec } from "./limits";
 
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string, readonly details?: unknown) {
@@ -16,6 +17,15 @@ export class ApiError extends Error {
  */
 export const authEvents: { onFailure: ((e: ApiError) => void) | null } = { onFailure: null };
 export const reportAuthFailure = (e: ApiError) => { if (e.status === 401 || e.status === 403) authEvents.onFailure?.(e); };
+
+/**
+ * Where quota and rate-limit refusals are reported (the usage store, the storage banner and the countdown toasts install the
+ * handlers). `onRetry` is told that a safe request is being repeated automatically after the server's `Retry-After`.
+ */
+export const limitEvents: { onLimit: ((e: ApiError) => void) | null; onRetry: ((e: ApiError, waitSec: number) => void) | null } = { onLimit: null, onRetry: null };
+export const reportLimit = (e: ApiError) => { if (isQuotaCode(e.code) || isRateCode(e.code)) limitEvents.onLimit?.(e); };
+/** Only the longest wait that is still worth hiding from the person. */
+const AUTO_RETRY_MAX_SEC = 15;
 
 /** GET /api/projects/:id/export-options */
 export interface ExportCapabilities { standards: string[]; supportsTags: boolean; supportsPages: boolean }
@@ -49,21 +59,36 @@ async function toError(res: Response): Promise<ApiError> {
     /* non-JSON error body */
   }
   const retry = Number(res.headers.get("retry-after"));
-  if (!details && retry > 0) details = { retryAfterSec: retry };
+  if (retry > 0) details = { ...(details && typeof details === "object" ? details : {}), retryAfterSec: (details as { retryAfterSec?: number } | undefined)?.retryAfterSec ?? retry };
+  // quotas and rate limits: say it in words (who is out of space, how long to wait) instead of the server's generic text
+  message = limitMessage(code, details) ?? message;
   return new ApiError(res.status, code, message, details);
 }
 
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   if (init.method && init.method !== "GET") for (const [k, v] of Object.entries(identityHeaders())) headers.set(k, v);
-  let res: Response;
-  try {
-    res = await fetch(path, { ...init, headers });
-  } catch {
-    throw new ApiError(0, "network", "Cannot reach the server. Check your connection and try again.");
+  const safe = !init.method || init.method === "GET" || init.method === "HEAD";
+  for (let attempt = 0; ; attempt++) {
+    let res: Response;
+    try {
+      res = await fetch(path, { ...init, headers });
+    } catch {
+      throw new ApiError(0, "network", "Cannot reach the server. Check your connection and try again.");
+    }
+    if (res.ok) return res;
+    const err = await toError(res);
+    // a rate limit on a request that changes nothing is simply repeated after the wait the server asked for
+    const wait = retryAfterSec(err.details);
+    if (res.status === 429 && safe && attempt < 2 && wait !== null && wait <= AUTO_RETRY_MAX_SEC) {
+      limitEvents.onRetry?.(err, wait);
+      await new Promise((r) => setTimeout(r, wait * 1000));
+      continue;
+    }
+    reportAuthFailure(err);
+    reportLimit(err);
+    throw err;
   }
-  if (!res.ok) { const err = await toError(res); reportAuthFailure(err); throw err; }
-  return res;
 }
 
 const json = async <T>(path: string, init?: RequestInit): Promise<T> => (await request(path, init)).json() as Promise<T>;
@@ -126,10 +151,13 @@ export function uploadAsset(
         try { resolve(JSON.parse(xhr.responseText) as AssetMeta); } catch { reject(new ApiError(xhr.status, "bad_response", "Unexpected server response.")); }
         return;
       }
-      let message = `Upload failed (${xhr.status})`, code = "upload_failed";
-      try { const e = (JSON.parse(xhr.responseText) as ApiErrorBody).error; message = e.message; code = e.code; } catch { /* keep default */ }
-      const err = new ApiError(xhr.status, code, message);
+      let message = `Upload failed (${xhr.status})`, code = "upload_failed", details: unknown;
+      try { const e = (JSON.parse(xhr.responseText) as ApiErrorBody).error; message = e.message; code = e.code; details = e.details; } catch { /* keep default */ }
+      const retry = Number(xhr.getResponseHeader("retry-after"));
+      if (retry > 0) details = { ...(details && typeof details === "object" ? details : {}), retryAfterSec: retry };
+      const err = new ApiError(xhr.status, code, limitMessage(code, details) ?? message, details);
       reportAuthFailure(err);
+      reportLimit(err);
       reject(err);
     };
     xhr.send(file);

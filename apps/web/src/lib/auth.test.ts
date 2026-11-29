@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, authEvents, reportAuthFailure } from "./api";
+import { ApiError, authEvents, limitEvents, reportAuthFailure } from "./api";
 import { bootAuth, endGuestSession, expireSession, isAccounts, isGuest, loginUrl, refreshConfig, rememberShareToken, resetAuthForTests, safeNext, shareTokenFor, updateProfile, useAuth } from "./auth";
 import { authorId, isAccountIdentity, useIdentity } from "./identity";
 
@@ -169,4 +169,20 @@ describe("profile and configuration", () => {
     expect(useAuth.getState().config?.registration).toBe("open");
   });
   it("`/register` is not a post-login destination", () => { expect(safeNext("/register")).toBe("/"); });
+});
+
+describe("boot under a rate limit", () => {
+  it("waits out a 429 on the configuration read (with the countdown told to the UI) instead of showing 'can't reach the server'", async () => {
+    vi.useFakeTimers();
+    try {
+      const told: number[] = []; const prev = limitEvents.onRetry; limitEvents.onRetry = (_e, s) => told.push(s);
+      const f = vi.fn().mockImplementationOnce(() => json(429, { error: { code: "rate_limited", message: "x" } }, { "retry-after": "20" })).mockImplementation((url: string) => (url.includes("/config") ? json(200, { ...accountsConfig, mode: "none" }) : json(200, { identity: { name: "Swift Otter", icon: "otter", color: "#111", kind: "human" } })));
+      vi.stubGlobal("fetch", f);
+      const p = bootAuth();
+      await vi.advanceTimersByTimeAsync(19_000); expect(useAuth.getState().boot).toBe("loading");
+      await vi.advanceTimersByTimeAsync(2_000); await p;
+      expect(useAuth.getState()).toMatchObject({ boot: "ready", mode: "none" }); expect(told).toEqual([20]);
+      limitEvents.onRetry = prev;
+    } finally { vi.useRealTimers(); }
+  });
 });

@@ -1,5 +1,5 @@
 import type {
-  AdminSettings, AdminUser, AuthSessionInfo, InviteInfo, InviteLookup, MemberRole, ProjectAccess, ProjectMembers, ProjectSummary,
+  ApiTokenInfo, TokenScope, AccountUsage, AdminProjectRow, AuditEntryInfo, ProjectUsageInfo, AdminSettings, AdminUser, AuthSessionInfo, InviteInfo, InviteLookup, MemberRole, ProjectAccess, ProjectMembers, ProjectSummary,
   ShareLinkInfo, ShareResolveInfo, SharePreset, UserLookupResult,
 } from "@typst-collab/shared";
 import { apiJson, apiSend } from "~/lib/api";
@@ -40,16 +40,36 @@ export const commentApi = {
   deleteThread: (projectId: string, threadId: string) => apiJson<{ ok: true }>(`/api/projects/${projectId}/threads/${threadId}`, { method: "DELETE" }),
 };
 
+export const usageApi = {
+  account: () => apiJson<AccountUsage>("/api/account/usage"),
+  project: (projectId: string) => apiJson<ProjectUsageInfo>(`/api/projects/${projectId}/usage`),
+};
+
+export type AdminProjectSort = "updated" | "size" | "files" | "name" | "owner" | "created";
+export interface AuditQuery { limit?: number; before?: number | null; kind?: string; actor?: string }
+
 export const adminApi = {
+  projects: (q: { q?: string; sort?: AdminProjectSort; limit?: number; offset?: number }) => {
+    const p = new URLSearchParams();
+    if (q.q) p.set("q", q.q); if (q.sort) p.set("sort", q.sort); if (q.limit) p.set("limit", String(q.limit)); if (q.offset) p.set("offset", String(q.offset));
+    return apiJson<{ projects: AdminProjectRow[]; total: number }>(`/api/admin/projects?${p}`);
+  },
+  audit: (q: AuditQuery) => {
+    const p = new URLSearchParams();
+    p.set("limit", String(q.limit ?? 100)); if (q.before) p.set("before", String(q.before)); if (q.kind) p.set("kind", q.kind); if (q.actor) p.set("actor", q.actor);
+    return apiJson<{ entries: AuditEntryInfo[]; nextBefore: number | null }>(`/api/admin/audit?${p}`);
+  },
+  recomputeUsage: (projectId?: string) => apiJson<{ ok: true; projectId?: string; scheduled?: number }>("/api/admin/usage/recompute", apiSend("POST", projectId ? { projectId } : {})),
+  transferProject: (projectId: string, userId: string, keepAccess: boolean | MemberRole = false) => apiJson<unknown>(`/api/projects/${projectId}/transfer`, apiSend("POST", { userId, keepAccess })),
   users: () => apiJson<AdminUser[]>("/api/admin/users"),
   createUser: (body: { username: string; displayName?: string; role?: "user" | "admin"; password?: string }) => apiJson<{ user: AdminUser; temporaryPassword?: string }>("/api/admin/users", apiSend("POST", body)),
-  updateUser: (id: string, patch: { disabled?: boolean; role?: "user" | "admin"; displayName?: string }) => apiJson<AdminUser>(`/api/admin/users/${id}`, apiSend("PATCH", patch)),
+  updateUser: (id: string, patch: { disabled?: boolean; role?: "user" | "admin"; displayName?: string; storageQuotaMb?: number | null; maxProjects?: number | null }) => apiJson<AdminUser>(`/api/admin/users/${id}`, apiSend("PATCH", patch)),
   resetPassword: (id: string) => apiJson<{ ok: true; temporaryPassword: string }>(`/api/admin/users/${id}/reset-password`, { method: "POST" }),
   sessions: (id: string) => apiJson<AuthSessionInfo[]>(`/api/admin/users/${id}/sessions`),
   revokeSession: (id: string, sid: string) => apiJson<{ ok: true }>(`/api/admin/users/${id}/sessions/${sid}`, { method: "DELETE" }),
   revokeAllSessions: (id: string) => apiJson<{ ok: true; revoked: number }>(`/api/admin/users/${id}/sessions`, { method: "DELETE" }),
   settings: () => apiJson<AdminSettings>("/api/admin/settings"),
-  updateSettings: (patch: Partial<Pick<AdminSettings, "registration" | "usersCanInvite" | "guestEditLinks" | "guestExport">>) => apiJson<AdminSettings>("/api/admin/settings", apiSend("PATCH", patch)),
+  updateSettings: (patch: Partial<Omit<AdminSettings, "maxLinksPerProject">>) => apiJson<AdminSettings>("/api/admin/settings", apiSend("PATCH", patch)),
   deleteUser: (id: string, transferTo?: string) => apiJson<{ ok: true; transferredProjects: number }>(`/api/admin/users/${id}${transferTo ? `?transferTo=${encodeURIComponent(transferTo)}` : ""}`, { method: "DELETE" }),
 };
 
@@ -58,4 +78,13 @@ export const inviteApi = {
   list: () => apiJson<InviteInfo[]>("/api/admin/invites"),
   create: (body: NewInvite) => apiJson<{ invite: InviteInfo; token: string; url: string }>("/api/admin/invites", apiSend("POST", body)),
   remove: (id: string) => apiJson<{ ok: true }>(`/api/admin/invites/${id}`, { method: "DELETE" }),
+};
+
+/** Agent tokens (`tcp_…`): authenticate only `/mcp`. The secret comes back once, from `create`. */
+export interface NewToken { label: string; scope: TokenScope; projectId?: string | null; expiresInDays?: number | null }
+export const tokenApi = {
+  list: () => apiJson<ApiTokenInfo[]>("/api/account/tokens"),
+  create: (body: NewToken) => apiJson<{ token: string; info: ApiTokenInfo }>("/api/account/tokens", apiSend("POST", body)),
+  rename: (id: string, label: string) => apiJson<ApiTokenInfo>(`/api/account/tokens/${id}`, apiSend("PATCH", { label })),
+  revoke: (id: string) => apiJson<{ ok: true }>(`/api/account/tokens/${id}`, { method: "DELETE" }),
 };

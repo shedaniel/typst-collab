@@ -19,6 +19,8 @@ export interface QuickFixItem { title: string; apply(): void }
 
 interface LspState {
   status: LspStatus;
+  /** The server refused another language-server session for this account (close code 4429). */
+  capped: boolean;
   client: LSPClient | null;
   serverName: string | null;
   outline: OutlineItem[];
@@ -29,6 +31,6 @@ interface LspState {
 }
 
 export const useLsp = create<LspState>((set) => ({
-  status: "idle", client: null, serverName: null, outline: [], outlineSource: null, references: null, quickFixes: null,
+  status: "idle", capped: false, client: null, serverName: null, outline: [], outlineSource: null, references: null, quickFixes: null,
   set: (p) => set(p),
 }));

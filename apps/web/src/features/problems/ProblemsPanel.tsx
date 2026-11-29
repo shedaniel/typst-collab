@@ -20,6 +20,7 @@ export function ProblemsPanel({ view, onView }: { view: PanelView; onView(v: Pan
   const goto = useWorkspace((s) => s.goto);
   const setUi = useUi((s) => s.set);
   const phase = usePreview((s) => s.phase);
+  const lspCapped = useLsp((s) => s.capped);
   const errors = diagnostics.filter((d) => d.severity === "error").length;
   const spelling = useSpellRuntime((s) => s.items);
   const active = useWorkspace((s) => s.active);
@@ -43,6 +44,7 @@ export function ProblemsPanel({ view, onView }: { view: PanelView; onView(v: Pan
         <button type="button" className="icon-btn icon-btn--sm" aria-label="Close panel" onClick={() => setUi("panelOpen", false)}><X size={15} /></button>
       </div>
       <div className="problems__body">
+        {view === "problems" && lspCapped && <div className="problems__ok" role="status"><AlertTriangle size={16} aria-hidden="true" /> Too many editor sessions: close a tab. Language-server checks are paused; the document still compiles.</div>}
         {view === "problems" && (
           diagnostics.length === 0 ? (
             <div className="problems__ok"><CheckCircle2 size={16} aria-hidden="true" /> {phase === "booting" || phase === "compiling" ? "Checking…" : "No problems. The document compiles cleanly."}</div>

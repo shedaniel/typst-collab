@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Check, Copy, Link2, Plus, Trash2, UserPlus, Users, X } from "lucide-react";
-import type { MemberRole, ProjectMembers, ShareLinkInfo, UserRef } from "@typst-collab/shared";
+import type { MemberRole, ProjectMembers, ProjectUsageInfo, ShareLinkInfo, UserRef } from "@typst-collab/shared";
 import { Dialog } from "~/ui/Dialog";
 import { Avatar } from "~/ui/Avatar";
 import { Tip } from "~/ui/Tooltip";
@@ -9,7 +9,10 @@ import { toast } from "~/lib/toasts";
 import { ApiError, errorMessage } from "~/lib/api";
 import { useAuth } from "~/lib/auth";
 import { relativeTime } from "~/lib/time";
-import { authApi } from "./authApi";
+import { authApi, usageApi } from "./authApi";
+import { StorageDialog } from "./StorageDialog";
+import { UsageMeter } from "./UsageMeter";
+import { formatBytes } from "~/lib/time";
 import { ProjectRoleChip } from "./RoleChip";
 import { DEFAULT_EXPIRY, EXPIRY_OPTIONS, ROLE_OPTIONS, STATUS_LABEL, buildNewLink, editorAllowed, emptyLinkForm, expiryLabel, linkAbilities, roleLabel, usageLabel, type LinkForm } from "./share";
 import "./share.css";
@@ -34,6 +37,9 @@ export function shareErrorMessage(e: unknown): string {
 export function ShareDialog({ open, onClose, projectId, projectName }: { open: boolean; onClose(): void; projectId: string; projectName: string }) {
   const [tab, setTab] = useState<Tab>("people");
   useEffect(() => { if (open) setTab("people"); }, [open]);
+  const [storage, setStorage] = useState(false);
+  const [usage, setUsage] = useState<ProjectUsageInfo | null>(null);
+  useEffect(() => { if (open) usageApi.project(projectId).then((u) => setUsage(typeof u?.totalBytes === "number" ? u : null), () => setUsage(null)); else setUsage(null); }, [open, projectId]);
   const tabs: { id: Tab; label: string; icon: typeof Users }[] = [{ id: "people", label: "People", icon: Users }, { id: "links", label: "Links", icon: Link2 }];
   return (
     <Dialog open={open} onClose={onClose} title={`Share “${projectName}”`} width={640} description="Give people access by account, or send a link that works without one."
@@ -44,10 +50,19 @@ export function ShareDialog({ open, onClose, projectId, projectName }: { open: b
           ))}
         </div>
       }
-      footer={<button type="button" className="btn" onClick={onClose}>Done</button>}>
+      footer={<>
+        {usage && (
+          <button type="button" className="share__storage" onClick={() => setStorage(true)} aria-label="Open storage details">
+            <span className="tnum">{formatBytes(usage.totalBytes)} · {usage.fileCount.toLocaleString("en")} {usage.fileCount === 1 ? "file" : "files"}</span>
+            {usage.owner && usage.owner.limitBytes !== null && <UsageMeter used={usage.owner.usedBytes} limit={usage.owner.limitBytes} compact label="Owner storage" />}
+          </button>
+        )}
+        <button type="button" className="btn" onClick={onClose}>Done</button>
+      </>}>
       <div className="share" role="tabpanel" id={`share-panel-${tab}`} aria-labelledby={`share-tab-${tab}`}>
         {tab === "people" ? <PeopleTab projectId={projectId} /> : <LinksTab projectId={projectId} />}
       </div>
+      <StorageDialog open={storage} onClose={() => setStorage(false)} projectId={projectId} projectName={projectName} />
     </Dialog>
   );
 }

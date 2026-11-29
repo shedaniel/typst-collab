@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { LogOut, ShieldCheck, UserRound } from "lucide-react";
 import { Avatar } from "~/ui/Avatar";
@@ -8,6 +8,8 @@ import { logout, useAuth } from "~/lib/auth";
 import { formatIp } from "~/lib/ip";
 import { useIdentity } from "~/lib/identity";
 import { InstanceRoleChip } from "./RoleChip";
+import { refreshUsage, useUsage } from "./usage";
+import { UsageMeter } from "./UsageMeter";
 
 /** The identity popover when signed in: who you are, your account, administration for admins, sign out. */
 export function AccountMenu({ size = 28 }: { size?: number }) {
@@ -16,6 +18,8 @@ export function AccountMenu({ size = 28 }: { size?: number }) {
   const user = useAuth((s) => s.me?.user);
   const showIps = useAuth((s) => s.config?.showIps ?? "everyone");
   const ip = useIdentity((s) => s.identity.ip);
+  const usage = useUsage((s) => s.account);
+  useEffect(() => { void refreshUsage(open); }, [open]);
   if (!user) return null;
   const id = { name: user.displayName, icon: user.icon, color: user.color };
   const close = () => setOpen(false);
@@ -36,6 +40,11 @@ export function AccountMenu({ size = 28 }: { size?: number }) {
           </div>
         </div>
         {showIps !== "none" && ip && <p className="identity-pop__note" style={{ marginTop: 0 }}>Connected from <span className="tnum">{formatIp(ip, true).text}</span></p>}
+        {usage && usage.limitBytes !== null && (
+          <Link to="/account#storage" onClick={close} className="acctmenu__usage" aria-label="Storage used">
+            <UsageMeter used={usage.usedBytes} limit={usage.limitBytes} compact />
+          </Link>
+        )}
         <nav className="acctmenu__nav" aria-label="Account">
           <Link to="/account" onClick={close}><UserRound size={15} aria-hidden="true" />Account and sessions</Link>
           {user.role === "admin" && <Link to="/admin/users" onClick={close}><ShieldCheck size={15} aria-hidden="true" />Administration</Link>}

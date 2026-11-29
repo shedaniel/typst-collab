@@ -15,7 +15,15 @@ export function ConnectionPill({ session }: { session: CollabSession }) {
 }
 
 export function ConnectionBanner({ session }: { session: CollabSession }) {
-  const { status } = useConnection(session);
+  const { status, closed } = useConnection(session);
+  if (closed === 4429) {
+    return (
+      <div className="banner banner--off" role="alert">
+        <CloudOff size={14} aria-hidden="true" /> <span><strong>Too many editor sessions: close a tab.</strong> Your network address has as many editor connections open as the server allows. Close a tab, then reconnect; what you type meanwhile is kept and syncs afterwards.</span>
+        <button type="button" className="btn btn--sm banner__act" onClick={() => session.retry()}>Reconnect</button>
+      </div>
+    );
+  }
   if (status === "connected") return null;
   return (
     <div className={`banner banner--${status === "disconnected" ? "off" : "wait"}`} role="status">

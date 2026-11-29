@@ -4,7 +4,7 @@ import { getAuthors, type AuthorInfo } from "@typst-collab/shared";
 /** A stretch of live text written by one Yjs client. Offsets are UTF-16 indexes into the current text. */
 export interface Run { from: number; to: number; client: number }
 
-export interface Author { /** stable author id (`h:…`, `agent:…`, or `n:<name>` for older data) */ key: string; name: string; color: string; icon?: string; kind: "human" | "agent" | "server" }
+export interface Author { /** stable author id (`h:…`, `agent:…`, or `n:<name>` for older data) */ key: string; name: string; color: string; icon?: string; kind: "human" | "agent" | "server"; /** agents, accounts mode: the person they work for */ owner?: string }
 
 export const SERVER_AUTHOR: Author = { key: "~server", name: "Server / agent", color: "#8b8f98", icon: "robot", kind: "server" };
 
@@ -56,7 +56,14 @@ export function currentByAuthorId(entries: Iterable<[string, AuthorInfo]>): Map<
 const asAuthor = (id: string, info: AuthorInfo): Author => ({
   key: id, name: info.name, color: info.color, icon: info.icon,
   kind: info.kind === "agent" || / \(agent\)$/.test(info.name) ? "agent" : "human",
+  ...(info.ownerName ? { owner: info.ownerName } : {}),
 });
+
+/** "claude-code (agent) — shedaniel": the agent's name and the person it works for (accounts mode); plain name otherwise. */
+export function agentLabel(name: string, owner?: string | null): string {
+  const base = / \(agent\)$/.test(name) ? name : `${name} (agent)`;
+  return owner ? `${base} — ${owner}` : base;
+}
 
 /**
  * Map client ids to authors: the shared `authors` map first (grouped by stable id, current entry wins), then

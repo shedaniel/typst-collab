@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { KeyRound, LogOut, MonitorSmartphone, Bot } from "lucide-react";
 import type { AuthSessionInfo } from "@typst-collab/shared";
 import { toast } from "~/lib/toasts";
@@ -13,6 +13,8 @@ import { StrengthMeter, weakPasswordMessage } from "./SetupPage";
 import { passwordProblem } from "./password";
 import { InstanceRoleChip } from "./RoleChip";
 import { ProfileEditor } from "./ProfileEditor";
+import { StorageCard } from "./StorageCard";
+import { TokensCard } from "./TokensCard";
 import { AppBar } from "./AppBar";
 import { authApi } from "./authApi";
 import { describeUserAgent } from "./userAgent";
@@ -79,6 +81,8 @@ function SessionsCard() {
 export function AccountPage() {
   const me = useAuth((s) => s.me);
   const usersCanInvite = useAuth((s) => s.config?.usersCanInvite);
+  const { hash } = useLocation();
+  useEffect(() => { if (hash) window.setTimeout(() => document.getElementById(hash.slice(1))?.scrollIntoView({ block: "start" }), 120); }, [hash]);
   if (!me) return <Navigate to="/login?next=%2Faccount" replace />;
   const u = me.user;
   const canInvite = usersCanInvite && u.role !== "admin";
@@ -97,13 +101,11 @@ export function AccountPage() {
             <ProfileEditor name={u.displayName} icon={u.icon} color={u.color} />
             <p className="acct__note">Your name, avatar and colour are shown to everyone in the projects you open, and on the text you write. Changes apply at once, in every open project.</p>
           </section>
+          <StorageCard />
           <PasswordCard />
           <SessionsCard />
           {canInvite && <InvitesPanel embedded />}
-          <section className="acct__card" aria-labelledby="acct-agents">
-            <h2 id="acct-agents"><Bot size={13} style={{ verticalAlign: "-2px", marginRight: 6 }} aria-hidden="true" />Agent tokens</h2>
-            <p className="acct__note">AI agents will connect with a personal token, created here, with a label and a read or write scope. Tokens arrive in a later update.</p>
-          </section>
+          <TokensCard />
           <div><button type="button" className="btn" onClick={() => void logout()}><LogOut size={14} />Sign out</button></div>
         </div>
       </main>

@@ -14,6 +14,8 @@ export interface AccessState {
   canEdit: boolean;
   canComment: boolean;
   canManage: boolean;
+  /** "Copy to my account" is allowed (owners/admins always, members by their flag). */
+  canClone: boolean;
   viaAdmin: boolean;
   /** The server dropped our writes: `read-only:<role>` seen on the socket. */
   denied: "viewer" | "commenter" | null;
@@ -22,13 +24,13 @@ export interface AccessState {
   set(a: Partial<Omit<AccessState, "set">>): void;
 }
 
-export const FULL_ACCESS = { role: "owner" as ProjectRole, canEdit: true, canComment: true, canManage: true, viaAdmin: false, denied: null, lost: null };
+export const FULL_ACCESS = { role: "owner" as ProjectRole, canEdit: true, canComment: true, canManage: true, canClone: false, viaAdmin: false, denied: null, lost: null };
 
 export const useAccess = create<AccessState>((set) => ({ projectId: null, ...FULL_ACCESS, set: (a) => set(a) }));
 
 export function applyAccess(projectId: string, a: ProjectAccess | null) {
   useAccess.setState(a
-    ? { projectId, role: a.role, canEdit: a.canEdit, canComment: a.canComment, canManage: a.canManage, viaAdmin: !!a.viaAdmin, denied: null, lost: null }
+    ? { projectId, role: a.role, canEdit: a.canEdit, canComment: a.canComment, canManage: a.canManage, canClone: !!a.canClone, viaAdmin: !!a.viaAdmin, denied: null, lost: null }
     : { projectId, ...FULL_ACCESS });
 }
 

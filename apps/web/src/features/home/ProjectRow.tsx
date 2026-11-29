@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Download, MoreHorizontal, Pencil, Share2, Trash2 } from "lucide-react";
+import { Copy, Download, HardDrive, MoreHorizontal, Pencil, Share2, Trash2 } from "lucide-react";
 import type { ProjectSummary } from "@typst-collab/shared";
 import { Avatar } from "~/ui/Avatar";
 import { HoverCard } from "~/ui/HoverCard";
@@ -15,6 +15,8 @@ import { useAuth } from "~/lib/auth";
 import { ProjectRoleChip } from "~/features/auth/RoleChip";
 import type { HomeProject } from "~/features/auth/projectAuth";
 import { ShareDialog } from "~/features/auth/ShareDialog";
+import { StorageDialog } from "~/features/auth/StorageDialog";
+import { authApi } from "~/features/auth/authApi";
 
 interface Props {
   project: ProjectSummary;
@@ -29,6 +31,7 @@ export function ProjectRow({ project, onChange, onDeleted }: Props) {
   const menu = useMenu();
   const [renaming, setRenaming] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [storage, setStorage] = useState(false);
   const [draft, setDraft] = useState(project.name);
   const inputRef = useRef<HTMLInputElement>(null);
   const cancelled = useRef(false);
@@ -46,6 +49,11 @@ export function ProjectRow({ project, onChange, onDeleted }: Props) {
       setDraft(project.name);
       toast.error("Couldn’t rename the project", errorMessage(e));
     }
+  };
+
+  const duplicate = async () => {
+    try { const p = await authApi.clone(project.id); toast.success(`Copied as “${p.name}”`); location.assign(`/p/${p.id}`); }
+    catch (e) { toast.error("Couldn’t copy the project", errorMessage(e)); }
   };
 
   const remove = async () => {
@@ -96,10 +104,12 @@ export function ProjectRow({ project, onChange, onDeleted }: Props) {
         items={[
           ...(manage ? [{ id: "rename", label: "Rename", icon: <Pencil size={14} />, onSelect: () => { cancelled.current = false; setDraft(project.name); setRenaming(true); } }] : []),
           ...(accounts && manage ? [{ id: "share", label: "Share…", icon: <Share2 size={14} />, onSelect: () => setSharing(true) }] : []),
+          ...(accounts && manage ? [{ id: "storage", label: "Storage…", icon: <HardDrive size={14} />, onSelect: () => setStorage(true) }, { id: "copy", label: "Make a copy", icon: <Copy size={14} />, onSelect: () => void duplicate() }] : []),
           { id: "zip", label: "Download ZIP", icon: <Download size={14} />, onSelect: () => downloadUrl(exportUrl(project.id, "zip")) },
           ...(manage ? [{ separator: true as const }, { id: "delete", label: "Delete…", icon: <Trash2 size={14} />, danger: true, onSelect: () => void remove() }] : []),
         ]}
       />
+      {accounts && manage && <StorageDialog open={storage} onClose={() => setStorage(false)} projectId={project.id} projectName={project.name} />}
       {accounts && manage && <ShareDialog open={sharing} onClose={() => setSharing(false)} projectId={project.id} projectName={project.name} />}
     </li>
   );

@@ -3,6 +3,8 @@ import { MAX_ASSET_BYTES, MAX_TEXT_BYTES, isTextPath, normalizePath, InvalidPath
 import { api, errorMessage, uploadAsset } from "~/lib/api";
 import { canEditNow, noteReadOnly } from "~/features/auth/access";
 import { toast } from "~/lib/toasts";
+import { formatBytes } from "~/lib/time";
+import { refreshUsage, useUsage } from "~/features/auth/usage";
 import { uniquePath } from "~/lib/tree";
 
 export interface UploadItem {
@@ -40,8 +42,10 @@ export async function uploadFiles(projectId: string, files: PendingUpload[], tak
     catch (e) { toast.error(`Can’t upload “${file.name}”`, e instanceof InvalidPathError ? e.message : errorMessage(e)); return; }
     taken.add(path);
     const textual = isTextPath(path);
-    if (file.size > (textual ? MAX_TEXT_BYTES : MAX_ASSET_BYTES)) {
-      toast.error(`“${file.name}” is too large`, textual ? "Text files are limited to 2 MB." : "Assets are limited to 100 MB.");
+    const acct = useUsage.getState().account; // accounts mode: the server's own ceiling (an admin may set it above 100 MB); none mode: the old sanity cap
+    const assetCap = acct ? acct.limits.maxUploadBytes ?? Infinity : MAX_ASSET_BYTES;
+    if (file.size > (textual ? MAX_TEXT_BYTES : assetCap)) {
+      toast.error(`“${file.name}” is too large`, textual ? "Text files are limited to 2 MB." : `Uploads are limited to ${formatBytes(assetCap)} here.`);
       return;
     }
     useUploads.setState((s) => ({ items: [...s.items, { id, name: path, progress: 0 }] }));
@@ -59,6 +63,7 @@ export async function uploadFiles(projectId: string, files: PendingUpload[], tak
       toast.error(`Upload failed: ${path}`, errorMessage(e));
     }
   }));
+  if (written.length) void refreshUsage();
   setTimeout(() => useUploads.getState().clearDone(), 2500);
   return written;
 }

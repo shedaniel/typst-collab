@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { AuthConfigInfo, AuthMe, AuthMode, AuthUser, GuestMe, ShowIps } from "@typst-collab/shared";
-import { ApiError, apiJson, apiSend, authEvents } from "./api";
+import { ApiError, apiJson, apiSend, authEvents, limitEvents } from "./api";
 import { applyAccountIdentity, applyGuestIdentity, useIdentity } from "./identity";
 
 /**
@@ -64,10 +64,19 @@ export function safeNext(raw: string | null | undefined, fallback = "/"): string
 export const loginUrl = (next: string, reason?: "expired") => `/login?next=${encodeURIComponent(safeNext(next))}${reason ? `&reason=${reason}` : ""}`;
 
 async function getJson<T>(url: string): Promise<{ status: number; body: T | null }> {
-  const res = await fetch(url, { headers: { Accept: "application/json" } });
-  let body: T | null = null;
-  try { body = (await res.json()) as T; } catch { /* no body */ }
-  return { status: res.status, body };
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(url, { headers: { Accept: "application/json" } });
+    let body: T | null = null;
+    try { body = (await res.json()) as T; } catch { /* no body */ }
+    // a rate limit on a read is waited out (as `request()` does), not shown as "can't reach the server"
+    const wait = Number(res.headers.get("retry-after"));
+    if (res.status === 429 && attempt < 2 && wait > 0 && wait <= 90) { // nothing else can start before this answers: wait it out, with the countdown on screen
+      limitEvents.onRetry?.(new ApiError(429, "rate_limited", "Too many requests.", { retryAfterSec: wait }), wait);
+      await new Promise((r) => setTimeout(r, wait * 1000));
+      continue;
+    }
+    return { status: res.status, body };
+  }
 }
 
 /** Ask the server which mode it runs in and who is signed in. A 404 means a server without auth: `none`. A network failure is not `none`. */

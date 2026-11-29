@@ -13,24 +13,24 @@ describe("role gating", () => {
   });
   it("viewer: read-only, no comments", () => {
     accounts();
-    applyAccess("p", { role: "viewer", canEdit: false, canComment: false, canManage: false });
+    applyAccess("p", { role: "viewer", canEdit: false, canComment: false, canManage: false, canClone: false });
     expect([canEditNow(), canCommentNow(), commentsViaRest()]).toEqual([false, false, false]);
   });
   it("commenter: read-only text, comments go through REST", () => {
     accounts();
-    applyAccess("p", { role: "commenter", canEdit: false, canComment: true, canManage: false });
+    applyAccess("p", { role: "commenter", canEdit: false, canComment: true, canManage: false, canClone: false });
     expect([canEditNow(), canCommentNow(), commentsViaRest()]).toEqual([false, true, true]);
   });
   it("editor and owner write the document themselves", () => {
     accounts();
-    applyAccess("p", { role: "editor", canEdit: true, canComment: true, canManage: false });
+    applyAccess("p", { role: "editor", canEdit: true, canComment: true, canManage: false, canClone: false });
     expect([canEditNow(), commentsViaRest()]).toEqual([true, false]);
-    applyAccess("p", { role: "owner", canEdit: true, canComment: true, canManage: true });
+    applyAccess("p", { role: "owner", canEdit: true, canComment: true, canManage: true, canClone: false });
     expect(useAccess.getState().canManage).toBe(true);
   });
   it("the server refusing writes (read-only message) turns an editor read-only, and a commenter's comments to REST", () => {
     accounts();
-    applyAccess("p", { role: "editor", canEdit: true, canComment: true, canManage: false });
+    applyAccess("p", { role: "editor", canEdit: true, canComment: true, canManage: false, canClone: false });
     useAccess.setState({ denied: "viewer" });
     expect(canEditNow()).toBe(false);
     expect(commentsViaRest()).toBe(true);

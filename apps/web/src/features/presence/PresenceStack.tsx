@@ -72,6 +72,7 @@ export function PersonCard({ person }: { person: Collaborator }) {
         <Avatar identity={user} size={40} live />
         <div className="pcard__who">
           <div className="pcard__name">{user.name}{person.isSelf && <span className="badge badge--accent">You</span>}{user.kind === "agent" && <span className="badge">AI agent</span>}{user.guest && <span className="badge" title="Joined with a link, without an account">Guest</span>}</div>
+          {user.kind === "agent" && user.ownerName && <div className="pcard__owner">Works for {user.ownerName}</div>}
           {(user.ip || !isAccounts()) && <button type="button" className="pcard__ip" onClick={copyIp} disabled={!user.ip} title="Copy IP address">
             <Globe size={12} aria-hidden="true" /><span className="tnum" title={ip.full || undefined}>{ip.text}{ip.hint && <em className="pcard__hint"> · {ip.hint}</em>}</span>{user.ip && <Copy size={11} aria-hidden="true" />}
           </button>}

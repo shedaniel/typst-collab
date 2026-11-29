@@ -5,7 +5,7 @@ export type ArtKey =
   | "stale" | "source" | "ptools" | "export" | "assets" | "templates"
   | "tools" | "connect" | "snapshots" | "review" | "agentAuthors"
   | "compose" | "tailnet" | "private" | "update"
-  | "roles" | "links" | "guests" | "invites" | "copy" | "admin";
+  | "roles" | "links" | "guests" | "invites" | "copy" | "admin" | "quotas" | "tokens";
 
 export interface Feature { title: string; text: string; art: ArtKey }
 /** `hidden` groups are kept in the data but not rendered until what they describe ships. */
@@ -59,7 +59,9 @@ export const GROUPS: FeatureGroup[] = [
     { art: "guests", title: "Guests, no account needed", text: "Whoever opens a link picks a name and gets a colour. Guests show up in presence and comments with a Guest badge, and can change their name and colour any time." },
     { art: "invites", title: "Invites and registration", text: "No email needed: an invite link creates an account, and can add the new person to a project. Registration can be closed, by invite, or open." },
     { art: "copy", title: "Copy to my account", text: "Where the owner allows it, anyone with an account can copy a shared project into their own: files and assets, none of the history." },
-    { art: "admin", title: "Administration", text: "Administrators manage users, sign people out of any device, create invites and decide the sharing policy: who may register, invite, edit through links and export." },
+    { art: "quotas", title: "Storage and limits", text: "A meter shows how much of your storage you use and warns before it is full. A project’s Storage view shows where the space goes and lets you delete the biggest files. Limits on uploads, files per project and connections keep a shared server healthy." },
+    { art: "tokens", title: "Agent tokens", text: "Create a token, choose read-only or read and write, optionally one project, and an expiry. The Connect dialog turns it into a ready-to-paste setup. Agents appear as “name (agent)” with the person they work for, and a revoked token stops working at once." },
+    { art: "admin", title: "Administration", text: "Administrators manage users and their storage, sign people out of any device, create invites, see every project and an audit log, and decide the sharing policy and limits: who may register, invite, edit through links and export." },
   ] },
 ];
 

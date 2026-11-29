@@ -18,6 +18,8 @@ export class CollabSession {
   private closedWhy = "";
   private synced = false;
   private listeners = new Set<() => void>();
+  /** Told about every permission-denied message (the snapshot string only changes when the reason does, and the server repeats the same one). */
+  private deniedListeners = new Set<(reason: string) => void>();
   /** Bumped on every status/sync change so React can subscribe cheaply. */
   private version = 0;
 
@@ -28,9 +30,9 @@ export class CollabSession {
     this.provider.on("status", ({ status }: { status: ConnectionStatus }) => { this.status = status; this.emit(); });
     this.provider.on("sync", (s: boolean) => { this.synced = s; this.emit(); });
     // accounts mode: the server tells read-only roles that their writes are dropped (y-protocols "permission denied")
-    this.provider.messageHandlers[2] = (_enc, dec, p) => authProtocol.readAuthMessage(dec, p.doc, (_doc, reason) => { this.denied = reason; this.emit(); });
+    this.provider.messageHandlers[2] = (_enc, dec, p) => authProtocol.readAuthMessage(dec, p.doc, (_doc, reason) => { this.denied = reason; this.emit(); this.deniedListeners.forEach((l) => l(reason)); });
     // y-websocket stops reconnecting on 4400-4499 and reports it here
-    this.provider.on("closed", (e: { code: number; reason?: string }) => { if (e.code === 4401 || e.code === 4403 || e.code === 4404) { this.closedCode = e.code; this.closedWhy = e.reason ?? ""; this.emit(); } });
+    this.provider.on("closed", (e: { code: number; reason?: string }) => { if (e.code === 4401 || e.code === 4403 || e.code === 4404 || e.code === 4429) { this.closedCode = e.code; this.closedWhy = e.reason ?? ""; this.emit(); } });
   }
 
   get awareness() { return this.provider.awareness; }
@@ -40,6 +42,11 @@ export class CollabSession {
   get closeCode() { return this.closedCode; }
   get closeReason() { return this.closedWhy; }
   get clientId() { return this.doc.clientID; }
+
+  onDenied(fn: (reason: string) => void) { this.deniedListeners.add(fn); return () => { this.deniedListeners.delete(fn); }; }
+
+  /** After a 4429 (too many connections) nothing reconnects by itself: the person decides, once they closed a tab. */
+  retry() { this.closedCode = null; this.closedWhy = ""; this.emit(); this.provider.connect(); }
 
   setIdentity(user: ClientIdentity, file: string | null | undefined) {
     const state: AwarenessState = { user, file: file ?? null };
