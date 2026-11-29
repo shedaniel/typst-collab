@@ -87,12 +87,24 @@ services:
       TS_USERSPACE: "true"
       TS_AUTH_ONCE: "true"
       TS_SERVE_CONFIG: /config/serve.json
+      # "https" (default; needs HTTPS certificates enabled in the tailnet) or "http"
+      TS_SERVE_PROTO: "${TS_SERVE_PROTO:-https}"
       TS_ENABLE_HEALTH_CHECK: "true"
       TS_LOCAL_ADDR_PORT: "127.0.0.1:9002"
+    # The serve config is generated at start-up instead of bind-mounted from a file: platforms like Coolify turn a
+    # missing/relative bind-mount source into an empty DIRECTORY ("read /config/serve.json: is a directory").
+    # `$$` is compose-escaping; ${TS_CERT_DOMAIN} is substituted by Tailscale itself (containerboot).
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        mkdir -p /config
+        if [ "$${TS_SERVE_PROTO:-https}" = "http" ]; then port=80; scheme=HTTP; else port=443; scheme=HTTPS; fi
+        printf '{"TCP":{"%s":{"%s":true}},"Web":{"$${TS_CERT_DOMAIN}:%s":{"Handlers":{"/":{"Proxy":"http://app:3000"}}}}}' "$$port" "$$scheme" "$$port" > /config/serve.json
+        exec /usr/local/bin/containerboot
     volumes:
       - tailscale-state:/var/lib/tailscale
-      # HTTPS (default) or the plain-HTTP variant ./deploy/tailscale-serve-http.json
-      - ${TS_SERVE_CONFIG_FILE:-./deploy/tailscale-serve.json}:/config/serve.json:ro
     depends_on:
       app:
         condition: service_healthy

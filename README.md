@@ -108,7 +108,7 @@ Everything is configured through environment variables; with Docker Compose put 
 | `MINIO_ROOT_USER` | `typstcollab` | MinIO root user (also used as the app's S3 access key by default). **Change it.** |
 | `MINIO_ROOT_PASSWORD` | `change-me-minio-secret` | MinIO root password (min. 8 chars). **Change it before first start.** |
 | `MINIO_CONSOLE_PORT` | `9001` | Host port for the MinIO console |
-| `MINIO_API_PORT` | `9000` | Host port for the S3 API; only used if you uncomment the mapping in `docker-compose.yml` |
+| `MINIO_API_PORT` | `9000` | Host port for the S3 API; only used if you uncomment the mapping in `docker-compose.override.yml` |
 | `MINIO_MEM_LIMIT` | `1g` | Memory limit of the MinIO container |
 | `MINIO_IMAGE` / `MC_IMAGE` | `docker.io/bitnamilegacy/minio:2025.7.23-debian-12-r5` | S3 server image, and the image providing `mc` for bucket creation (see [MinIO image](#minio-image)) |
 | `S3_ENDPOINT` | `http://minio:9000` | S3 endpoint the app talks to |
@@ -210,7 +210,7 @@ docker compose start app
 
 Restore: create the (empty) volumes, extract the archives into them with the same `tar xzf` commands, then `docker compose up -d`. To keep file ownership intact, extract as root (the default in the commands above) and avoid `--no-same-owner`.
 
-**S3 mirror** (assets only, can run while live; expose the S3 API port first, see `docker-compose.yml`):
+**S3 mirror** (assets only, can run while live; expose the S3 API port first by uncommenting the `9000` mapping in `docker-compose.override.yml`):
 
 ```bash
 mc alias set tc http://HOST:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"
@@ -278,11 +278,11 @@ TS_AUTHKEY=tskey-auth-xxxxxxxx docker compose -f docker-compose.tailscale.yml up
 ```
 
 1. Create an auth key at <https://login.tailscale.com/admin/settings/keys> (reusable is convenient; if the key is tagged also set `TS_EXTRA_ARGS=--advertise-tags=tag:typst-collab`).
-2. In the Tailscale admin console enable **MagicDNS** and **HTTPS certificates** (DNS page). No certificates / no HTTPS? Use the HTTP variant: `TS_SERVE_CONFIG_FILE=./deploy/tailscale-serve-http.json` (served at `http://typst-collab.<tailnet>.ts.net`; some browser features such as the installable app and Keyboard Lock need HTTPS).
+2. In the Tailscale admin console enable **MagicDNS** and **HTTPS certificates** (DNS page). No certificates / no HTTPS? Use the HTTP variant: `TS_SERVE_PROTO=http` (served at `http://typst-collab.<tailnet>.ts.net`; some browser features such as the installable app and Keyboard Lock need HTTPS).
 3. Set `PUBLIC_URL=https://typst-collab.<your-tailnet>.ts.net` so the "Connect AI agent" snippets show the right address, and change the MinIO credentials (`.env`).
 4. Open the node's URL from any device on your tailnet. Collaborators' presence shows their Tailscale IPs.
 
-Variables: `TS_AUTHKEY` (required), `TS_HOSTNAME` (default `typst-collab`), `TS_EXTRA_ARGS`, `TS_SERVE_CONFIG_FILE`, `TAILSCALE_IMAGE`. Node state lives in the `tailscale-state` volume, so the key is only needed on first start. The sidecar uses userspace networking (no `/dev/net/tun`, no extra capabilities), so it also runs under Coolify: use this file as the compose file and do **not** assign any domain to a service (Coolify would then publish it through its proxy). Use tailnet ACLs/tags to control who may connect: the app itself has no authentication. The data volumes are the same as the plain compose file (`name: typst-collab`), so you can switch between the two.
+Variables: `TS_AUTHKEY` (required), `TS_HOSTNAME` (default `typst-collab`), `TS_EXTRA_ARGS`, `TS_SERVE_PROTO` (`https`|`http`), `TAILSCALE_IMAGE`. Node state lives in the `tailscale-state` volume, so the key is only needed on first start. The sidecar uses userspace networking (no `/dev/net/tun`, no extra capabilities), so it also runs under Coolify: use this file as the compose file and do **not** assign any domain to a service (Coolify would then publish it through its proxy). Use tailnet ACLs/tags to control who may connect: the app itself has no authentication. The data volumes are the same as the plain compose file (`name: typst-collab`), so you can switch between the two.
 
 ## Deploying on Coolify (or any reverse-proxy platform)
 
