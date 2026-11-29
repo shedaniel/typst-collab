@@ -32,3 +32,4 @@ Dockerfile
 
 # load-test scripts + their private node_modules (never part of the image)
 scripts/loadtest
+e2e

@@ -1,0 +1,41 @@
+name: e2e setup
+description: Install bun, dependencies, the typst/tinymist/font toolchain (cached), a Playwright Chromium (cached) and build the web app once.
+inputs:
+  bun-version:
+    description: bun version
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version: ${{ inputs.bun-version }}
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.bun/install/cache
+        key: bun-${{ runner.os }}-${{ hashFiles('bun.lock', 'e2e/bun.lock') }}
+        restore-keys: bun-${{ runner.os }}-
+    # typst + tinymist + the font pack (scripts/fetch-fonts.sh builds the Dockerfile `fonts` stage, needs docker)
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .tools
+        key: tools-${{ runner.os }}-${{ hashFiles('scripts/versions.env', 'scripts/fetch-tools.sh', 'scripts/fetch-fonts.sh', 'scripts/font-pack.sh', 'scripts/fonts.sha256') }}
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ hashFiles('e2e/bun.lock') }}
+    - name: Toolchain
+      shell: bash
+      run: |
+        scripts/fetch-tools.sh
+        scripts/fetch-fonts.sh
+    - name: Install dependencies and the browser
+      shell: bash
+      run: |
+        bun install --frozen-lockfile
+        cd e2e
+        bun install --frozen-lockfile
+        bun run install:browsers -- --with-deps
+    - name: Build the web app (the e2e servers serve this build)
+      shell: bash
+      run: bun run build

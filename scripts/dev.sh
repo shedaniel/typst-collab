@@ -32,7 +32,8 @@ export PATH="$TOOLS_DIR:\$PATH"
 export PORT=3000
 export DATA_DIR="$ROOT/data"
 export PUBLIC_URL="http://localhost:3000"
-# the SPA has no login screens yet (docs/AUTH.md P5): develop against the open server unless AUTH_MODE is set
+# local development defaults to the open server (no sign-in): AUTH_MODE=accounts scripts/dev.sh run  (or export it) to work on the
+# login / sharing / admin screens (first start: admin/admin, then choose a new password)
 export AUTH_MODE="\${AUTH_MODE:-none}"
 export S3_ENDPOINT="http://localhost:$port"
 export S3_REGION="$region"
