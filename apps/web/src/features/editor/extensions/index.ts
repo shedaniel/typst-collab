@@ -13,6 +13,7 @@ import { editorTheme } from "./theme";
 import { typstLanguage } from "./language";
 import { bold, demoteHeading, inlineMath, inlineRaw, insertLink, italic, promoteHeading, setHeadingLevel, tabIndent } from "./commands";
 import { goToDefinition } from "../navigation";
+import { createFindPanel, findPanelKeymap, openFind } from "./findPanel";
 import { typstServerCompletion } from "../lsp/completion";
 import { snippetSource } from "./snippets";
 import { diagnosticsMirror } from "./diagnosticsMirror";
@@ -89,7 +90,7 @@ export function buildExtensions(b: EditorBuild): Extension[] {
     crosshairCursor(),
     highlightActiveLine(),
     highlightSelectionMatches({ minSelectionLength: 3 }),
-    search({ top: true }),
+    search({ top: true, createPanel: createFindPanel }),
     completionCompartment.of(completionExtension(b.lspReady)),
     lspUiCompartment.of(lspUiExtension(b.lspReady)),
     wrapCompartment.of(b.wrap ? EditorView.lineWrapping : []),
@@ -134,6 +135,8 @@ export function buildExtensions(b: EditorBuild): Extension[] {
       { key: "Alt-ArrowDown", run: moveLineDown },
       { key: "Mod-l", run: selectLine },
       { key: "Ctrl-g", run: gotoLine, preventDefault: true },
+      { key: "Mod-f", run: openFind, preventDefault: true },
+      ...findPanelKeymap,
       { key: "Shift-Alt-ArrowRight", run: selectParentSyntax, preventDefault: true },
       { key: "Shift-Alt-ArrowLeft", run: simplifySelection, preventDefault: true },
       { key: keyOf("edit.format"), run: formatDocument, preventDefault: true },

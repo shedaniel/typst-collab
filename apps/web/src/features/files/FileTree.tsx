@@ -258,7 +258,7 @@ export function FileTree({ projectId, entries, mainFile, collaborators, loading 
                 {!renaming && sev && <span className={`trow__diag trow__diag--${sev}`} role="img" aria-label={sev === "error" ? "Has errors" : "Has warnings"} />}
                 {!renaming && who && (
                   <span className="trow__who" aria-label={`Open for ${who.map((w) => w.user.name).join(", ")}`}>
-                    {who.slice(0, 3).map((w) => <Avatar key={w.clientId} identity={w.user} size={14} />)}
+                    {who.slice(0, 3).map((w) => <Avatar key={w.clientId} identity={w.user} size={14} live />)}
                   </span>
                 )}
               </div>

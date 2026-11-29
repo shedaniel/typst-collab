@@ -4,6 +4,7 @@ import { Awareness, applyAwarenessUpdate } from "y-protocols/awareness";
 import * as encoding from "lib0/encoding";
 import { getAssets, getDirs, getFiles, getMainFile, getMeta, DEFAULT_MAIN_FILE, type ClientIdentity } from "@typst-collab/shared";
 import type { ChangeEvent } from "../context";
+import { agentClientId, newAgentClients, registerAgentClient } from "./agent-clients";
 import { NotFoundError } from "./errors";
 import { log } from "./log";
 import type { ProjectsRepo } from "./repo";
@@ -35,6 +36,10 @@ export class LoadedDoc {
   readonly conns = new Set<DocConn>();
   readonly listeners = new Set<(e: ChangeEvent) => void>();
   readonly agents = new Map<string, { clientId: number; timer: ReturnType<typeof setTimeout> }>();
+  /** Per-agent virtual Yjs client ids for attribution (see agent-clients.ts). */
+  readonly agentClients = newAgentClients();
+  /** The server's own Yjs client id (restored after every agent transaction). */
+  readonly serverClientId = this.doc.clientID;
   refs = 0;
   rows = 0;
   /** Attribution of the synchronous server-side write in progress. */
@@ -92,12 +97,27 @@ export class DocManager {
     }
   }
 
-  /** Run `fn` in one Y transaction with the given origin, attributing it to `actor`. */
-  transact<T>(l: LoadedDoc, origin: "server" | "restore", actor: Actor, fn: () => T): T {
+  /**
+   * Run `fn` in one Y transaction with the given origin, attributing it to `actor`. Agent actors write with their own virtual Yjs
+   * client id (outermost transaction only) so blame shows which agent wrote the text; `opts.serverClient` keeps the server's id
+   * (e.g. template text of a project an agent creates).
+   */
+  transact<T>(l: LoadedDoc, origin: "server" | "restore", actor: Actor, fn: () => T, opts: { serverClient?: boolean } = {}): T {
     l.actor = actor ?? null;
+    const doc = l.doc as Y.Doc & { _transaction: unknown };
+    const agent = actor?.kind === "agent" && !opts.serverClient && doc._transaction === null ? actor : null;
+    let virtual = 0;
     try {
-      return l.doc.transact(fn, origin);
+      if (agent) {
+        virtual = agentClientId(l.doc, l.agentClients, l.id, agent, l.serverClientId, l.awareness.getStates().keys());
+        l.doc.clientID = virtual;
+      }
+      return l.doc.transact(() => {
+        if (agent) registerAgentClient(l.doc, l.agentClients, virtual, agent);
+        return fn();
+      }, origin);
     } finally {
+      if (agent) l.doc.clientID = l.serverClientId;
       l.actor = null;
     }
   }

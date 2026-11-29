@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "exports": { ".": "./src/index.ts" },
-  "scripts": { "typecheck": "tsc -p . --noEmit", "test": "bun test" },
+  "scripts": { "typecheck": "tsc -p . --noEmit", "test": "bun test --pass-with-no-tests" },
   "dependencies": { "yjs": "^13.6.27" },
   "devDependencies": { "typescript": "^5.9.0", "@types/bun": "latest" }
 }

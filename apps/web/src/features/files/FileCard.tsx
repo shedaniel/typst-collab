@@ -34,7 +34,7 @@ export function FileCard({ projectId, entry, isMain, viewers }: Props) {
         <dt>Type</dt><dd>{kind}{isMain ? " · main file" : ""}</dd>
         {entry.size != null && <><dt>Size</dt><dd className="tnum">{formatBytes(entry.size)}</dd></>}
         {entry.updatedAt != null && <><dt>Changed</dt><dd>{absoluteTime(entry.updatedAt)}</dd></>}
-        {viewers.length > 0 && <><dt>Open by</dt><dd className="hcard__viewers">{viewers.slice(0, 4).map((v) => <span key={v.clientId} className="hcard__viewer"><Avatar identity={v.user} size={14} />{v.user.name}</span>)}</dd></>}
+        {viewers.length > 0 && <><dt>Open by</dt><dd className="hcard__viewers">{viewers.slice(0, 4).map((v) => <span key={v.clientId} className="hcard__viewer"><Avatar identity={v.user} size={14} live />{v.user.name}</span>)}</dd></>}
       </dl>
     </div>
   );

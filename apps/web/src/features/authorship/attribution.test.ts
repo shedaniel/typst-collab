@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { getAuthors, getFiles } from "@typst-collab/shared";
-import { SERVER_AUTHOR, authorResolver, computeRuns, summarize } from "./attribution";
+import { SERVER_AUTHOR, authorResolver, computeRuns, currentByAuthorId, summarize } from "./attribution";
 
 const sync = (a: Y.Doc, b: Y.Doc) => { Y.applyUpdate(b, Y.encodeStateAsUpdate(a, Y.encodeStateVector(b))); Y.applyUpdate(a, Y.encodeStateAsUpdate(b, Y.encodeStateVector(a))); };
 
@@ -48,5 +48,42 @@ describe("attribution", () => {
     getAuthors(ann).set(String(ann.clientID), { name: "Brave Otter", icon: "otter", color: "#059669", kind: "human" });
     const resolve = authorResolver(ann, null);
     expect(resolve(ann.clientID)).toMatchObject({ name: "Brave Otter", color: "#059669", kind: "human" });
+  });
+
+  it("keys authors by a stable id: two sessions of one author are one author, and the newest entry colours all their text", () => {
+    const { ann, bob } = twoWriters();
+    // Bob, in a past session (this clientID) and now (a new one), is the same author "h:bob"
+    getAuthors(ann).set(String(bob.clientID), { id: "h:bob", name: "Quiet Fox", icon: "fox", color: "#dc2626", kind: "human", at: 100 });
+    const later = new Y.Doc();
+    Y.applyUpdate(later, Y.encodeStateAsUpdate(ann));
+    getAuthors(ann).set(String(later.clientID), { id: "h:bob", name: "Bold Fox", icon: "fox", color: "#7c3aed", kind: "human", at: 200 });
+    const t = getFiles(ann).get("main.typ")!;
+    const runs = computeRuns(t);
+    const resolve = authorResolver(ann, null);
+    const bobRun = runs.find((r) => r.client === bob.clientID)!;
+    // the old session's text shows the CURRENT name and colour, under one stable key
+    expect(resolve(bobRun.client)).toMatchObject({ key: "h:bob", name: "Bold Fox", color: "#7c3aed" });
+    expect(resolve(later.clientID).key).toBe("h:bob");
+  });
+
+  it("a map update restyles without re-attributing: same runs, new colours from a fresh resolver", () => {
+    const { ann } = twoWriters();
+    getAuthors(ann).set(String(ann.clientID), { id: "h:ann", name: "Swift Otter", icon: "otter", color: "#2563eb", kind: "human", at: 1 });
+    const runs = computeRuns(getFiles(ann).get("main.typ")!);
+    const before = authorResolver(ann, null);
+    const annRun = runs.find((r) => before(r.client).key === "h:ann")!;
+    expect(before(annRun.client).color).toBe("#2563eb");
+    getAuthors(ann).set(String(ann.clientID), { id: "h:ann", name: "Swift Otter", icon: "otter", color: "#db2777", kind: "human", at: 2 }); // colour change only
+    const after = authorResolver(ann, null);
+    expect(after(annRun.client).color).toBe("#db2777");
+    expect(computeRuns(getFiles(ann).get("main.typ")!)).toEqual(runs); // nothing about who wrote what changed
+  });
+
+  it("older entries without an id are keyed by name; agents are recognised", () => {
+    const m = currentByAuthorId([["1", { name: "Old", icon: "fox", color: "#111111", kind: "human" }], ["2", { id: "agent:claude-code", name: "claude-code (agent)", icon: "robot", color: "#222222", kind: "agent" }]]);
+    expect([...m.keys()].sort()).toEqual(["agent:claude-code", "n:Old"]);
+    const doc = new Y.Doc();
+    getAuthors(doc).set(String(doc.clientID), { id: "agent:claude-code", name: "claude-code (agent)", icon: "robot", color: "#222222", kind: "agent" });
+    expect(authorResolver(doc, null)(doc.clientID)).toMatchObject({ kind: "agent", icon: "robot", key: "agent:claude-code" });
   });
 });

@@ -1,12 +1,12 @@
 import * as Y from "yjs";
-import { getAuthors } from "@typst-collab/shared";
+import { getAuthors, type AuthorInfo } from "@typst-collab/shared";
 
 /** A stretch of live text written by one Yjs client. Offsets are UTF-16 indexes into the current text. */
 export interface Run { from: number; to: number; client: number }
 
-export interface Author { key: string; name: string; color: string; kind: "human" | "agent" | "server" }
+export interface Author { /** stable author id (`h:…`, `agent:…`, or `n:<name>` for older data) */ key: string; name: string; color: string; icon?: string; kind: "human" | "agent" | "server" }
 
-export const SERVER_AUTHOR: Author = { key: "~server", name: "Server / agent", color: "#8b8f98", kind: "server" };
+export const SERVER_AUTHOR: Author = { key: "~server", name: "Server / agent", color: "#8b8f98", icon: "robot", kind: "server" };
 
 /**
  * Attribute every live character of `ytext` to the client that inserted it, via `toDelta(snapshot, emptySnapshot, computeYChange)`:
@@ -39,20 +39,43 @@ export function runIndexAt(runs: Run[], pos: number): number {
   return lo;
 }
 
-/** Map client ids to people: the shared `authors` map first, then Y.PermanentUserData, else "Server / agent". */
+/** The stable id of an `authors` entry; older entries (no `id`) are keyed by name. */
+export const authorIdOf = (info: AuthorInfo) => info.id ?? `n:${info.name}`;
+
+/** For each author id, its current entry: the one written last (`at`), so a rename or colour change reaches all past text. */
+export function currentByAuthorId(entries: Iterable<[string, AuthorInfo]>): Map<string, AuthorInfo> {
+  const byId = new Map<string, AuthorInfo>();
+  for (const [, info] of entries) {
+    const id = authorIdOf(info);
+    const cur = byId.get(id);
+    if (!cur || (info.at ?? 0) > (cur.at ?? 0)) byId.set(id, info);
+  }
+  return byId;
+}
+
+const asAuthor = (id: string, info: AuthorInfo): Author => ({
+  key: id, name: info.name, color: info.color, icon: info.icon,
+  kind: info.kind === "agent" || / \(agent\)$/.test(info.name) ? "agent" : "human",
+});
+
+/**
+ * Map client ids to authors: the shared `authors` map first (grouped by stable id, current entry wins), then
+ * Y.PermanentUserData, else "Server / agent". Build a new resolver whenever the map changes: it only restyles, runs stay.
+ */
 export function authorResolver(doc: Y.Doc, pud: Y.PermanentUserData | null): (client: number) => Author {
   const authors = getAuthors(doc);
+  const byId = currentByAuthorId(authors.entries());
   const cache = new Map<number, Author>();
   return (client) => {
     let a = cache.get(client);
     if (a) return a;
     const info = authors.get(String(client));
-    const name = info?.name ?? pud?.getUserByClientId(client) ?? null;
-    a = !name ? SERVER_AUTHOR : {
-      key: name, name,
-      color: info?.color ?? hashColor(name),
-      kind: info?.kind === "agent" || / \(agent\)$/.test(name) ? "agent" : "human",
-    };
+    if (info) a = asAuthor(authorIdOf(info), byId.get(authorIdOf(info)) ?? info);
+    else {
+      const name = pud?.getUserByClientId(client) ?? null;
+      const legacy = name ? byId.get(`n:${name}`) : undefined;
+      a = !name ? SERVER_AUTHOR : legacy ? asAuthor(`n:${name}`, legacy) : { key: `n:${name}`, name, color: hashColor(name), kind: / \(agent\)$/.test(name) ? "agent" : "human" };
+    }
     cache.set(client, a);
     return a;
   };

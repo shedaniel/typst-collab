@@ -247,7 +247,7 @@ export class ProjectStoreImpl implements ProjectStore {
       for (const [p, content] of Object.entries(tpl.files)) files.set(p, new Y.Text(content));
       getMeta(l.doc).set("mainFile", tpl.mainFile);
       getMeta(l.doc).set("name", name);
-    }));
+    }, { serverClient: true })); // template text stays "Server" even when an agent creates the project
     this.docs.flushMeta();
     this.activity.record({ projectId: id, kind: "create", actor: input.creator ?? null, detail: `created the project${input.templateId && input.templateId !== "blank" ? ` from template “${tpl.summary.name}”` : ""}`, at: now });
     return this.repo.get(id)!;

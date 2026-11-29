@@ -1,14 +1,40 @@
+import { useMemo } from "react";
 import { Users } from "lucide-react";
+import { getAuthors } from "@typst-collab/shared";
 import { Tip } from "~/ui/Tooltip";
+import { useSession } from "~/features/collab/hooks";
+import { authorId } from "~/lib/identity";
+import { currentByAuthorId, authorIdOf } from "./attribution";
+import { useAuthorDirectory } from "./directory";
 import { useAuthorship } from "./store";
 
-/** Status bar switch for "Show authorship". */
+/** Everyone who has written in this project, current colours; follows the `authors` map live. */
+function useAuthorList() {
+  const session = useSession();
+  const version = useAuthorDirectory((s) => s.version);
+  return useMemo(() => {
+    void version;
+    return [...currentByAuthorId(getAuthors(session.doc).entries()).entries()].map(([id, info]) => ({ id, info }));
+  }, [session, version]);
+}
+
+/** Status bar switch for "Show authorship": coloured dots for the authors, and who they are on hover. */
 export function AuthorshipToggle() {
   const { enabled, toggle } = useAuthorship();
+  const authors = useAuthorList();
+  const me = authorId();
+  const desc = authors.length
+    ? authors.map(({ id, info }) => `${info.name.replace(/ \(agent\)$/, "")}${id === me ? " (you)" : ""}${info.kind === "agent" ? " · agent" : ""}`).join("\n")
+    : "Tint text by the person who wrote it";
   return (
-    <Tip label={enabled ? "Hide authorship" : "Show authorship"} desc="Tint text by the person who wrote it" side="top">
+    <Tip label={enabled ? "Hide authorship" : "Show authorship"} desc={desc} side="top">
       <button type="button" className={`sb-btn${enabled ? " is-on" : ""}`} aria-pressed={enabled} aria-label="Show authorship" onClick={toggle}>
         <Users size={13} /><span>Authors</span>
+        {authors.length > 0 && (
+          <span className="sb-authors" aria-hidden="true">
+            {authors.slice(0, 4).map(({ id, info }) => <i key={id} data-author={authorIdOf(info)} className={`sb-authors__dot${info.kind === "agent" ? " is-agent" : ""}`} style={{ background: info.color }} />)}
+          </span>
+        )}
       </button>
     </Tip>
   );

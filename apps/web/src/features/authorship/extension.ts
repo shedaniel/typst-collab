@@ -2,10 +2,10 @@ import { StateEffect, StateField, type Extension, type Range } from "@codemirror
 import { Decoration, EditorView, ViewPlugin, hoverTooltip, showPanel, type DecorationSet, type Panel, type ViewUpdate } from "@codemirror/view";
 import type * as Y from "yjs";
 import { getAuthors, YKEY_COLLAB } from "@typst-collab/shared";
-import { useIdentity } from "~/lib/identity";
+import { authorId } from "~/lib/identity";
 import { authorResolver, computeRuns, runIndexAt, summarize, type Author, type Run } from "./attribution";
 import { permanentUsers } from "./registry";
-import { useAuthorship } from "./store";
+import { useAuthorship, isShown } from "./store";
 import "./authorship.css";
 
 const setOn = StateEffect.define<boolean>();
@@ -31,14 +31,29 @@ class Blame {
   constructor(readonly view: EditorView, readonly ytext: Y.Text) {
     const doc = ytext.doc!;
     this.resolve = authorResolver(doc, permanentUsers(doc));
-    this.unsub = useAuthorship.subscribe((s) => { if (this.live && s.enabled !== view.state.field(onField)) view.dispatch({ effects: setOn.of(s.enabled) }); });
+    this.unsub = useAuthorship.subscribe((s, prev) => {
+      if (!this.live) return;
+      if (s.enabled !== view.state.field(onField)) view.dispatch({ effects: setOn.of(s.enabled) });
+      else if (s.showPeople !== prev.showPeople || s.showAgents !== prev.showAgents) this.restyle();
+    });
     ytext.observe(this.schedule);
     getAuthors(doc).observe(this.onPeople);
     doc.getMap(YKEY_COLLAB.users).observeDeep(this.onPeople);
     if (view.state.field(onField)) queueMicrotask(() => this.recompute());
   }
 
-  private onPeople = () => { this.resolve = authorResolver(this.ytext.doc!, permanentUsers(this.ytext.doc!)); this.schedule(); };
+  /** The `authors` map or the user mappings changed (also remotely): re-resolve names and colours and redraw. Runs are kept: nothing was re-attributed. */
+  private onPeople = () => {
+    this.resolve = authorResolver(this.ytext.doc!, permanentUsers(this.ytext.doc!));
+    this.restyle();
+    this.schedule(); // a brand-new author may have written text: the throttled recompute picks that up
+  };
+
+  restyle() {
+    if (!this.live || !this.view.state.field(onField)) return;
+    this.version++;
+    this.view.dispatch({ effects: refreshed.of(null) });
+  }
 
   schedule = () => {
     if (!this.live || !this.view.state.field(onField) || this.timer) return;
@@ -79,6 +94,7 @@ class Blame {
         const tally = new Map<string, { a: Author; n: number }>();
         for (let i = runIndexAt(this.runs, line.from); i < this.runs.length && this.runs[i]!.from < line.to; i++) {
           const r = this.runs[i]!, a = this.resolve(r.client);
+          if (!isShown(a.kind)) continue;
           const n = Math.min(r.to, line.to) - Math.max(r.from, line.from);
           const t = tally.get(a.key) ?? { a, n: 0 };
           t.n += n;
@@ -90,6 +106,7 @@ class Blame {
       }
       for (let i = runIndexAt(this.runs, from); i < this.runs.length && this.runs[i]!.from < to; i++) {
         const r = this.runs[i]!, a = this.resolve(r.client);
+        if (!isShown(a.kind)) continue;
         const s = Math.max(r.from, from), e = Math.min(r.to, to);
         if (e > s) out.push(Decoration.mark({ class: "cm-author", attributes: { style: `--ac: ${a.color}` } }).range(s, e));
       }
@@ -112,6 +129,17 @@ class Blame {
   }
 }
 
+const BOT_SVG = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>';
+
+/** A swatch for people, the robot for agents; both in the author's current colour. */
+function authorMark(a: Author): HTMLElement {
+  const el = document.createElement("span");
+  if (a.kind === "human") { el.className = "cm-authors__sw"; return el; }
+  el.className = "cm-authors__bot";
+  el.innerHTML = BOT_SVG;
+  return el;
+}
+
 function legend(view: EditorView, plugin: ViewPlugin<Blame>): Panel {
   const dom = document.createElement("div");
   dom.className = "cm-authors";
@@ -121,7 +149,8 @@ function legend(view: EditorView, plugin: ViewPlugin<Blame>): Panel {
     if (!blame || blame.version === seen) return;
     seen = blame.version;
     const total = blame.runs.reduce((n, r) => n + r.to - r.from, 0) || 1;
-    const me = useIdentity.getState().identity.name;
+    const me = authorId();
+    const shown = useAuthorship.getState();
     dom.replaceChildren();
     const title = dom.appendChild(document.createElement("span"));
     title.className = "cm-authors__title";
@@ -131,16 +160,32 @@ function legend(view: EditorView, plugin: ViewPlugin<Blame>): Panel {
     const rows = summarize(blame.runs, blame.resolve);
     for (const { author, chars } of rows) {
       const li = list.appendChild(document.createElement("li"));
-      li.className = "cm-authors__item";
+      const isMe = author.key === me;
+      li.className = `cm-authors__item${isShown(author.kind, shown) ? "" : " is-off"}`;
+      li.dataset.author = author.key;
       li.style.setProperty("--ac", author.color);
-      li.title = `${author.name}${author.key === me ? " (you)" : ""}: ${chars.toLocaleString()} characters`;
-      li.appendChild(document.createElement("span")).className = "cm-authors__sw";
-      li.appendChild(document.createElement("span")).textContent = `${author.name}${author.key === me ? " (you)" : ""}`;
+      li.title = `${author.name}${isMe ? " (you)" : ""}${author.kind === "human" ? "" : ", agent"}: ${chars.toLocaleString()} characters`;
+      li.appendChild(authorMark(author));
+      li.appendChild(document.createElement("span")).textContent = `${author.name.replace(/ \(agent\)$/, "")}${isMe ? " (you)" : ""}`;
+      if (author.kind === "agent") { const chip = li.appendChild(document.createElement("span")); chip.className = "cm-authors__chip"; chip.textContent = "agent"; }
       const pct = li.appendChild(document.createElement("span"));
       pct.className = "cm-authors__pct";
       pct.textContent = `${Math.max(1, Math.round((chars / total) * 100))}%`;
     }
     if (!rows.length) list.appendChild(document.createElement("li")).textContent = "Attributing…";
+    // show / hide people and agents
+    const kinds = dom.appendChild(document.createElement("span"));
+    kinds.className = "cm-authors__kinds";
+    for (const [kind, label, on] of [["people", "People", shown.showPeople], ["agents", "Agents", shown.showAgents]] as const) {
+      const b = kinds.appendChild(document.createElement("button"));
+      b.type = "button";
+      b.className = "cm-authors__kind";
+      b.name = kind;
+      b.setAttribute("aria-pressed", String(on));
+      b.title = `${on ? "Hide" : "Show"} text written by ${kind}`;
+      b.textContent = label;
+      b.addEventListener("click", () => useAuthorship.getState().setKind(kind, !on));
+    }
     const close = dom.appendChild(document.createElement("button"));
     close.type = "button";
     close.className = "cm-authors__close";
@@ -169,8 +214,9 @@ export function authorshipExtension(ytext: Y.Text): Extension {
           const dom = document.createElement("div");
           dom.className = "cm-author-tip";
           dom.style.setProperty("--ac", a.color);
-          dom.appendChild(document.createElement("span")).className = "cm-authors__sw";
-          dom.appendChild(document.createElement("span")).textContent = `${a.kind === "server" ? "" : "Written by "}${a.name}${a.key === useIdentity.getState().identity.name ? " (you)" : ""}`;
+          dom.appendChild(authorMark(a));
+          dom.appendChild(document.createElement("span")).textContent = `${a.kind === "server" ? "" : "Written by "}${a.name.replace(/ \(agent\)$/, "")}${a.key === authorId() ? " (you)" : ""}`;
+          if (a.kind === "agent") { const chip = dom.appendChild(document.createElement("span")); chip.className = "cm-authors__chip"; chip.textContent = "agent"; }
           return { dom };
         },
       };

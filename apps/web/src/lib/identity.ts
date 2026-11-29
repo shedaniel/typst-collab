@@ -2,16 +2,19 @@ import { create } from "zustand";
 import { randomIdentity, AVATAR_ICONS, IDENTITY_COLORS, type ClientIdentity, type SessionInfo } from "@typst-collab/shared";
 
 const STORAGE_KEY = "typst-collab:identity";
+
+/** A stable per-browser author id: attribution is keyed by it, so renames and colour changes never split one person in two. */
+const newAuthorId = () => `h:${(crypto.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36)).replace(/-/g, "").slice(0, 16)}`;
 /** Display names: 1 to 32 characters. */
 export const NAME_MAX = 32;
 
-function readStored(): ClientIdentity | null {
+function readStored(): (ClientIdentity & { authorId?: string }) | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const v = JSON.parse(raw) as Partial<ClientIdentity>;
     if (typeof v.name === "string" && typeof v.icon === "string" && typeof v.color === "string") {
-      return { name: v.name, icon: v.icon, color: v.color, kind: "human" };
+      return { name: v.name, icon: v.icon, color: v.color, kind: "human", authorId: (v as { authorId?: string }).authorId };
     }
   } catch {
     /* storage unavailable or corrupt: fall through to a fresh identity */
@@ -21,7 +24,7 @@ function readStored(): ClientIdentity | null {
 
 function persist(identity: ClientIdentity) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ name: identity.name, icon: identity.icon, color: identity.color }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ name: identity.name, icon: identity.icon, color: identity.color, authorId: authorId() }));
   } catch {
     /* non-fatal */
   }
@@ -40,9 +43,13 @@ interface IdentityState {
 }
 
 const initial = readStored();
+let currentAuthorId: string = initial?.authorId ?? newAuthorId();
+/** This browser's stable author id (created once, persisted with the identity). */
+export const authorId = () => currentAuthorId;
+if (initial && !initial.authorId) persist({ name: initial.name, icon: initial.icon, color: initial.color }); // older identity: give it its stable id now
 
 export const useIdentity = create<IdentityState>((set, get) => ({
-  identity: initial ?? randomIdentity(),
+  identity: initial ? { name: initial.name, icon: initial.icon, color: initial.color, kind: "human" as const } : randomIdentity(),
   ready: false,
   setName(name) {
     const clean = name.trim().slice(0, NAME_MAX);
@@ -80,7 +87,7 @@ export const useIdentity = create<IdentityState>((set, get) => ({
         const session = (await res.json()) as SessionInfo;
         const stored = readStored();
         const base = stored ?? session.identity;
-        const identity = { ...base, ip: session.identity.ip, kind: "human" as const };
+        const identity = { name: base.name, icon: base.icon, color: base.color, ip: session.identity.ip, kind: "human" as const };
         if (!stored) persist(identity);
         set({ identity, ready: true });
         return;

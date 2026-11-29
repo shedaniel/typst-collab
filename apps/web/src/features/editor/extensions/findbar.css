@@ -1,0 +1,48 @@
+/* Find / replace bar (extensions/findPanel.tsx). Tokens only: it follows the theme in light and dark. */
+.findbar-host { container: findbar / inline-size; background: var(--surface); }
+
+.findbar {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 4px; row-gap: 6px; align-items: start;
+  padding: 6px 10px 7px 6px; font-family: var(--font-ui); font-size: 12.5px; color: var(--ink);
+  border-bottom: 1px solid var(--line); box-shadow: var(--shadow-1);
+}
+.findbar:not(:has(.findbar__chev)) { grid-template-columns: minmax(0, 1fr); padding-left: 10px; }
+.findbar__chev { grid-row: 1 / span 2; width: 22px; height: 28px; display: grid; place-items: center; border: 0; border-radius: var(--r-xs); background: transparent; color: var(--ink-3); padding: 0; }
+.findbar__chev:hover { background: var(--surface-2); color: var(--ink); }
+.findbar__row { grid-column: 2; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.findbar:not(:has(.findbar__chev)) .findbar__row { grid-column: 1; }
+
+/* the field: one rounded box holding the input and the option toggles, like the rest of the app's inputs */
+.findbar__field { flex: 1 1 180px; min-width: 130px; display: flex; align-items: center; gap: 2px; height: 28px; padding: 0 3px 0 9px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--paper); transition: border-color var(--t-fast), box-shadow var(--t-fast); }
+.findbar__field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 22%, transparent); }
+.findbar__field.is-bad { border-color: color-mix(in oklch, var(--error) 70%, var(--line)); }
+.findbar__field.is-bad:focus-within { border-color: var(--error); box-shadow: 0 0 0 3px color-mix(in oklch, var(--error) 20%, transparent); }
+.findbar__input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: var(--ink); font: inherit; padding: 0; }
+.findbar__input::placeholder { color: var(--ink-faint); }
+.findbar__toggles { display: flex; gap: 1px; flex: none; }
+.findbar__toggle { min-width: 24px; height: 22px; padding: 0 4px; border: 1px solid transparent; border-radius: var(--r-xs); background: transparent; color: var(--ink-3); font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; line-height: 1; }
+.findbar__toggle:hover { background: var(--surface-2); color: var(--ink); }
+.findbar__toggle.is-on { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-strong); }
+
+.findbar__count { flex: none; min-width: 68px; text-align: center; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.findbar__count.is-none, .findbar__count.is-error { color: color-mix(in oklch, var(--error) 78%, var(--ink-3)); }
+.findbar__nav { display: flex; align-items: center; gap: 1px; flex: none; }
+.findbar__btn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 28px; height: 28px; padding: 0 5px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--ink-2); font: inherit; }
+.findbar__btn:hover { background: var(--surface-2); color: var(--ink); }
+.findbar__btn:active { background: var(--surface-3); }
+.findbar__btn--text { padding: 0 8px; border-color: var(--line); background: var(--paper); margin-right: 2px; }
+.findbar__btn--text:hover { background: var(--surface-2); }
+.findbar__close { margin-left: auto; color: var(--ink-3); }
+.findbar button:focus-visible, .findbar input:focus-visible { outline: none; }
+.findbar button:focus-visible { box-shadow: var(--focus); }
+
+/* narrow editors: the count and the buttons wrap under the field; icon-only below that */
+@container findbar (max-width: 440px) {
+  .findbar__field { flex-basis: 100%; }
+  .findbar__close { margin-left: 0; }
+  .findbar__row:not(.findbar__row--replace) .findbar__count { margin-right: auto; text-align: left; padding-left: 2px; }
+}
+@container findbar (max-width: 330px) {
+  .findbar__label, .findbar__btn--all { display: none; }
+  .findbar__btn--text { padding: 0 5px; }
+}

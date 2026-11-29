@@ -1,3 +1,4 @@
+import { currentIdentity, useAuthorDirectory } from "~/features/authorship/directory";
 import { Facet, Prec, RangeSet, StateEffect, StateField, type EditorState, type Extension, type Range } from "@codemirror/state";
 import {
   Decoration, EditorView, GutterMarker, ViewPlugin, WidgetType, gutter, hoverTooltip, showTooltip, type Command, type DecorationSet, type Tooltip,
@@ -290,7 +291,7 @@ const sync = ViewPlugin.fromClass(class {
       if (!this.live) return;
       const items: Item[] = ix.list.filter((e) => e.anchor.file === cfg.path && e.place && !e.place.orphaned).map((e) => ({
         id: e.id, kind: e.kind, from: Math.min(e.place!.from, view.state.doc.length), to: Math.min(e.place!.to, view.state.doc.length),
-        color: e.author?.color ?? "var(--accent)", open: isOpen(e), count: e.messages.length, entry: e,
+        color: e.author ? currentIdentity(e.author).color : "var(--accent)", open: isOpen(e), count: e.messages.length, entry: e,
         replacement: e.kind === "suggestion" && e.suggestion?.status === "open" ? e.suggestion.replacement : null,
       }));
       view.dispatch({ effects: setItems.of(items) });
@@ -306,7 +307,7 @@ const sync = ViewPlugin.fromClass(class {
       if (prev.active === active && prev.showResolved === s.showResolved && !!prev.draft === !!draft) return;
       view.dispatch({ effects: setUi.of({ active, showResolved: s.showResolved, draft: keepDraft }) });
     };
-    this.unsubs.push(ix.subscribe(pushItems), useCommentUi.subscribe(() => queueMicrotask(pushUi)));
+    this.unsubs.push(ix.subscribe(pushItems), useCommentUi.subscribe(() => queueMicrotask(pushUi)), useAuthorDirectory.subscribe(() => queueMicrotask(pushItems))); // an author's colour changed: restyle thread marks
     queueMicrotask(() => { pushItems(); pushUi(); });
   }
   destroy() { this.live = false; this.unsubs.forEach((u) => u()); }

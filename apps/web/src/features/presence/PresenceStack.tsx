@@ -39,7 +39,7 @@ function PersonAvatar({ person }: { person: Collaborator }) {
         aria-expanded={open} onPointerEnter={show} onPointerLeave={hide} onFocus={show} onBlur={hide} onClick={() => { if (!person.isSelf) toggleFollow(); else setOpen((o) => !o); }}
         onContextMenu={(e) => { e.preventDefault(); setOpen(false); setMenu({ x: e.clientX, y: e.clientY }); }}
       >
-        <Avatar identity={person.user} size={26} ring />
+        <Avatar identity={person.user} size={26} ring live />
         <span className="pstack__dot" style={{ background: person.user.color }} aria-hidden="true" />
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchor={ref} placement="bottom" role="tooltip" className="pcard">
@@ -68,7 +68,7 @@ export function PersonCard({ person }: { person: Collaborator }) {
   return (
     <div className="pcard__body">
       <div className="pcard__head">
-        <Avatar identity={user} size={40} />
+        <Avatar identity={user} size={40} live />
         <div className="pcard__who">
           <div className="pcard__name">{user.name}{person.isSelf && <span className="badge badge--accent">You</span>}{user.kind === "agent" && <span className="badge">AI agent</span>}</div>
           <button type="button" className="pcard__ip" onClick={copyIp} disabled={!user.ip} title="Copy IP address">

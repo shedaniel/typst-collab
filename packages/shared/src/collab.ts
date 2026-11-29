@@ -14,7 +14,7 @@ import { getFiles } from "./ydoc";
  *   doc.getMap("users")                      RESERVED: Y.PermanentUserData store (maps Yjs clientIDs -> user descriptions) used for
  *                                            per-author attribution (blame). Every client calls `new Y.PermanentUserData(doc)` and
  *                                            `.setUserMapping(doc, doc.clientID, identity.name)`. Do not use this key for anything else.
- *   doc.getMap<AuthorInfo>("authors")        String(clientID) -> AuthorInfo (latest name/icon/colour of the session that owns that clientID).
+ *   doc.getMap<AuthorInfo>("authors")        String(clientID) -> AuthorInfo (name/icon/colour/stable author id of the session that owns that clientID).
  *                                            Written by the web app the first time a session edits, and again when the user renames;
  *                                            lets blame show current names and colours. Clients without an entry fall back to the
  *                                            PermanentUserData name; unmapped clientIDs (server REST/MCP writes) are "Server / agent".
@@ -28,7 +28,13 @@ import { getFiles } from "./ydoc";
  */
 export const YKEY_COLLAB = { threads: "threads", users: "users", authors: "authors" } as const;
 
-export type AuthorInfo = Pick<ClientIdentity, "name" | "icon" | "color" | "kind">;
+/**
+ * One `authors` entry. `id` is the STABLE author id shared by every clientID (session) of one author: humans `h:<random>`
+ * (persisted per browser), agents `agent:<lowercased name>`. `at` is when the entry was written; for one `id` the entry with the
+ * greatest `at` (missing = 0) is the author's current name / icon / colour, which restyles all of that author's past text.
+ * Entries without `id` (older data) are keyed by name (`n:<name>`).
+ */
+export type AuthorInfo = Pick<ClientIdentity, "name" | "icon" | "color" | "kind"> & { id?: string; at?: number };
 export const getAuthors = (doc: Y.Doc) => doc.getMap<AuthorInfo>(YKEY_COLLAB.authors);
 
 export type ThreadKind = "comment" | "suggestion" | "pin";

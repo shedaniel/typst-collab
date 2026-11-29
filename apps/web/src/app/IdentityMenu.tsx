@@ -19,12 +19,12 @@ export function IdentityMenu({ size = 28, takenNames = [] }: { size?: number; ta
     <>
       <Tip label={`You are ${identity.name}`}>
         <button ref={ref} type="button" className="identity-btn" aria-haspopup="dialog" aria-expanded={open} aria-label={`Profile: ${identity.name}`} onClick={() => setOpen((o) => !o)}>
-          <Avatar identity={identity} size={size} />
+          <Avatar identity={identity} size={size} live />
         </button>
       </Tip>
       <Popover open={open} onClose={() => setOpen(false)} anchor={ref} placement="bottom-end" label="Your profile" className="identity-pop">
         <div className="identity-pop__head">
-          <Avatar identity={identity} size={52} />
+          <Avatar identity={identity} size={52} live />
           <div className="identity-pop__who">
             <NameField name={identity.name} taken={takenNames} onCommit={setName} />
             <div className="identity-pop__ip" title="The address collaborators see next to your name">
