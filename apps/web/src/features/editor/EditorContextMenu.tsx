@@ -1,0 +1,114 @@
+import { create } from "zustand";
+import { EditorView } from "@codemirror/view";
+import { formatDocument, jumpToDefinition } from "@codemirror/lsp-client";
+import { ContextMenu, type MenuItem } from "~/ui/Menu";
+import { editorBridge } from "./bridge";
+import { bold, italic, insertLink } from "./extensions/commands";
+import { findReferencesCommand, quickFixCommand, renameCommand } from "./lsp/features";
+import { toggleComment } from "@codemirror/commands";
+import { useLsp } from "./lsp/store";
+import { toast } from "~/lib/toasts";
+import { ignoreHitOnce, replaceHit, spellHitAt, type SpellHit } from "~/features/spell/extension";
+import { suggestFor } from "~/features/spell/client";
+import { addToPersonal, addToProject, ignoreInFile } from "~/features/spell/dictionary";
+import { currentSession } from "~/features/collab/current";
+import { useWorkspace } from "~/features/workspace/store";
+import type { Command } from "@codemirror/view";
+
+const useMenu = create<{ at: { x: number; y: number } | null; spell: { hit: SpellHit; suggestions: string[] } | null }>(() => ({ at: null, spell: null }));
+
+/** Open the menu at a point, with spelling suggestions first when the word under it is flagged. */
+async function openAt(view: EditorView, x: number, y: number, pos: number) {
+  const hit = spellHitAt(view, pos);
+  let spell: { hit: SpellHit; suggestions: string[] } | null = null;
+  if (hit && hit.kind === "spelling") spell = { hit, suggestions: await suggestFor(hit.lang, hit.word) };
+  else if (hit) spell = { hit, suggestions: [] };
+  useMenu.setState({ at: { x, y }, spell });
+}
+
+/** Cmd/Ctrl-. : spelling fixes when the caret is on a flagged word, language-server quick fixes otherwise. */
+export const spellOrQuickFix: Command = (view) => {
+  const pos = view.state.selection.main.head;
+  if (spellHitAt(view, pos)) { const c = view.coordsAtPos(pos); void openAt(view, c?.left ?? 200, (c?.bottom ?? 200) + 4, pos); return true; }
+  return quickFixCommand(view);
+};
+
+/** Right-click in the editor. Placing the caret under the pointer first (unless it is inside the selection). */
+export const editorContextMenu = EditorView.domEventHandlers({
+  contextmenu(e, view) {
+    e.preventDefault();
+    const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+    const sel = view.state.selection.main;
+    if (pos != null && (pos < sel.from || pos > sel.to)) view.dispatch({ selection: { anchor: pos } });
+    void openAt(view, e.clientX, e.clientY, pos ?? sel.head);
+    return true;
+  },
+});
+
+export function EditorContextMenu() {
+  const at = useMenu((s) => s.at);
+  const spell = useMenu((s) => s.spell);
+  const lsp = useLsp((s) => s.status === "ready");
+  const close = () => { useMenu.setState({ at: null, spell: null }); requestAnimationFrame(() => editorBridge.focus()); };
+  const view = () => editorBridge.view;
+  const run = (cmd: (v: EditorView) => boolean) => () => { const v = view(); if (v) cmd(v); };
+  const hasSel = !!view() && !view()!.state.selection.main.empty;
+
+  const copy = async (cut: boolean) => {
+    const v = view();
+    if (!v) return;
+    const { from, to } = v.state.selection.main;
+    await navigator.clipboard?.writeText(v.state.sliceDoc(from, to));
+    if (cut) v.dispatch({ changes: { from, to }, userEvent: "delete.cut" });
+  };
+  const paste = async () => {
+    const v = view();
+    if (!v) return;
+    try { v.dispatch(v.state.replaceSelection(await navigator.clipboard.readText()), { userEvent: "input.paste", scrollIntoView: true }); }
+    catch { toast.info("Paste with the keyboard", "The browser blocked clipboard access from the menu."); }
+  };
+
+  const spellItems = (): MenuItem[] => {
+    if (!spell) return [];
+    const { hit, suggestions } = spell;
+    const v = view();
+    const session = currentSession.get();
+    const path = useWorkspace.getState().active;
+    if (!v) return [];
+    if (hit.kind !== "spelling") return [{ id: "fixw", label: hit.kind === "repeat" ? "Remove repeated word" : "Remove extra space", onSelect: () => replaceHit(v, hit, hit.kind === "repeat" ? "" : ""), }, { id: "ign1", label: "Ignore once", onSelect: () => ignoreHitOnce(v, hit) }, { separator: true }];
+    return [
+      { heading: `“${hit.word}” may be misspelled` },
+      ...(suggestions.length ? suggestions.map((s, i) => ({ id: `sg${i}`, label: s, onSelect: () => replaceHit(v, hit, s) })) : [{ id: "nosg", label: "No suggestions", disabled: true, onSelect: () => undefined }]),
+      { separator: true },
+      { id: "addp", label: "Add to project dictionary", disabled: !session, onSelect: () => session && addToProject(session, hit.word) },
+      { id: "addm", label: "Add to my dictionary", onSelect: () => addToPersonal(hit.word) },
+      { id: "ign1", label: "Ignore once", onSelect: () => ignoreHitOnce(v, hit) },
+      { id: "ignf", label: "Ignore all in this file", disabled: !path, onSelect: () => path && ignoreInFile(path, hit.word) },
+      { separator: true },
+    ];
+  };
+
+  return (
+    <ContextMenu
+      point={at} onClose={close}
+      items={at ? [
+        ...spellItems(),
+        { id: "def", label: "Go to definition", shortcut: "F12", disabled: !lsp, onSelect: run(jumpToDefinition) },
+        { id: "refs", label: "Find references", shortcut: "Shift-F12", disabled: !lsp, onSelect: run(findReferencesCommand) },
+        { id: "rename", label: "Rename symbol", shortcut: "F2", disabled: !lsp, onSelect: run(renameCommand) },
+        { id: "fix", label: "Quick fix", shortcut: "Mod-.", disabled: !lsp, onSelect: run(quickFixCommand) },
+        { separator: true },
+        { id: "cut", label: "Cut", shortcut: "Mod-x", disabled: !hasSel, onSelect: () => void copy(true) },
+        { id: "copy", label: "Copy", shortcut: "Mod-c", disabled: !hasSel, onSelect: () => void copy(false) },
+        { id: "paste", label: "Paste", shortcut: "Mod-v", onSelect: () => void paste() },
+        { separator: true },
+        { id: "bold", label: "Bold", shortcut: "Mod-b", onSelect: run(bold) },
+        { id: "italic", label: "Italic", shortcut: "Mod-i", onSelect: run(italic) },
+        { id: "link", label: "Link", shortcut: "Mod-Shift-k", onSelect: run(insertLink) },
+        { id: "comment", label: "Toggle comment", shortcut: "Mod-/", onSelect: run(toggleComment) },
+        { separator: true },
+        { id: "format", label: "Format document", shortcut: "Shift-Alt-f", disabled: !lsp, onSelect: run(formatDocument) },
+      ] : []}
+    />
+  );
+}

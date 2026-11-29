@@ -1,0 +1,85 @@
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { Download, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import type { ProjectSummary } from "@typst-collab/shared";
+import { Avatar } from "~/ui/Avatar";
+import { Menu, useMenu } from "~/ui/Menu";
+import { confirmDialog } from "~/ui/confirm";
+import { api, errorMessage, exportUrl } from "~/lib/api";
+import { absoluteTime, relativeTime } from "~/lib/time";
+import { downloadUrl } from "~/lib/download";
+import { toast } from "~/lib/toasts";
+
+interface Props {
+  project: ProjectSummary;
+  onChange(p: ProjectSummary): void;
+  onDeleted(id: string): void;
+}
+
+export function ProjectRow({ project, onChange, onDeleted }: Props) {
+  const menu = useMenu();
+  const [renaming, setRenaming] = useState(false);
+  const [draft, setDraft] = useState(project.name);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => { if (renaming) { inputRef.current?.focus(); inputRef.current?.select(); } }, [renaming]);
+
+  const commit = async () => {
+    setRenaming(false);
+    const name = draft.trim();
+    if (!name || name === project.name) { setDraft(project.name); return; }
+    try {
+      onChange(await api.updateProject(project.id, { name }));
+    } catch (e) {
+      setDraft(project.name);
+      toast.error("Couldn’t rename the project", errorMessage(e));
+    }
+  };
+
+  const remove = async () => {
+    const ok = await confirmDialog({
+      title: `Delete “${project.name}”?`,
+      message: "Every file, asset and version in this project is removed for everyone. This cannot be undone.",
+      confirmLabel: "Delete project", danger: true,
+    });
+    if (!ok) return;
+    try { await api.deleteProject(project.id); onDeleted(project.id); toast.success(`Deleted “${project.name}”`); }
+    catch (e) { toast.error("Couldn’t delete the project", errorMessage(e)); }
+  };
+
+  return (
+    <li className="prow">
+      <div className="prow__main">
+        {renaming ? (
+          <input
+            ref={inputRef} className="prow__rename" value={draft} aria-label="Project name" maxLength={80}
+            onChange={(e) => setDraft(e.target.value)} onBlur={() => void commit()}
+            onKeyDown={(e) => { if (e.key === "Enter") void commit(); if (e.key === "Escape") { setDraft(project.name); setRenaming(false); } }}
+          />
+        ) : (
+          <Link to={`/p/${project.id}`} className="prow__name">{project.name}</Link>
+        )}
+        <span className="prow__leader" aria-hidden="true" />
+      </div>
+      <div className="prow__meta">
+        <span className="prow__files tnum">{project.fileCount} {project.fileCount === 1 ? "file" : "files"}</span>
+        <span className="prow__editor">
+          {project.lastEditor ? <><Avatar identity={project.lastEditor} size={18} /> <span>{project.lastEditor.name}</span></> : <span className="prow__nobody">no edits yet</span>}
+        </span>
+        <time className="prow__time tnum" dateTime={new Date(project.updatedAt).toISOString()} title={absoluteTime(project.updatedAt)}>{relativeTime(project.updatedAt)}</time>
+        <button ref={menu.ref} type="button" className="icon-btn prow__more" aria-label={`Actions for ${project.name}`} aria-haspopup="menu" aria-expanded={menu.open} onClick={menu.toggle}>
+          <MoreHorizontal size={16} />
+        </button>
+      </div>
+      <Menu
+        open={menu.open} onClose={menu.close} anchor={menu.ref} placement="bottom-end"
+        items={[
+          { id: "rename", label: "Rename", icon: <Pencil size={14} />, onSelect: () => { setDraft(project.name); setRenaming(true); } },
+          { id: "zip", label: "Download ZIP", icon: <Download size={14} />, onSelect: () => downloadUrl(exportUrl(project.id, "zip")) },
+          { separator: true },
+          { id: "delete", label: "Delete…", icon: <Trash2 size={14} />, danger: true, onSelect: () => void remove() },
+        ]}
+      />
+    </li>
+  );
+}

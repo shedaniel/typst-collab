@@ -1,0 +1,143 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { FileUp, Plus, Search } from "lucide-react";
+import type { ProjectSummary } from "@typst-collab/shared";
+import { Wordmark } from "~/app/Logo";
+import { ThemeMenu } from "~/app/ThemeMenu";
+import { IdentityMenu } from "~/app/IdentityMenu";
+import { api, errorMessage } from "~/lib/api";
+import { useAsync } from "~/lib/useAsync";
+import { toast } from "~/lib/toasts";
+import { ProjectRow } from "./ProjectRow";
+import { NewProjectDialog } from "./NewProjectDialog";
+import { EmptyProjects } from "./EmptyProjects";
+import "./home.css";
+
+type Sort = "recent" | "name" | "created";
+
+export function HomePage() {
+  const navigate = useNavigate();
+  const projects = useAsync(() => api.projects(), []);
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<Sort>("recent");
+  const [creating, setCreating] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => { document.title = "Projects · Typst Collab"; }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement).tagName;
+      if (e.key === "/" && tag !== "INPUT" && tag !== "TEXTAREA" && !(e.target as HTMLElement).isContentEditable) { e.preventDefault(); searchRef.current?.focus(); }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setCreating(true); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const list = (projects.data ?? []).filter((p) => !q || p.name.toLowerCase().includes(q));
+    return [...list].sort((a, b) =>
+      sort === "name" ? a.name.localeCompare(b.name) : sort === "created" ? b.createdAt - a.createdAt : b.updatedAt - a.updatedAt);
+  }, [projects.data, query, sort]);
+
+  const importZip = async (file: File) => {
+    if (!/\.zip$/i.test(file.name)) { toast.error("That is not a ZIP file", "Export a project as ZIP and import it again."); return; }
+    setImporting(true);
+    try {
+      const p = await api.importZip(file, file.name.replace(/\.zip$/i, ""));
+      toast.success(`Imported “${p.name}”`);
+      navigate(`/p/${p.id}`);
+    } catch (e) {
+      toast.error("Import failed", errorMessage(e));
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    const f = e.dataTransfer.files[0];
+    if (f) void importZip(f);
+  };
+
+  const replace = (p: ProjectSummary) => projects.set((list) => (list ?? []).map((x) => (x.id === p.id ? p : x)));
+  const drop = (id: string) => projects.set((list) => (list ?? []).filter((x) => x.id !== id));
+
+  return (
+    <div
+      className={`home${dragging ? " is-dragging" : ""}`}
+      onDragOver={(e) => { if (e.dataTransfer.types.includes("Files")) { e.preventDefault(); setDragging(true); } }}
+      onDragLeave={(e) => { if (e.currentTarget === e.target) setDragging(false); }}
+      onDrop={onDrop}
+    >
+      <header className="home__bar">
+        <Link to="/" className="home__brand" aria-label="Typst Collab"><Wordmark /></Link>
+        <div className="home__bar-actions">
+          <ThemeMenu />
+          <IdentityMenu />
+        </div>
+      </header>
+
+      <main className="home__main">
+        <div className="home__head">
+          <div>
+            <h1 className="home__title">Projects</h1>
+            <p className="home__sub">
+              {projects.data ? `${projects.data.length} ${projects.data.length === 1 ? "document" : "documents"}, open to everyone on this network` : " "}
+            </p>
+          </div>
+          <div className="home__cta">
+            <input ref={fileRef} type="file" accept=".zip,application/zip" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importZip(f); e.target.value = ""; }} />
+            <button type="button" className={`btn${importing ? " is-busy" : ""}`} onClick={() => fileRef.current?.click()} disabled={importing}>
+              <FileUp size={15} /> Import ZIP
+            </button>
+            <button type="button" className="btn btn--primary" onClick={() => setCreating(true)}>
+              <Plus size={15} /> New project
+            </button>
+          </div>
+        </div>
+
+        <div className="home__tools" role="search">
+          <label className="home__search">
+            <Search size={15} aria-hidden="true" />
+            <input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a project" aria-label="Search projects" spellCheck={false} />
+          </label>
+          <div className="segmented" role="group" aria-label="Sort projects">
+            {([["recent", "Recent"], ["name", "Name"], ["created", "Created"]] as [Sort, string][]).map(([k, label]) => (
+              <button key={k} type="button" aria-pressed={sort === k} onClick={() => setSort(k)}>{label}</button>
+            ))}
+          </div>
+        </div>
+
+        {projects.loading && !projects.data ? (
+          <div className="home__list" aria-busy="true" aria-label="Loading projects">
+            {[0, 1, 2, 3].map((i) => <div key={i} className="skeleton home__skel" style={{ opacity: 1 - i * 0.2 }} />)}
+          </div>
+        ) : projects.error && !projects.data ? (
+          <div className="home__error" role="alert">
+            <h2>Can’t load your projects</h2>
+            <p>{projects.error.message}</p>
+            <button type="button" className="btn" onClick={projects.reload}>Try again</button>
+          </div>
+        ) : projects.data?.length === 0 ? (
+          <EmptyProjects onCreate={() => setCreating(true)} onPickTemplate={(id) => navigate(`/?template=${id}`)} />
+        ) : visible.length === 0 ? (
+          <p className="home__none">Nothing called “{query}”. <button type="button" className="link-btn" onClick={() => setQuery("")}>Clear the search</button></p>
+        ) : (
+          <ol className="home__list">
+            {visible.map((p) => <ProjectRow key={p.id} project={p} onChange={replace} onDeleted={drop} />)}
+          </ol>
+        )}
+      </main>
+
+      <NewProjectDialog open={creating} onClose={() => setCreating(false)} />
+      {dragging && <div className="home__drop" aria-hidden="true"><div><FileUp size={28} /><p>Drop a ZIP to import it as a project</p></div></div>}
+    </div>
+  );
+}

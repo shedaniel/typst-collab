@@ -1,0 +1,2 @@
+.avatar { flex: none; border-radius: 50%; }
+.avatar--ring { box-shadow: 0 0 0 2px var(--surface); }

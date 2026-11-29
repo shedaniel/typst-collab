@@ -1,0 +1,93 @@
+/* Design tokens. One source of truth; light/dark switch through `light-dark()`.
+   Direction: a composing room — warm paper, ink-blue type, one teal accent. */
+:root {
+  color-scheme: light dark;
+
+  --font-ui: "Instrument Sans Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-serif: "Newsreader Variable", "Iowan Old Style", Georgia, serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* surfaces */
+  --paper: light-dark(oklch(0.992 0.004 90), oklch(0.205 0.012 262));
+  --surface: light-dark(oklch(0.972 0.007 88), oklch(0.172 0.012 262));
+  --surface-2: light-dark(oklch(0.95 0.008 88), oklch(0.235 0.013 262));
+  --surface-3: light-dark(oklch(0.92 0.01 88), oklch(0.285 0.014 262));
+  --desk: light-dark(oklch(0.93 0.008 88), oklch(0.15 0.01 262));
+  --overlay: light-dark(oklch(0.99 0.004 90), oklch(0.235 0.013 262));
+  --scrim: light-dark(oklch(0.25 0.02 265 / 0.32), oklch(0.05 0.01 262 / 0.6));
+
+  /* lines */
+  --line: light-dark(oklch(0.875 0.01 88), oklch(0.31 0.013 262));
+  --line-soft: light-dark(oklch(0.925 0.008 88), oklch(0.255 0.012 262));
+
+  /* ink */
+  --ink: light-dark(oklch(0.24 0.02 265), oklch(0.93 0.008 90));
+  --ink-2: light-dark(oklch(0.4 0.02 265), oklch(0.78 0.01 90));
+  --ink-3: light-dark(oklch(0.52 0.015 265), oklch(0.66 0.012 90));
+  --ink-faint: light-dark(oklch(0.66 0.012 265), oklch(0.5 0.012 262));
+
+  /* accent (Typst teal) */
+  --accent: light-dark(oklch(0.5 0.1 205), oklch(0.77 0.11 200));
+  --accent-strong: light-dark(oklch(0.42 0.095 207), oklch(0.85 0.1 198));
+  --accent-soft: light-dark(oklch(0.94 0.03 200), oklch(0.29 0.045 205));
+  --accent-line: light-dark(oklch(0.82 0.06 200), oklch(0.42 0.07 205));
+  --on-accent: light-dark(oklch(0.99 0.01 200), oklch(0.17 0.02 210));
+  --accent-solid: light-dark(oklch(0.5 0.1 205), oklch(0.77 0.11 200));
+
+  /* semantic */
+  --error: light-dark(oklch(0.52 0.19 27), oklch(0.74 0.15 25));
+  --error-soft: light-dark(oklch(0.955 0.03 25), oklch(0.29 0.06 25));
+  --warn: light-dark(oklch(0.52 0.12 68), oklch(0.82 0.13 80));
+  --warn-soft: light-dark(oklch(0.96 0.04 85), oklch(0.29 0.05 75));
+  --ok: light-dark(oklch(0.48 0.12 155), oklch(0.78 0.14 155));
+  --ok-soft: light-dark(oklch(0.95 0.04 155), oklch(0.27 0.05 155));
+
+  /* code syntax */
+  --syn-comment: light-dark(oklch(0.58 0.02 90), oklch(0.58 0.02 250));
+  --syn-heading: light-dark(oklch(0.3 0.09 250), oklch(0.85 0.07 230));
+  --syn-keyword: light-dark(oklch(0.5 0.17 330), oklch(0.78 0.13 335));
+  --syn-function: light-dark(oklch(0.47 0.12 255), oklch(0.78 0.11 245));
+  --syn-string: light-dark(oklch(0.48 0.11 150), oklch(0.8 0.13 150));
+  --syn-number: light-dark(oklch(0.55 0.14 55), oklch(0.82 0.12 70));
+  --syn-math: light-dark(oklch(0.5 0.12 195), oklch(0.8 0.1 195));
+  --syn-label: light-dark(oklch(0.52 0.15 20), oklch(0.8 0.12 20));
+  --syn-escape: light-dark(oklch(0.55 0.13 40), oklch(0.8 0.11 45));
+  --syn-raw: light-dark(oklch(0.45 0.06 280), oklch(0.8 0.06 285));
+  --syn-operator: light-dark(oklch(0.45 0.04 265), oklch(0.78 0.03 265));
+  --syn-link: light-dark(oklch(0.48 0.12 235), oklch(0.78 0.11 235));
+
+  --spell: light-dark(oklch(0.55 0.17 295), oklch(0.78 0.13 295));
+
+  /* rainbow brackets */
+  --rb-0: light-dark(oklch(0.5 0.14 250), oklch(0.78 0.11 250));
+  --rb-1: light-dark(oklch(0.52 0.14 150), oklch(0.8 0.13 150));
+  --rb-2: light-dark(oklch(0.55 0.15 60), oklch(0.82 0.12 75));
+  --rb-3: light-dark(oklch(0.5 0.17 330), oklch(0.78 0.13 335));
+  --rb-4: light-dark(oklch(0.5 0.12 200), oklch(0.8 0.1 195));
+
+  /* geometry */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 9px;
+  --r-lg: 14px;
+  --bar-h: 46px;
+  --status-h: 26px;
+  --focus: 0 0 0 2px var(--paper), 0 0 0 4px var(--accent);
+
+  /* depth: offset + soft blur, tinted by the ink */
+  --shadow-1: 0 1px 2px light-dark(oklch(0.3 0.03 265 / 0.08), oklch(0 0 0 / 0.4));
+  --shadow-2: 0 4px 14px -2px light-dark(oklch(0.3 0.03 265 / 0.12), oklch(0 0 0 / 0.45)),
+    0 1px 3px light-dark(oklch(0.3 0.03 265 / 0.08), oklch(0 0 0 / 0.35));
+  --shadow-3: 0 18px 48px -12px light-dark(oklch(0.3 0.03 265 / 0.28), oklch(0 0 0 / 0.65)),
+    0 4px 12px light-dark(oklch(0.3 0.03 265 / 0.1), oklch(0 0 0 / 0.4));
+  --page-shadow: 0 1px 2px light-dark(oklch(0.3 0.03 265 / 0.16), oklch(0 0 0 / 0.5)),
+    0 8px 28px -6px light-dark(oklch(0.3 0.03 265 / 0.22), oklch(0 0 0 / 0.55));
+
+  /* motion */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --t-fast: 120ms;
+  --t-med: 200ms;
+}
+
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }

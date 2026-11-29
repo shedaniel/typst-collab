@@ -1,0 +1,39 @@
+.pstack { display: flex; align-items: center; padding-left: 8px; }
+.pstack__item { position: relative; margin-left: -8px; padding: 0; border: 0; background: none; border-radius: 50%; transition: transform var(--t-fast) var(--ease); animation: pop-in 220ms var(--ease) backwards; }
+.pstack__item:hover, .pstack__item:focus-visible { transform: translateY(-1px); z-index: 2; }
+.pstack__item.is-self .avatar { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--accent-line); }
+.pstack__dot { position: absolute; right: -1px; bottom: -1px; width: 8px; height: 8px; border-radius: 50%; box-shadow: 0 0 0 2px var(--surface); display: none; }
+.pstack__more { margin-left: 4px; height: 26px; min-width: 26px; padding: 0 7px; border: 0; border-radius: 13px; background: var(--surface-3); color: var(--ink-2); font-size: 12px; font-weight: 600; }
+.pstack__more:hover { background: var(--accent-soft); color: var(--accent-strong); }
+.pcard { width: 268px; padding: 0; }
+.pcard--list { display: grid; }
+.pcard--list .pcard__body + .pcard__body { border-top: 1px solid var(--line-soft); }
+.pcard__body { padding: 12px 14px; display: grid; gap: 10px; }
+.pcard__head { display: flex; gap: 11px; align-items: center; }
+.pcard__who { min-width: 0; display: grid; gap: 3px; }
+.pcard__name { font-family: var(--font-serif); font-size: 17px; font-weight: 500; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; letter-spacing: -0.01em; }
+.pcard__ip { display: inline-flex; align-items: center; gap: 6px; padding: 1px 0; border: 0; background: none; color: var(--ink-2); font-family: var(--font-mono); font-size: 12px; border-radius: 4px; width: fit-content; }
+.pcard__ip:not(:disabled):hover { color: var(--accent-strong); }
+.pcard__ip svg:last-child { opacity: 0; transition: opacity var(--t-fast); }
+.pcard__ip:hover svg:last-child { opacity: 1; }
+.pcard__file { font-size: 12.5px; color: var(--ink-3); padding-top: 8px; border-top: 1px solid var(--line-soft); }
+.pcard__goto { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0; color: var(--ink-2); }
+.pcard__goto:hover { color: var(--accent-strong); }
+.pcard__goto strong { font-weight: 600; color: var(--ink); }
+
+.pstack__item.is-followed::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 2px solid var(--accent); animation: breathe 1.6s infinite; }
+.follow { display: flex; align-items: center; gap: 9px; padding: 4px 8px 4px 14px; font-size: 12.5px; background: color-mix(in oklch, var(--follow-color, var(--accent)) 12%, var(--surface)); border-bottom: 1px solid color-mix(in oklch, var(--follow-color, var(--accent)) 30%, var(--line)); flex: none; }
+.follow__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--follow-color, var(--accent)); animation: breathe 1.4s infinite; }
+.follow .btn { margin-left: auto; }
+
+.pcard__hint { font-style: normal; color: var(--ink-3); font-family: var(--font-ui); font-size: 11.5px; }
+.pcard__ip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 190px; }
+.pcard__name { min-width: 0; overflow-wrap: anywhere; }
+.pcard__who { flex: 1; }
+
+/* the "+N" list is a compact roster: no per-row buttons, the whole row follows on click */
+.pcard--list .pcard__body { padding: 8px 12px; gap: 4px; }
+.pcard--list .pcard__head .avatar { width: 30px; height: 30px; }
+.pcard--list .pcard__name { font-size: 15px; }
+.pcard--list .btn { display: none; }
+.pcard--list .pcard__file { padding-top: 4px; border-top: 0; }

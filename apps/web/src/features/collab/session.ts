@@ -1,0 +1,53 @@
+import * as Y from "yjs";
+import { WebsocketProvider } from "y-websocket";
+import type { AwarenessState, ClientIdentity } from "@typst-collab/shared";
+
+export type ConnectionStatus = "connecting" | "connected" | "disconnected";
+
+/** Everything a workspace needs from the realtime layer. One per open project. */
+export class CollabSession {
+  readonly doc = new Y.Doc();
+  readonly provider: WebsocketProvider;
+  private status: ConnectionStatus = "connecting";
+  private synced = false;
+  private listeners = new Set<() => void>();
+  /** Bumped on every status/sync change so React can subscribe cheaply. */
+  private version = 0;
+
+  constructor(readonly projectId: string, identity: ClientIdentity) {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    this.provider = new WebsocketProvider(`${proto}://${location.host}/ws/yjs`, projectId, this.doc, { connect: true, maxBackoffTime: 8000 });
+    this.setIdentity(identity, null);
+    this.provider.on("status", ({ status }: { status: ConnectionStatus }) => { this.status = status; this.emit(); });
+    this.provider.on("sync", (s: boolean) => { this.synced = s; this.emit(); });
+  }
+
+  get awareness() { return this.provider.awareness; }
+  get connection() { return this.status; }
+  get isSynced() { return this.synced; }
+  get clientId() { return this.doc.clientID; }
+
+  setIdentity(user: ClientIdentity, file: string | null | undefined) {
+    const state: AwarenessState = { user, file: file ?? null };
+    const cur = this.awareness.getLocalState() as Partial<AwarenessState> | null;
+    this.awareness.setLocalState({ ...cur, ...state });
+  }
+
+  setFile(file: string | null) {
+    this.awareness.setLocalStateField("file", file);
+  }
+
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => { this.listeners.delete(fn); };
+  };
+  snapshot = () => { void this.version; return `${this.status}|${this.synced}`; };
+  private emit() { this.version++; this.listeners.forEach((l) => l()); }
+
+  destroy() {
+    this.awareness.setLocalState(null);
+    this.provider.destroy();
+    this.doc.destroy();
+    this.listeners.clear();
+  }
+}

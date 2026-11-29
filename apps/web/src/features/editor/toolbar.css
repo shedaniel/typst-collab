@@ -1,0 +1,8 @@
+.fmtbar { display: flex; align-items: center; gap: 2px; height: 34px; padding: 0 8px; flex: none; background: var(--paper); border-bottom: 1px solid var(--line-soft); min-width: 0; overflow: hidden; }
+.fmt-btn { width: 28px; height: 26px; }
+.fmt-btn:disabled { opacity: 0.35; }
+.fmt-glyph { font-family: var(--font-serif); font-size: 17px; line-height: 1; }
+.fmt-menu-icon { display: grid; place-items: center; }
+.fmtbar__mode { margin-right: 6px; padding: 1px 8px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-strong); font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; }
+.fmtbar__group { display: flex; align-items: center; gap: 2px; }
+.fmtbar__sep { width: 1px; height: 16px; background: var(--line); margin: 0 5px; }

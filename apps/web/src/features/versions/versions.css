@@ -1,0 +1,49 @@
+.vsave { display: flex; gap: 8px; }
+.vlist__loading { display: flex; align-items: center; gap: 10px; color: var(--ink-3); padding: 20px 4px; }
+.vlist__empty { color: var(--ink-3); padding: 8px 0; max-width: 46ch; }
+.vlist { display: grid; gap: 16px; }
+.vday__title { font-family: var(--font-serif); font-size: 15px; font-weight: 500; font-style: italic; color: var(--ink-3); margin-bottom: 6px; }
+.vday__list { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--line); margin-left: 7px; }
+.vrow { position: relative; display: flex; align-items: center; gap: 12px; padding: 8px 0 8px 18px; }
+.vrow::before { content: ""; position: absolute; left: -4px; top: 50%; width: 7px; height: 7px; margin-top: -3.5px; border-radius: 50%; background: var(--surface-3); box-shadow: 0 0 0 3px var(--overlay); }
+.vrow--manual::before { background: var(--accent); }
+.vrow--pre-restore::before { background: var(--warn); }
+.vrow__mark { display: none; }
+.vrow__main { flex: 1; min-width: 0; }
+.vrow__title { display: flex; align-items: center; gap: 8px; font-weight: 550; }
+.vrow__meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--ink-3); }
+.vrow__by { display: inline-flex; align-items: center; gap: 5px; }
+
+.vcmp { display: grid; gap: 12px; min-height: 0; grid-template-rows: auto 1fr; height: calc(100dvh - 120px); }
+.vcmp__bar { display: flex; align-items: center; gap: 12px; }
+.vcmp__title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.vcmp__when { color: var(--ink-3); font-size: 12.5px; }
+.vcmp__same { padding: 30px 4px; color: var(--ink-2); }
+.vcmp__same-title { font-family: var(--font-serif); font-size: 20px; color: var(--ink); margin-bottom: 4px; }
+.vcmp__grid { display: grid; grid-template-columns: 230px 1fr; gap: 14px; min-height: 0; }
+.vcmp__files { display: flex; flex-direction: column; gap: 2px; overflow: auto; padding-right: 4px; border-right: 1px solid var(--line-soft); }
+.vcmp__assets { font-size: 12px; color: var(--ink-3); padding: 8px 8px 0; }
+.vfile { display: flex; align-items: center; gap: 7px; padding: 6px 8px; border: 0; border-radius: var(--r-xs); background: transparent; text-align: left; color: var(--ink-2); }
+.vfile:hover { background: var(--surface-2); }
+.vfile.is-active { background: var(--accent-soft); color: var(--accent-strong); }
+.vfile__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.vfile__stat { font-size: 11px; font-family: var(--font-mono); }
+.vfile__add { color: var(--ok); }
+.vfile__del { color: var(--error); }
+.vdiff { display: flex; flex-direction: column; min-height: 0; min-width: 0; border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
+.vdiff__heads { display: grid; grid-template-columns: 1fr 1fr; font-size: 12px; font-weight: 600; color: var(--ink-3); background: var(--surface); border-bottom: 1px solid var(--line); }
+.vdiff__heads span { padding: 6px 12px; }
+.vdiff__heads span + span { border-left: 1px solid var(--line); }
+.vdiff__host { flex: 1; min-height: 0; overflow: auto; }
+.vdiff__host .cm-mergeView { height: 100%; }
+.vdiff__host .cm-editor { height: auto; font-size: 12.5px; }
+.vdiff__host .cm-mergeView .cm-scroller { overflow: visible; }
+.vdiff__host .cm-changedLine, .vdiff__host .cm-inlineChangedLine { background: color-mix(in oklch, var(--ok) 11%, transparent) !important; }
+.vdiff__host .cm-deletedChunk { background: color-mix(in oklch, var(--error) 9%, transparent) !important; }
+.vdiff__host .cm-deletedChunk .cm-deletedLine, .vdiff__host .cm-deletedLine { background: transparent !important; }
+.vdiff__host .cm-changedText { background: color-mix(in oklch, var(--ok) 30%, transparent) !important; }
+.vdiff__host .cm-deletedText { background: color-mix(in oklch, var(--error) 28%, transparent) !important; }
+.vdiff__host .cm-collapsedLines { background: var(--surface-2); color: var(--ink-3); font-family: var(--font-ui); font-size: 11.5px; padding: 3px 12px; }
+.vdiff__host .cm-merge-a .cm-changedLine { background: color-mix(in oklch, var(--error) 9%, transparent) !important; }
+.vdiff__host .cm-merge-a .cm-changedText { background: color-mix(in oklch, var(--error) 28%, transparent) !important; }
+@media (max-width: 900px) { .vcmp__grid { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } .vcmp__files { flex-direction: row; overflow-x: auto; border-right: 0; } }

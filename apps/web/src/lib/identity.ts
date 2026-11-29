@@ -1,0 +1,108 @@
+import { create } from "zustand";
+import { randomIdentity, AVATAR_ICONS, IDENTITY_COLORS, type ClientIdentity, type SessionInfo } from "@typst-collab/shared";
+
+const STORAGE_KEY = "typst-collab:identity";
+
+function readStored(): ClientIdentity | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const v = JSON.parse(raw) as Partial<ClientIdentity>;
+    if (typeof v.name === "string" && typeof v.icon === "string" && typeof v.color === "string") {
+      return { name: v.name, icon: v.icon, color: v.color, kind: "human" };
+    }
+  } catch {
+    /* storage unavailable or corrupt: fall through to a fresh identity */
+  }
+  return null;
+}
+
+function persist(identity: ClientIdentity) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ name: identity.name, icon: identity.icon, color: identity.color }));
+  } catch {
+    /* non-fatal */
+  }
+}
+
+interface IdentityState {
+  /** Local identity. `ip` is filled in once /api/session answers. */
+  identity: ClientIdentity;
+  ready: boolean;
+  setName(name: string): void;
+  reroll(parts: "icon" | "color" | "all", taken?: Iterable<string>): void;
+  setIcon(icon: string): void;
+  setColor(color: string): void;
+  /** Called once at startup: asks the server for our IP (and an identity if we have none). */
+  hydrate(): Promise<void>;
+}
+
+const initial = readStored();
+
+export const useIdentity = create<IdentityState>((set, get) => ({
+  identity: initial ?? randomIdentity(),
+  ready: false,
+  setName(name) {
+    const clean = name.trim().slice(0, 40);
+    if (!clean) return;
+    const identity = { ...get().identity, name: clean };
+    persist(identity);
+    set({ identity });
+  },
+  setIcon(icon) {
+    const identity = { ...get().identity, icon };
+    persist(identity);
+    set({ identity });
+  },
+  setColor(color) {
+    const identity = { ...get().identity, color };
+    persist(identity);
+    set({ identity });
+  },
+  reroll(parts, taken = []) {
+    const cur = get().identity;
+    const fresh = randomIdentity(taken);
+    const next: ClientIdentity = {
+      ...cur,
+      ...(parts === "all" ? { name: fresh.name, icon: fresh.icon, color: fresh.color } : {}),
+      ...(parts === "icon" ? { icon: fresh.icon } : {}),
+      ...(parts === "color" ? { color: pickOther(IDENTITY_COLORS, cur.color) } : {}),
+    };
+    persist(next);
+    set({ identity: next });
+  },
+  async hydrate() {
+    try {
+      const res = await fetch("/api/session");
+      if (res.ok) {
+        const session = (await res.json()) as SessionInfo;
+        const stored = readStored();
+        const base = stored ?? session.identity;
+        const identity = { ...base, ip: session.identity.ip, kind: "human" as const };
+        if (!stored) persist(identity);
+        set({ identity, ready: true });
+        return;
+      }
+    } catch {
+      /* offline: keep the local identity */
+    }
+    set({ ready: true });
+  },
+}));
+
+function pickOther<T>(list: readonly T[], current: T): T {
+  const rest = list.filter((x) => x !== current);
+  return rest[Math.floor(Math.random() * rest.length)] ?? current;
+}
+
+export const isKnownIcon = (icon: string) => icon === "robot" || (AVATAR_ICONS as readonly string[]).includes(icon);
+
+/** Headers that attribute REST mutations to this browser session. */
+export function identityHeaders(): Record<string, string> {
+  const { identity } = useIdentity.getState();
+  return {
+    "X-Collab-Name": encodeURIComponent(identity.name),
+    "X-Collab-Icon": encodeURIComponent(identity.icon),
+    "X-Collab-Color": encodeURIComponent(identity.color),
+  };
+}

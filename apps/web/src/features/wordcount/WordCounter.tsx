@@ -1,0 +1,132 @@
+import { useMemo, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, X } from "lucide-react";
+import { basename } from "@typst-collab/shared";
+import { Popover } from "~/ui/Popover";
+import { useUi } from "~/lib/uiStore";
+import { useSession } from "~/features/collab/hooks";
+import { useWorkspace } from "~/features/workspace/store";
+import { useEditorStatus } from "~/features/editor/status";
+import { globToRegExp, isExcluded } from "./count";
+import { setExclusions, totals, useWordCount } from "./model";
+import "./wordcount.css";
+
+const fmt = (n: number) => n.toLocaleString();
+const readingTime = (words: number) => { const m = Math.max(1, Math.round(words / 230)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+
+/** Status-bar counter: this file, the project total and the selection; click for the breakdown. */
+export function WordCounter() {
+  const ref = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const { perFile, exclude } = useWordCount();
+  const active = useWorkspace((s) => s.active);
+  const selWords = useEditorStatus((s) => s.selectedWords);
+  const { total } = useMemo(() => totals(perFile, exclude), [perFile, exclude]);
+  const here = active ? perFile[active]?.words : undefined;
+
+  return (
+    <>
+      <button ref={ref} type="button" className="sb-btn wc-btn tnum" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)} aria-label={`Word count: ${here ?? 0} in this file, ${total.words} in the project`}>
+        {selWords > 0 && <span className="wc-sel">{fmt(selWords)} selected ·</span>}
+        <span>{fmt(here ?? 0)} {here === 1 ? "word" : "words"}</span>
+        <span className="wc-total"> · {fmt(total.words)} total</span>
+      </button>
+      <Popover open={open} onClose={() => setOpen(false)} anchor={ref} placement="top-start" label="Word count" className="wc-pop">
+        <WordCountPanel />
+      </Popover>
+    </>
+  );
+}
+
+type SortKey = "name" | "words";
+
+function WordCountPanel() {
+  const session = useSession();
+  const { perFile, exclude } = useWordCount();
+  const active = useWorkspace((s) => s.active);
+  const goto = useWorkspace((s) => s.open);
+  const ui = useUi();
+  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "words", dir: -1 });
+  const [pattern, setPattern] = useState("");
+  const [q, setQ] = useState("");
+  const { total, included } = useMemo(() => totals(perFile, exclude), [perFile, exclude]);
+  const here = active ? perFile[active] : undefined;
+
+  const rows = useMemo(() => {
+    const list = Object.entries(perFile).filter(([p]) => p.toLowerCase().includes(q.toLowerCase()));
+    return list.sort(([an, a], [bn, b]) => sort.dir * (sort.key === "name" ? an.localeCompare(bn) : a.words - b.words) || an.localeCompare(bn));
+  }, [perFile, sort, q]);
+
+  const exactIdx = (p: string) => exclude.indexOf(p);
+  const toggle = (p: string) => setExclusions(session, exactIdx(p) >= 0 ? exclude.filter((x) => x !== p) : [...exclude, p]);
+  const addPattern = (e: React.FormEvent) => { e.preventDefault(); const v = pattern.trim(); if (!v) return; try { globToRegExp(v); } catch { return; } setExclusions(session, [...exclude, v]); setPattern(""); };
+  const head = (key: SortKey, label: string) => (
+    <button type="button" className="wc-th" onClick={() => setSort((s) => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : key === "words" ? -1 : 1 }))} aria-sort={sort.key === key ? (sort.dir === 1 ? "ascending" : "descending") : "none"}>
+      {label}{sort.key === key && (sort.dir === 1 ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
+    </button>
+  );
+
+  return (
+    <div className="wc">
+      <div className="wc__stats">
+        <Stat label="This file" words={here?.words ?? 0} chars={here?.chars ?? 0} noSpace={here?.charsNoSpace ?? 0} />
+        <Stat label={`Project · ${included} ${included === 1 ? "file" : "files"}`} words={total.words} chars={total.chars} noSpace={total.charsNoSpace} extra={`≈ ${readingTime(total.words)} read`} />
+      </div>
+
+      <div className="wc__tools">
+        <button type="button" className="btn btn--sm" onClick={() => setExclusions(session, [...new Set([...exclude, ...Object.keys(perFile).filter((p) => !p.endsWith(".typ"))])])}>Exclude non-.typ files</button>
+        <button type="button" className="btn btn--sm" onClick={() => setExclusions(session, [])} disabled={!exclude.length}>Include all</button>
+        <input className="input wc__filter" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter files" aria-label="Filter files" spellCheck={false} />
+      </div>
+
+      <div className="wc__table" role="table" aria-label="Words per file">
+        <div className="wc__row wc__row--head" role="row"><span /> {head("name", "File")} {head("words", "Words")}</div>
+        <div className="wc__body">
+          {rows.length === 0 && <p className="wc__none">No files match.</p>}
+          {rows.map(([path, c]) => {
+            const exact = exactIdx(path) >= 0;
+            const byPattern = !exact && isExcluded(path, exclude);
+            return (
+              <div key={path} className={`wc__row${isExcluded(path, exclude) ? " is-off" : ""}${path === active ? " is-active" : ""}`} role="row">
+                <input type="checkbox" className="wc__check" checked={!isExcluded(path, exclude)} disabled={byPattern} onChange={() => toggle(path)} aria-label={`Include ${path}`} title={byPattern ? "Excluded by a pattern below" : undefined} />
+                <button type="button" className="wc__name" title={path} onClick={() => goto(path, { pin: true })}><span className="wc__base">{basename(path)}</span>{path.includes("/") && <span className="wc__dir">{path.slice(0, path.lastIndexOf("/"))}</span>}</button>
+                <span className="wc__num tnum">{c.words.toLocaleString()}</span>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <form className="wc__patterns" onSubmit={addPattern}>
+        <label className="field__label" htmlFor="wc-pattern">Exclude by pattern</label>
+        <div className="wc__pattern-row">
+          <input id="wc-pattern" className="input" value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="appendix/**   *.bib" spellCheck={false} />
+          <button type="submit" className="btn btn--sm" disabled={!pattern.trim()}>Add</button>
+        </div>
+        {exclude.length > 0 && (
+          <ul className="wc__chips">
+            {exclude.map((p) => <li key={p} className="wc__chip"><code>{p}</code><button type="button" aria-label={`Remove ${p}`} onClick={() => setExclusions(session, exclude.filter((x) => x !== p))}><X size={11} /></button></li>)}
+          </ul>
+        )}
+      </form>
+
+      <fieldset className="wc__opts">
+        <legend className="field__label">Count</legend>
+        <label><input type="checkbox" checked={ui.wcComments} onChange={(e) => ui.set("wcComments", e.target.checked)} /> Comments</label>
+        <label><input type="checkbox" checked={ui.wcRaw} onChange={(e) => ui.set("wcRaw", e.target.checked)} /> Code blocks</label>
+        <label><input type="checkbox" checked={ui.wcMath} onChange={(e) => ui.set("wcMath", e.target.checked)} /> Math</label>
+        <label><input type="checkbox" checked={ui.wcCjk} onChange={(e) => ui.set("wcCjk", e.target.checked)} /> CJK per character</label>
+      </fieldset>
+      <p className="wc__note">Counts visible prose in the source: markup text, headings, list items, captions and table cells. Commands, function names, strings, labels and links are not words. Exclusions are shared with everyone in the project.</p>
+    </div>
+  );
+}
+
+function Stat({ label, words, chars, noSpace, extra }: { label: string; words: number; chars: number; noSpace: number; extra?: string }) {
+  return (
+    <div className="wc__stat">
+      <div className="wc__stat-label">{label}</div>
+      <div className="wc__stat-words tnum">{words.toLocaleString()}<span> words</span></div>
+      <div className="wc__stat-sub tnum">{chars.toLocaleString()} characters · {noSpace.toLocaleString()} without spaces{extra ? ` · ${extra}` : ""}</div>
+    </div>
+  );
+}

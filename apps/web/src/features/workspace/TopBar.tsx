@@ -1,0 +1,110 @@
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { History, Bot, PanelLeft, Eye, Pencil } from "lucide-react";
+import type { ProjectSummary } from "@typst-collab/shared";
+import { getMeta } from "@typst-collab/shared";
+import { LogoMark } from "~/app/Logo";
+import { ThemeMenu } from "~/app/ThemeMenu";
+import { IdentityMenu } from "~/app/IdentityMenu";
+import { Tip } from "~/ui/Tooltip";
+import { api, errorMessage } from "~/lib/api";
+import { toast } from "~/lib/toasts";
+import type { CollabSession } from "~/features/collab/session";
+import { useCollaborators } from "~/features/collab/hooks";
+import { PresenceStack } from "~/features/presence/PresenceStack";
+import { useWorkspace } from "./store";
+import { ConnectionPill } from "./ConnectionPill";
+import { ExportMenu } from "~/features/export/ExportMenu";
+import { SettingsPopover } from "./SettingsPopover";
+
+interface Props {
+  project: ProjectSummary;
+  session: CollabSession;
+  narrow: boolean;
+  pane: "editor" | "preview";
+  onPane(p: "editor" | "preview"): void;
+  onProjectRenamed(name: string): void;
+  sidebarOpen: boolean;
+  onSidebar(): void;
+}
+
+export function TopBar({ project, session, narrow, pane, onPane, onProjectRenamed, sidebarOpen, onSidebar }: Props) {
+  const people = useCollaborators(session);
+  const { setVersionsOpen, setConnectOpen } = useWorkspace();
+
+  return (
+    <header className="topbar">
+      <div className="topbar__left">
+        <Tip label="Toggle sidebar" shortcut="Mod-\" side="bottom">
+          <button type="button" className={`icon-btn${sidebarOpen ? " is-on" : ""}`} aria-label="Toggle sidebar" aria-pressed={sidebarOpen} onClick={onSidebar}>
+            <PanelLeft size={17} />
+          </button>
+        </Tip>
+        <Tip label="All projects"><Link to="/" className="topbar__logo" aria-label="All projects"><LogoMark size={24} /></Link></Tip>
+        <ProjectName session={session} project={project} onRenamed={onProjectRenamed} />
+      </div>
+
+      {narrow && (
+        <div className="segmented topbar__panes" role="group" aria-label="Pane">
+          <button type="button" aria-pressed={pane === "editor"} onClick={() => onPane("editor")}><Pencil size={13} /> Edit</button>
+          <button type="button" aria-pressed={pane === "preview"} onClick={() => onPane("preview")}><Eye size={13} /> Preview</button>
+        </div>
+      )}
+
+      <div className="topbar__right">
+        <PresenceStack people={people} />
+        <ConnectionPill session={session} />
+        <span className="topbar__sep" />
+        <Tip label="Version history"><button type="button" className="btn btn--ghost btn--sm" aria-label="Version history" onClick={() => setVersionsOpen(true)}><History size={15} /><span className="topbar__btn-label">Versions</span></button></Tip>
+        <Tip label="Connect an AI agent over MCP"><button type="button" className="btn btn--ghost btn--sm" aria-label="Connect an AI agent" onClick={() => setConnectOpen(true)}><Bot size={15} /><span className="topbar__btn-label">Agents</span></button></Tip>
+        <ExportMenu projectId={project.id} projectName={project.name} />
+        <SettingsPopover />
+        <ThemeMenu />
+        <IdentityMenu takenNames={people.filter((p) => !p.isSelf).map((p) => p.user.name)} />
+      </div>
+    </header>
+  );
+}
+
+function ProjectName({ session, project, onRenamed }: { session: CollabSession; project: ProjectSummary; onRenamed(n: string): void }) {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(project.name);
+  const [draft, setDraft] = useState(project.name);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // pick up renames made by collaborators (the server mirrors the name into the doc)
+  useEffect(() => {
+    const meta = getMeta(session.doc);
+    const read = () => { const n = meta.get("name"); if (typeof n === "string" && n) setName(n); };
+    read();
+    meta.observe(read);
+    return () => meta.unobserve(read);
+  }, [session]);
+  useEffect(() => { document.title = `${name} · Typst Collab`; }, [name]);
+  useEffect(() => { if (editing) { inputRef.current?.focus(); inputRef.current?.select(); } }, [editing]);
+
+  const commit = async () => {
+    setEditing(false);
+    const next = draft.trim();
+    if (!next || next === name) return;
+    const prev = name;
+    setName(next);
+    try { await api.updateProject(project.id, { name: next }); onRenamed(next); }
+    catch (e) { setName(prev); toast.error("Couldn’t rename the project", errorMessage(e)); }
+  };
+
+  if (editing) {
+    return (
+      <input
+        ref={inputRef} className="topbar__name-input" value={draft} maxLength={80} aria-label="Project name"
+        onChange={(e) => setDraft(e.target.value)} onBlur={() => void commit()}
+        onKeyDown={(e) => { if (e.key === "Enter") void commit(); if (e.key === "Escape") setEditing(false); }}
+      />
+    );
+  }
+  return (
+    <Tip label="Rename project">
+      <button type="button" className="topbar__name" onClick={() => { setDraft(name); setEditing(true); }}>{name}</button>
+    </Tip>
+  );
+}

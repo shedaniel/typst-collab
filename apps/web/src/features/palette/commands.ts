@@ -1,0 +1,102 @@
+import { formatDocument, jumpToDefinition } from "@codemirror/lsp-client";
+import { foldAll, unfoldAll } from "@codemirror/language";
+import { openSearchPanel, gotoLine } from "@codemirror/search";
+import type { Command } from "@codemirror/view";
+import type { CollabSession } from "~/features/collab/session";
+import { editorBridge } from "~/features/editor/bridge";
+import { bold, demoteHeading, insertAtCursor, insertLink, inlineMath, inlineRaw, italic, promoteHeading, setHeadingLevel } from "~/features/editor/extensions/commands";
+import { SNIPPETS } from "~/features/editor/extensions/snippets";
+import { findReferencesCommand, quickFixCommand, renameCommand } from "~/features/editor/lsp/features";
+import { exportPdf, exportPng, exportZip } from "~/features/export/exportActions";
+import { usePreview } from "~/features/preview/store";
+import { setMainFile } from "~/features/files/fileOps";
+import { useWorkspace } from "~/features/workspace/store";
+import { useUi } from "~/lib/uiStore";
+import { toast } from "~/lib/toasts";
+import { isTypstPath } from "@typst-collab/shared";
+
+export interface PaletteCommand {
+  id: string;
+  label: string;
+  group: string;
+  shortcut?: string;
+  keywords?: string;
+  run(): void;
+}
+
+async function toggleFocusMode() {
+  const kb = (navigator as unknown as { keyboard?: { lock(keys?: string[]): Promise<void>; unlock(): void } }).keyboard;
+  if (document.fullscreenElement) { await document.exitFullscreen(); return; }
+  await document.documentElement.requestFullscreen();
+  try { await kb?.lock(["KeyW", "KeyT", "KeyN", "Tab", "KeyL", "KeyQ", "Digit1", "Digit2", "Digit3"]); } catch { /* not granted */ }
+  document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement) kb?.unlock(); }, { once: true });
+  toast.info("Focus mode", "Hold Esc to leave full screen. Cmd/Ctrl+W closes the current tab.");
+}
+
+const onView = (cmd: Command) => () => { const v = editorBridge.view; if (v) { v.focus(); cmd(v); } };
+
+export function buildCommands(ctx: { projectId: string; projectName: string; session: CollabSession; mainFile: string }): PaletteCommand[] {
+  const ws = useWorkspace.getState();
+  const ui = useUi.getState();
+  const nextTheme = { system: "light", light: "dark", dark: "system" } as const;
+  const active = ws.active;
+
+  const list: PaletteCommand[] = [
+    { id: "file.open", label: "Go to file…", group: "Navigate", shortcut: "Mod-p", run: () => ws.setQuickOpen("files") },
+    { id: "search.project", label: "Find in project", group: "Navigate", shortcut: "Mod-Shift-f", run: () => { ui.set("sidebarOpen", true); ui.set("sidebarTab", "search"); } },
+    { id: "view.outline", label: "Show outline", group: "Navigate", run: () => { ui.set("sidebarOpen", true); ui.set("sidebarTab", "outline"); } },
+    { id: "view.files", label: "Show files", group: "Navigate", run: () => { ui.set("sidebarOpen", true); ui.set("sidebarTab", "files"); } },
+    { id: "nav.symbol", label: "Go to symbol in file…", group: "Navigate", shortcut: "Mod-Shift-o", run: () => ws.setQuickOpen("symbols") },
+    { id: "nav.line", label: "Go to line…", group: "Navigate", shortcut: "Mod-Alt-g", run: onView(gotoLine) },
+    { id: "nav.def", label: "Go to definition", group: "Navigate", shortcut: "F12", run: onView(jumpToDefinition) },
+    { id: "nav.refs", label: "Find references", group: "Navigate", shortcut: "Shift-F12", run: onView(findReferencesCommand) },
+
+    { id: "ed.format", label: "Format document", group: "Edit", shortcut: "Shift-Alt-f", run: onView(formatDocument) },
+    { id: "ed.rename", label: "Rename symbol", group: "Edit", shortcut: "F2", run: onView(renameCommand) },
+    { id: "ed.fix", label: "Quick fix", group: "Edit", shortcut: "Mod-.", run: onView(quickFixCommand) },
+    { id: "ed.find", label: "Find and replace in file", group: "Edit", shortcut: "Mod-f", run: onView(openSearchPanel) },
+    { id: "ed.foldall", label: "Fold all", group: "Edit", run: onView(foldAll) },
+    { id: "ed.unfoldall", label: "Unfold all", group: "Edit", run: onView(unfoldAll) },
+
+    { id: "ins.bold", label: "Bold", group: "Format", shortcut: "Mod-b", run: onView(bold) },
+    { id: "ins.italic", label: "Italic", group: "Format", shortcut: "Mod-i", run: onView(italic) },
+    { id: "ins.raw", label: "Inline code", group: "Format", shortcut: "Mod-e", run: onView(inlineRaw) },
+    { id: "ins.math", label: "Inline math", group: "Format", shortcut: "Mod-Shift-m", run: onView(inlineMath) },
+    { id: "ins.link", label: "Link", group: "Format", shortcut: "Mod-Shift-k", run: onView(insertLink) },
+    { id: "ins.promote", label: "Promote heading", group: "Format", shortcut: "Mod-[", run: onView(promoteHeading) },
+    { id: "ins.demote", label: "Demote heading", group: "Format", shortcut: "Mod-]", run: onView(demoteHeading) },
+    ...[1, 2, 3].map((n) => ({ id: `ins.h${n}`, label: `Heading ${n}`, group: "Format", shortcut: `Mod-Alt-${n}`, run: onView(setHeadingLevel(n)) })),
+
+    ...SNIPPETS.map((s) => ({
+      id: `snip.${s.label}`, label: `Insert ${s.label}`, group: "Snippets", keywords: s.detail,
+      run: () => { const v = editorBridge.view; if (v) { v.focus(); import("@codemirror/autocomplete").then(({ snippet }) => snippet(s.template)(v, null, v.state.selection.main.from, v.state.selection.main.to)); } },
+    })),
+    { id: "snip.lorem", label: "Insert placeholder paragraph", group: "Snippets", keywords: "lorem", run: () => { const v = editorBridge.view; if (v) insertAtCursor(v, "#lorem(60)"); } },
+
+    { id: "pv.zoomin", label: "Preview: zoom in", group: "Preview", run: () => { const z = usePreview.getState().zoomPercent / 100; ui.set("zoom", Math.min(3, Math.round((z + 0.25) * 4) / 4)); } },
+    { id: "pv.zoomout", label: "Preview: zoom out", group: "Preview", run: () => { const z = usePreview.getState().zoomPercent / 100; ui.set("zoom", Math.max(0.25, Math.round((z - 0.25) * 4) / 4)); } },
+    { id: "pv.fit", label: "Preview: fit width", group: "Preview", run: () => ui.set("zoom", "fit") },
+    { id: "pv.night", label: ui.nightPages ? "Preview: bright pages" : "Preview: dim pages", group: "Preview", run: () => ui.set("nightPages", !ui.nightPages) },
+
+    { id: "ex.pdf", label: "Export PDF", group: "Export", run: () => void exportPdf(ctx.projectId, ctx.projectName) },
+    { id: "ex.zip", label: "Export ZIP", group: "Export", run: () => exportZip(ctx.projectId) },
+    { id: "ex.png", label: "Export current page as PNG", group: "Export", run: () => void exportPng(ctx.projectName) },
+
+    { id: "help.keys", label: "Keyboard shortcuts", group: "Help", shortcut: "?", run: () => ws.setShortcutsOpen(true) },
+    { id: "proj.versions", label: "Version history", group: "Project", run: () => ws.setVersionsOpen(true) },
+    { id: "proj.agent", label: "Connect an AI agent (MCP)", group: "Project", keywords: "mcp claude cursor", run: () => ws.setConnectOpen(true) },
+    ...(active && isTypstPath(active) && active !== ctx.mainFile ? [{ id: "proj.main", label: `Set ${active} as main file`, group: "Project", run: () => void setMainFile(ctx.projectId, active) }] : []),
+
+    { id: "ui.theme", label: `Theme: switch to ${nextTheme[ui.theme]}`, group: "Interface", run: () => ui.setTheme(nextTheme[ui.theme]) },
+    { id: "ui.toolbar", label: ui.toolbar ? "Hide formatting toolbar" : "Show formatting toolbar", group: "Interface", run: () => ui.set("toolbar", !ui.toolbar) },
+    ...("keyboard" in navigator && "lock" in (navigator as unknown as { keyboard: object }).keyboard
+      ? [{ id: "ui.focus", label: document.fullscreenElement ? "Leave focus mode" : "Focus mode (full screen, captures browser shortcuts)", group: "Interface", run: () => void toggleFocusMode() }] : []),
+    { id: "ui.vim", label: ui.vim ? "Turn off Vim keybindings" : "Turn on Vim keybindings", group: "Interface", run: () => ui.set("vim", !ui.vim) },
+    { id: "ui.wrap", label: ui.wrap ? "Turn off soft wrap" : "Turn on soft wrap", group: "Interface", run: () => ui.set("wrap", !ui.wrap) },
+    { id: "ui.sidebar", label: "Toggle sidebar", group: "Interface", shortcut: "Mod-\\", run: () => ui.set("sidebarOpen", !ui.sidebarOpen) },
+    { id: "ui.panel", label: "Toggle problems panel", group: "Interface", shortcut: "Mod-j", run: () => ui.set("panelOpen", !ui.panelOpen) },
+    { id: "ui.fontup", label: "Editor font: larger", group: "Interface", run: () => ui.set("fontSize", Math.min(24, ui.fontSize + 1)) },
+    { id: "ui.fontdown", label: "Editor font: smaller", group: "Interface", run: () => ui.set("fontSize", Math.max(10, ui.fontSize - 1)) },
+  ];
+  return list;
+}

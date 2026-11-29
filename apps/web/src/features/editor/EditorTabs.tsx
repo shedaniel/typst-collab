@@ -1,0 +1,71 @@
+import { useRef, useState } from "react";
+import { X } from "lucide-react";
+import { basename, dirname } from "@typst-collab/shared";
+import { ContextMenu } from "~/ui/Menu";
+import { useWorkspace } from "~/features/workspace/store";
+import { FileIcon } from "~/features/files/fileIcons";
+import { useDiagnostics } from "~/features/problems/store";
+import { useMemo } from "react";
+
+export function EditorTabs({ mainFile }: { mainFile: string }) {
+  const { tabs, active, open, close, closeOthers, previewTab, moveTab } = useWorkspace();
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
+  const diagnostics = useDiagnostics();
+  const [menu, setMenu] = useState<{ x: number; y: number; path: string } | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const sev = useMemo(() => {
+    const m = new Map<string, "error" | "warning">();
+    for (const d of diagnostics) if (d.file && m.get(d.file) !== "error") m.set(d.file, d.severity);
+    return m;
+  }, [diagnostics]);
+
+  if (tabs.length === 0) return <div className="tabs tabs--empty" />;
+  const dupes = new Set(tabs.map(basename).filter((n, i, a) => a.indexOf(n) !== i));
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const i = tabs.indexOf(active ?? "");
+    if (e.key === "ArrowRight") { e.preventDefault(); const t = tabs[(i + 1) % tabs.length]; if (t) open(t); }
+    if (e.key === "ArrowLeft") { e.preventDefault(); const t = tabs[(i - 1 + tabs.length) % tabs.length]; if (t) open(t); }
+  };
+
+  return (
+    <div className="tabs" role="tablist" aria-label="Open files" ref={listRef} onKeyDown={onKeyDown} onWheel={(e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && listRef.current) listRef.current.scrollLeft += e.deltaY; }}>
+      {tabs.map((path) => {
+        const isActive = path === active;
+        const s = sev.get(path);
+        return (
+          <div
+            key={path} role="tab" aria-selected={isActive} tabIndex={isActive ? 0 : -1}
+            className={`tab${isActive ? " is-active" : ""}${path === previewTab ? " is-preview" : ""}${over === path && dragging !== path ? " is-over" : ""}`} title={`${path}${path === previewTab ? " (preview: double-click to keep open)" : ""}`}
+            draggable
+            onDragStart={(e) => { setDragging(path); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", path); }}
+            onDragOver={(e) => { if (dragging) { e.preventDefault(); setOver(path); } }}
+            onDragLeave={() => setOver((o) => (o === path ? null : o))}
+            onDrop={(e) => { e.preventDefault(); if (dragging) moveTab(dragging, path); setDragging(null); setOver(null); }}
+            onDragEnd={() => { setDragging(null); setOver(null); }}
+            onClick={() => open(path, { pin: path === previewTab ? false : true })}
+            onDoubleClick={() => open(path, { pin: true })}
+            onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); close(path); } }}
+            onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, path }); }}
+            ref={(el) => { if (isActive && el) el.scrollIntoView({ block: "nearest", inline: "nearest" }); }}
+          >
+            <FileIcon path={path} />
+            <span className="tab__name">{basename(path)}{dupes.has(basename(path)) && dirname(path) && <span className="tab__dir"> {dirname(path)}</span>}</span>
+            {path === mainFile && <span className="tab__main" title="Main file" aria-label="Main file" />}
+            {s && <span className={`trow__diag trow__diag--${s}`} role="img" aria-label={s === "error" ? "Has errors" : "Has warnings"} />}
+            <button type="button" className="tab__close" aria-label={`Close ${basename(path)}`} tabIndex={-1} onClick={(e) => { e.stopPropagation(); close(path); }}><X size={13} /></button>
+          </div>
+        );
+      })}
+      <ContextMenu
+        point={menu ? { x: menu.x, y: menu.y } : null} onClose={() => setMenu(null)}
+        items={menu ? [
+          { id: "close", label: "Close", onSelect: () => close(menu.path) },
+          { id: "others", label: "Close others", disabled: tabs.length < 2, onSelect: () => closeOthers(menu.path) },
+          { id: "copy", label: "Copy path", onSelect: () => void navigator.clipboard?.writeText(menu.path) },
+        ] : []}
+      />
+    </div>
+  );
+}

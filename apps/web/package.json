@@ -32,10 +32,19 @@
     "@typst-collab/shared": "workspace:*",
     "codemirror": "^6.0.2",
     "codemirror-lang-typst": "^0.6.0",
+    "dictionary-de": "^3.0.0",
+    "dictionary-en": "^4.0.0",
+    "dictionary-en-gb": "^3.0.0",
+    "dictionary-es": "^4.0.0",
+    "dictionary-fr": "^3.0.0",
+    "dictionary-it": "^2.0.0",
+    "dictionary-nl": "^2.0.0",
+    "dictionary-pt": "^4.0.0",
     "diff": "^9.0.0",
     "fflate": "^0.8.3",
     "lib0": "^0.2.120",
     "lucide-react": "^1.84.0",
+    "nspell": "^2.1.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
@@ -47,10 +56,12 @@
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
+    "@types/nspell": "^2.1.6",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "typescript": "^7.0.2",
-    "vite": "^8.4.0"
+    "vite": "^8.4.0",
+    "vscode-languageserver-protocol": "^3.18.7"
   }
 }

@@ -1,0 +1,232 @@
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import type { ProjectSummary } from "@typst-collab/shared";
+import { CollabSession } from "~/features/collab/session";
+import { SessionContext, useConnection, useMainFile, useProjectEntries } from "~/features/collab/hooks";
+import { currentSession } from "~/features/collab/current";
+import { usePresenceSync } from "~/features/presence/usePresenceSync";
+import { useFollow } from "~/features/presence/useFollow";
+import { FollowBanner } from "~/features/presence/FollowBanner";
+import { useCollaborators } from "~/features/collab/hooks";
+import { LspConnection } from "~/features/editor/lsp/connection";
+import { useProblems } from "~/features/problems/store";
+import { startWordCountModel } from "~/features/wordcount/model";
+import { startSpellDictionary } from "~/features/spell/dictionary";
+import { ProblemsPanel, type PanelView } from "~/features/problems/ProblemsPanel";
+import { QuickOpen } from "~/features/palette/QuickOpen";
+import { VersionsDrawer } from "~/features/versions/VersionsDrawer";
+import { ConnectDialog } from "~/features/mcp/ConnectDialog";
+import { ErrorBoundary } from "~/app/ErrorBoundary";
+import { BootScreen } from "~/app/BootScreen";
+import { Resizer } from "~/ui/Resizer";
+import { useIdentity } from "~/lib/identity";
+import { useUi } from "~/lib/uiStore";
+import { useMedia } from "~/lib/useMedia";
+import { useWorkspace } from "./store";
+import { useWorkspaceShortcuts } from "./shortcuts";
+import { TopBar } from "./TopBar";
+import { Sidebar } from "./Sidebar";
+import { StatusBar } from "./StatusBar";
+import { ConnectionBanner } from "./ConnectionPill";
+import { RenameDialog } from "./RenameDialog";
+import { QuickFixMenu } from "./QuickFixMenu";
+import { EditorContextMenu } from "~/features/editor/EditorContextMenu";
+import { ShortcutsDialog } from "~/features/help/ShortcutsDialog";
+import { ToolDialogs } from "~/features/editor/toolbar/ToolDialogs";
+import { useLsp } from "~/features/editor/lsp/store";
+import "./workspace.css";
+import "~/features/files/files.css";
+import "~/features/editor/editor.css";
+
+const EditorPane = lazy(() => import("~/features/editor/EditorPane").then((m) => ({ default: m.EditorPane })));
+const PreviewPane = lazy(() => import("~/features/preview/PreviewPane").then((m) => ({ default: m.PreviewPane })));
+
+export function Workspace({ project: initial }: { project: ProjectSummary }) {
+  const [project, setProject] = useState(initial);
+  const [session, setSession] = useState<CollabSession | null>(null);
+  const identityReady = useIdentity((s) => s.ready);
+
+  useEffect(() => {
+    if (!identityReady) return;
+    const s = new CollabSession(initial.id, useIdentity.getState().identity);
+    currentSession.set(s);
+    useWorkspace.getState().enter(initial.id);
+    useProblems.getState().enter(initial.id);
+    setSession(s);
+    const lsp = new LspConnection(initial.id);
+    lsp.start();
+    return () => {
+      lsp.stop();
+      s.destroy();
+      currentSession.set(null);
+      useLsp.getState().set({ outline: [], references: null, quickFixes: null });
+      useProblems.getState().enter(null);
+      setSession(null);
+    };
+  }, [initial.id, identityReady]);
+
+  if (!session) return <BootScreen label="Connecting to the project" />;
+  return (
+    <SessionContext.Provider value={session}>
+      <Shell project={project} session={session} onRenamed={(name) => setProject((p) => ({ ...p, name }))} />
+    </SessionContext.Provider>
+  );
+}
+
+function Shell({ project, session, onRenamed }: { project: ProjectSummary; session: CollabSession; onRenamed(n: string): void }) {
+  const narrow = useMedia("(max-width: 900px)");
+  const [pane, setPane] = useState<"editor" | "preview">("editor");
+  const [drawer, setDrawer] = useState(false); // narrow screens: the sidebar is a drawer, closed until asked for
+  const [panelView, setPanelView] = useState<PanelView>("problems");
+  const ui = useUi();
+  const { active, quickOpen, versionsOpen, connectOpen, setVersionsOpen, setConnectOpen } = useWorkspace();
+  const mainFile = useMainFile(session);
+  const entries = useProjectEntries(session);
+  const { synced } = useConnection(session);
+  const [params, setParams] = useSearchParams();
+  const centerRef = useRef<HTMLDivElement>(null);
+  const dragStart = useRef({ share: 0.5, width: 1 });
+  const lspRefs = useLsp((s) => s.references);
+
+  usePresenceSync(session);
+  useEffect(() => { if (narrow) setDrawer(false); }, [active, narrow]); // opening a file closes the drawer
+  useEffect(() => startWordCountModel(session), [session]);
+  // Everything autosaves through Yjs, so the only thing worth a warning is edits that never reached the server.
+  useEffect(() => {
+    let unsynced = false;
+    const onUpdate = (_u: Uint8Array, origin: unknown) => { if (origin !== session.provider && session.connection !== "connected") unsynced = true; };
+    const onSync = (synced: boolean) => { if (synced) unsynced = false; };
+    const onUnload = (e: BeforeUnloadEvent) => { if (unsynced && session.connection !== "connected") { e.preventDefault(); e.returnValue = ""; } };
+    session.doc.on("update", onUpdate);
+    session.provider.on("sync", onSync);
+    window.addEventListener("beforeunload", onUnload);
+    return () => { session.doc.off("update", onUpdate); session.provider.off("sync", onSync); window.removeEventListener("beforeunload", onUnload); };
+  }, [session]);
+  useEffect(() => startSpellDictionary(session), [session]);
+  useFollow(session);
+  const people = useCollaborators(session);
+  useWorkspaceShortcuts();
+
+  // first open: ?file= wins, then restored tabs, then the main file
+  const bootstrapped = useRef(false);
+  useEffect(() => {
+    if (!synced || bootstrapped.current) return;
+    bootstrapped.current = true;
+    const ws = useWorkspace.getState();
+    const wanted = params.get("file");
+    const paths = new Set(entries.map((e) => e.path));
+    if (wanted && paths.has(wanted)) ws.open(wanted);
+    else if (!ws.active || !paths.has(ws.active)) {
+      ws.reconcile(paths);
+      if (!useWorkspace.getState().active) { const first = paths.has(mainFile) ? mainFile : [...paths].find((p) => p.endsWith(".typ")); if (first) ws.open(first); }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [synced]);
+
+  // diagnostics only ever point at files that exist in this project
+  useEffect(() => {
+    useProblems.getState().setExisting(synced ? new Set(entries.map((e) => e.path)) : null);
+  }, [entries, synced]);
+
+  // tabs follow remote deletes/renames once we have real data
+  useEffect(() => {
+    if (!synced || !bootstrapped.current) return;
+    useWorkspace.getState().reconcile(new Set(entries.map((e) => e.path)));
+  }, [entries, synced]);
+
+  // active file mirrors into the URL
+  useEffect(() => {
+    if (!bootstrapped.current) return;
+    const cur = params.get("file");
+    if ((active ?? null) === cur) return;
+    const next = new URLSearchParams(params);
+    if (active) next.set("file", active); else next.delete("file");
+    setParams(next, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, synced]);
+
+  useEffect(() => { if (lspRefs) { setPanelView("references"); ui.set("panelOpen", true); } }, [lspRefs]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onPreviewResize = (delta: number) => {
+    const share = dragStart.current.share - delta / dragStart.current.width;
+    ui.set("previewShare", Math.max(0.2, Math.min(0.75, share)));
+  };
+
+  const showSidebar = narrow ? drawer : ui.sidebarOpen;
+  return (
+    <div className="ws">
+      <TopBar project={project} session={session} narrow={narrow} pane={pane} onPane={setPane} onProjectRenamed={onRenamed} sidebarOpen={showSidebar} onSidebar={() => (narrow ? setDrawer((d) => !d) : ui.set("sidebarOpen", !ui.sidebarOpen))} />
+      <div className="ws__body">
+        {showSidebar && (
+          <>
+            {narrow && <button type="button" className="ws__scrim" aria-label="Close sidebar" onClick={() => setDrawer(false)} />}
+            <div className={`ws__sidebar${narrow ? " is-overlay" : ""}`} style={narrow ? undefined : { ["--sb-w" as string]: `${ui.sidebarWidth}px` }}>
+              <Sidebar project={project} session={session} />
+            </div>
+            {!narrow && (
+              <Resizer
+                orientation="vertical" label="Resize sidebar"
+                onStart={() => { dragStart.current.width = ui.sidebarWidth; }}
+                onDrag={(d) => ui.set("sidebarWidth", Math.max(200, Math.min(520, dragStart.current.width + d)))}
+                onNudge={(d) => ui.set("sidebarWidth", Math.max(200, Math.min(520, ui.sidebarWidth + d)))}
+              />
+            )}
+          </>
+        )}
+        <div className="ws__center" ref={centerRef}>
+          {(!narrow || pane === "editor") && (
+            <div className="ws__editor">
+              <ConnectionBanner session={session} />
+              <FollowBanner people={people} />
+              <div className="ws__editor-main">
+                <ErrorBoundary scope="The editor">
+                  <Suspense fallback={<div className="ws__loading"><span className="spinner" /></div>}>
+                    <EditorPane session={session} projectId={project.id} />
+                  </Suspense>
+                </ErrorBoundary>
+              </div>
+              {ui.panelOpen && (
+                <>
+                  <Resizer
+                    orientation="horizontal" label="Resize panel"
+                    onStart={() => { dragStart.current.width = ui.panelHeight; }}
+                    onDrag={(d) => ui.set("panelHeight", Math.max(90, Math.min(520, dragStart.current.width - d)))}
+                    onNudge={(d) => ui.set("panelHeight", Math.max(90, Math.min(520, ui.panelHeight - d)))}
+                  />
+                  <div className="ws__panel" style={{ height: ui.panelHeight }}><ProblemsPanel view={panelView} onView={setPanelView} /></div>
+                </>
+              )}
+            </div>
+          )}
+          {!narrow && (
+            <Resizer
+              orientation="vertical" label="Resize preview"
+              onStart={() => { dragStart.current = { share: ui.previewShare, width: centerRef.current?.clientWidth ?? 1 }; }}
+              onDrag={onPreviewResize}
+              onNudge={(d) => ui.set("previewShare", Math.max(0.2, Math.min(0.75, ui.previewShare - d / (centerRef.current?.clientWidth ?? 1))))}
+            />
+          )}
+          {(!narrow || pane === "preview") && (
+            <div className="ws__preview" style={narrow ? undefined : { flexBasis: `${ui.previewShare * 100}%` }}>
+              <ErrorBoundary scope="The preview">
+                <Suspense fallback={<div className="ws__loading"><span className="spinner" /></div>}>
+                  <PreviewPane session={session} projectId={project.id} />
+                </Suspense>
+              </ErrorBoundary>
+            </div>
+          )}
+        </div>
+      </div>
+      <StatusBar />
+      <QuickOpen session={session} projectId={project.id} projectName={project.name} />
+      <VersionsDrawer open={versionsOpen} onClose={() => setVersionsOpen(false)} projectId={project.id} session={session} />
+      <ConnectDialog open={connectOpen} onClose={() => setConnectOpen(false)} projectId={project.id} projectName={project.name} />
+      <RenameDialog />
+      <QuickFixMenu />
+      <EditorContextMenu />
+      <ShortcutsDialog />
+      <ToolDialogs />
+      <span hidden>{quickOpen}</span>
+    </div>
+  );
+}
