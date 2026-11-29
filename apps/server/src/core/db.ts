@@ -1,0 +1,56 @@
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+
+/** Ordered, append-only migrations; `PRAGMA user_version` records how many have been applied. */
+const MIGRATIONS: string[] = [
+  `
+  CREATE TABLE projects (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    main_file TEXT NOT NULL DEFAULT 'main.typ',
+    file_count INTEGER NOT NULL DEFAULT 0,
+    last_editor TEXT
+  );
+  CREATE TABLE yjs_updates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT NOT NULL,
+    data BLOB NOT NULL
+  );
+  CREATE INDEX yjs_updates_project ON yjs_updates(project_id, id);
+  CREATE TABLE versions (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    label TEXT,
+    kind TEXT NOT NULL,
+    author TEXT,
+    file_count INTEGER NOT NULL,
+    asset_count INTEGER NOT NULL,
+    text_bytes INTEGER NOT NULL,
+    content_hash TEXT NOT NULL,
+    asset_hashes TEXT NOT NULL,
+    data BLOB NOT NULL
+  );
+  CREATE INDEX versions_project ON versions(project_id, created_at);
+  `,
+];
+
+export function openDb(path: string): Database {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  const db = new Database(path, { create: true, strict: true });
+  db.run("PRAGMA journal_mode = WAL");
+  db.run("PRAGMA synchronous = NORMAL");
+  db.run("PRAGMA foreign_keys = ON");
+  db.run("PRAGMA busy_timeout = 5000");
+  const current = (db.query("PRAGMA user_version").get() as { user_version: number }).user_version;
+  for (let v = current; v < MIGRATIONS.length; v++) {
+    db.transaction(() => {
+      db.run(MIGRATIONS[v]!);
+      db.run(`PRAGMA user_version = ${v + 1}`);
+    })();
+  }
+  return db;
+}

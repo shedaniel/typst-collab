@@ -1,0 +1,266 @@
+import type { Context, Hono } from "hono";
+import { z } from "zod";
+import { MAX_ASSET_BYTES, MAX_TEXT_BYTES, randomIdentity, type SessionInfo } from "@typst-collab/shared";
+import type { AppContext } from "../context";
+import type { ProjectStoreImpl } from "./store";
+import { NotFoundError, TooLargeError, ValidationError } from "./errors";
+import { parseZip, exportZip } from "./zip";
+import pkg from "../../package.json";
+
+export const VERSION: string = pkg.version;
+const MAX_ZIP_BYTES = 512 * 1024 * 1024;
+
+const serverOf = (c: Context) => (c.env as { server?: unknown } | undefined)?.server;
+
+async function json<S extends z.ZodTypeAny>(c: Context, schema: S): Promise<z.infer<S>> {
+  const raw = await c.req.json().catch(() => { throw new ValidationError("Request body must be valid JSON"); });
+  const r = schema.safeParse(raw);
+  if (!r.success) throw new ValidationError(r.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "));
+  return r.data;
+}
+
+async function readBody(req: Request, max: number, what: string): Promise<Uint8Array> {
+  const declared = Number(req.headers.get("content-length"));
+  if (declared > max) throw new TooLargeError(`${what} exceeds the ${Math.round(max / 1024 / 1024)} MiB limit`);
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  if (req.body) {
+    for await (const chunk of req.body as unknown as AsyncIterable<Uint8Array>) {
+      n += chunk.byteLength;
+      if (n > max) throw new TooLargeError(`${what} exceeds the ${Math.round(max / 1024 / 1024)} MiB limit`);
+      chunks.push(chunk);
+    }
+  }
+  const out = new Uint8Array(n);
+  let o = 0;
+  for (const ch of chunks) { out.set(ch, o); o += ch.byteLength; }
+  return out;
+}
+
+/** Everything after `<prefix>` in the (still percent-encoded) request path, decoded. */
+function tail(c: Context, prefix: string): string {
+  const raw = c.req.path.slice(prefix.length);
+  try { return decodeURIComponent(raw); } catch { throw new ValidationError("Malformed percent-encoding in path"); }
+}
+
+const contentDisposition = (name: string, type = "attachment") => {
+  const ascii = name.replace(/[^\x20-\x7e]|["\\]/g, "_");
+  return `${type}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+};
+const slug = (s: string) => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-").trim().slice(0, 80) || "project";
+
+/** Parse a single `bytes=a-b` range. null = ignore (serve whole), "unsat" = 416. */
+export function parseRange(header: string | undefined, size: number): { start: number; end: number } | "unsat" | null {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header?.trim() ?? "");
+  if (!m || (m[1] === "" && m[2] === "") || size === 0) return null;
+  let start: number, end: number;
+  if (m[1] === "") { const n = Number(m[2]); if (n === 0) return "unsat"; start = Math.max(size - n, 0); end = size - 1; }
+  else { start = Number(m[1]); end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1); }
+  return start >= size || start > end ? "unsat" : { start, end };
+}
+
+let typstVersion: Promise<string | null> | undefined;
+const detectTypst = (bin: string) => (typstVersion ??= (async () => {
+  try {
+    const p = Bun.spawn([bin, "--version"], { stdout: "pipe", stderr: "ignore" });
+    return /typst\s+(\S+)/.exec(await new Response(p.stdout).text())?.[1] ?? null;
+  } catch { return null; }
+})());
+
+export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
+  const { store, config } = ctx;
+  const docs = core.docs;
+  const who = (c: Context) => ctx.identityFromRequest(c.req.raw, serverOf(c));
+  const origin = (c: Context) => {
+    const h = c.req.raw.headers;
+    const proto = h.get("x-forwarded-proto")?.split(",")[0]?.trim() || new URL(c.req.url).protocol.replace(":", "");
+    const host = h.get("x-forwarded-host")?.split(",")[0]?.trim() || h.get("host") || new URL(c.req.url).host;
+    return `${proto}://${host}`;
+  };
+  const P = "/api/projects/:id";
+  const ok = (c: Context) => c.json({ ok: true });
+
+  // ---- meta
+  app.get("/api/health", (c) => c.json({ ok: true, version: VERSION }));
+  app.get("/api/session", (c) => {
+    const identity = { ...randomIdentity(docs.connectedNames()), ip: who(c).ip };
+    return c.json({ identity } satisfies SessionInfo);
+  });
+  app.get("/api/config", async (c) => {
+    const base = config.publicUrl ?? origin(c);
+    return c.json({ publicUrl: base, mcpUrl: `${base}/mcp`, version: VERSION, typstVersion: await detectTypst(config.typstBin) });
+  });
+
+  // ---- projects
+  app.get("/api/projects", async (c) => c.json(await store.listProjects()));
+  app.get("/api/templates", (c) => c.json(store.listTemplates()));
+  app.post("/api/projects", async (c) => {
+    const body = await json(c, z.object({ name: z.string(), templateId: z.string().optional() }));
+    return c.json(await store.createProject({ name: body.name, templateId: body.templateId, creator: who(c) }), 201);
+  });
+
+  app.post("/api/projects/import", async (c) => {
+    const type = c.req.header("content-type") ?? "";
+    let zip: Uint8Array, name: string | undefined;
+    if (type.startsWith("multipart/form-data")) {
+      if (Number(c.req.header("content-length")) > MAX_ZIP_BYTES) throw new TooLargeError("ZIP too large");
+      const form = await c.req.formData().catch(() => { throw new ValidationError("Malformed multipart body"); });
+      const file = form.get("file");
+      if (!(file instanceof File)) throw new ValidationError('Multipart field "file" (the ZIP) is required');
+      zip = new Uint8Array(await file.arrayBuffer());
+      const n = form.get("name");
+      name = typeof n === "string" && n.trim() ? n : file.name.replace(/\.zip$/i, "");
+    } else {
+      zip = await readBody(c.req.raw, MAX_ZIP_BYTES, "ZIP");
+      name = c.req.query("name");
+    }
+    const parsed = parseZip(zip);
+    const actor = who(c);
+    const project = await store.createProject({ name: name?.trim() || "Imported project", creator: actor });
+    try {
+      const mainCandidates = Object.keys(parsed.files).filter((p) => p.endsWith(".typ"));
+      for (const [path, text] of Object.entries(parsed.files)) await store.writeText(project.id, path, text, actor);
+      if (!("main.typ" in parsed.files)) await store.remove(project.id, "main.typ", actor);
+      for (const d of parsed.dirs) await store.createDir(project.id, d).catch(() => {});
+      const assets = Object.entries(parsed.assets);
+      for (let i = 0; i < assets.length; i += 4) {
+        await Promise.all(assets.slice(i, i + 4).map(([path, data]) => store.putAsset(project.id, path, data, undefined, actor)));
+      }
+      const main = "main.typ" in parsed.files ? "main.typ" : mainCandidates.sort((a, b) => a.split("/").length - b.split("/").length || (a < b ? -1 : 1))[0];
+      if (main) await store.setMainFile(project.id, main);
+      await store.createVersion(project.id, { kind: "import", label: "Imported from ZIP", author: actor });
+    } catch (e) {
+      await store.deleteProject(project.id).catch(() => {});
+      throw e;
+    }
+    return c.json({ ...(await store.getProject(project.id))!, skipped: parsed.skipped }, 201);
+  });
+
+  app.get(P, async (c) => {
+    const p = await store.getProject(c.req.param("id"));
+    if (!p) throw new NotFoundError("Project not found");
+    return c.json(p);
+  });
+  app.patch(P, async (c) => {
+    const id = c.req.param("id");
+    const body = await json(c, z.object({ name: z.string().optional(), mainFile: z.string().optional() }));
+    if (body.name === undefined && body.mainFile === undefined) throw new ValidationError("Nothing to update (expected name and/or mainFile)");
+    if (body.mainFile !== undefined) await store.setMainFile(id, body.mainFile);
+    if (body.name !== undefined) await store.renameProject(id, body.name);
+    return c.json((await store.getProject(id))!);
+  });
+  app.delete(P, async (c) => { await store.deleteProject(c.req.param("id")); return ok(c); });
+
+  app.get(`${P}/export.zip`, async (c) => {
+    const id = c.req.param("id");
+    const project = await store.getProject(id);
+    if (!project) throw new NotFoundError("Project not found");
+    const all = await store.readAll(id);
+    return new Response(exportZip(store, id, all), {
+      headers: { "content-type": "application/zip", "content-disposition": contentDisposition(`${slug(project.name)}.zip`) },
+    });
+  });
+
+  // ---- tree / files
+  app.get(`${P}/tree`, async (c) => c.json(await store.tree(c.req.param("id"))));
+
+  app.get(`${P}/files/*`, async (c) => {
+    const id = c.req.param("id");
+    const text = await store.readText(id, tail(c, `/api/projects/${id}/files/`));
+    if (text === null) throw new NotFoundError("File not found");
+    return c.body(text, 200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+  });
+  app.put(`${P}/files/*`, async (c) => {
+    const id = c.req.param("id");
+    const path = tail(c, `/api/projects/${id}/files/`);
+    const bytes = await readBody(c.req.raw, MAX_TEXT_BYTES, "Text file");
+    let text: string;
+    try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { throw new ValidationError("Body must be valid UTF-8 text"); }
+    await store.writeText(id, path, text, who(c));
+    return c.json({ ok: true, size: bytes.byteLength });
+  });
+  app.delete(`${P}/files/*`, async (c) => {
+    const id = c.req.param("id");
+    await store.remove(id, tail(c, `/api/projects/${id}/files/`), who(c));
+    return ok(c);
+  });
+
+  app.post(`${P}/move`, async (c) => {
+    const body = await json(c, z.object({ from: z.string(), to: z.string() }));
+    await store.move(c.req.param("id"), body.from, body.to, who(c));
+    return ok(c);
+  });
+  app.post(`${P}/dirs`, async (c) => {
+    const body = await json(c, z.object({ path: z.string() }));
+    await store.createDir(c.req.param("id"), body.path);
+    return c.json({ ok: true }, 201);
+  });
+
+  // ---- assets
+  app.put(`${P}/assets/*`, async (c) => {
+    const id = c.req.param("id");
+    const path = tail(c, `/api/projects/${id}/assets/`);
+    const type = c.req.header("content-type") ?? "";
+    let data: Uint8Array, mime: string | undefined;
+    if (type.startsWith("multipart/form-data")) {
+      if (Number(c.req.header("content-length")) > MAX_ASSET_BYTES + 1024 * 1024) throw new TooLargeError("Upload too large");
+      const form = await c.req.formData().catch(() => { throw new ValidationError("Malformed multipart body"); });
+      const file = form.get("file");
+      if (!(file instanceof File)) throw new ValidationError('Multipart field "file" is required');
+      data = new Uint8Array(await file.arrayBuffer());
+      mime = file.type || undefined;
+    } else {
+      data = await readBody(c.req.raw, MAX_ASSET_BYTES, "Asset");
+      mime = type.split(";")[0]?.trim() || undefined;
+    }
+    return c.json(await store.putAsset(id, path, data, mime, who(c)));
+  });
+
+  app.get(`${P}/assets/*`, async (c) => {
+    const id = c.req.param("id");
+    const path = tail(c, `/api/projects/${id}/assets/`);
+    const meta = await core.getAssetMeta(id, path);
+    if (!meta) throw new NotFoundError("Asset not found");
+    const etag = `"${meta.hash}"`;
+    const headers = new Headers({
+      "content-type": meta.mime,
+      etag,
+      "cache-control": "private, no-cache", // revalidate by ETag; bytes are content-addressed so 304s are cheap
+      "accept-ranges": "bytes",
+      "x-content-type-options": "nosniff",
+      "last-modified": new Date(meta.updatedAt).toUTCString(),
+    });
+    if (/^(?:image\/svg\+xml|text\/html)/.test(meta.mime)) headers.set("content-security-policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:");
+    if (c.req.query("download") !== undefined) headers.set("content-disposition", contentDisposition(path.split("/").pop()!));
+    if (c.req.header("if-none-match")?.split(",").some((t) => t.trim() === etag || t.trim() === `W/${etag}`)) return new Response(null, { status: 304, headers });
+
+    const range = parseRange(c.req.header("range"), meta.size);
+    if (range === "unsat") { headers.set("content-range", `bytes */${meta.size}`); return new Response(null, { status: 416, headers }); }
+    const res = await store.getAsset(id, path, range ?? undefined);
+    if (!res) throw new NotFoundError("Asset data is missing");
+    if (range) {
+      headers.set("content-range", `bytes ${range.start}-${range.end}/${meta.size}`);
+      headers.set("content-length", String(range.end - range.start + 1));
+      return new Response(res.body, { status: 206, headers });
+    }
+    headers.set("content-length", String(meta.size));
+    return new Response(res.body, { status: 200, headers });
+  });
+
+  // ---- versions
+  app.get(`${P}/versions`, async (c) => c.json(await store.listVersions(c.req.param("id"))));
+  app.post(`${P}/versions`, async (c) => {
+    const body = await c.req.json().catch(() => ({}));
+    const { label } = z.object({ label: z.string().max(200).optional() }).catch({}).parse(body);
+    return c.json(await store.createVersion(c.req.param("id"), { label, kind: "manual", author: who(c) }), 201);
+  });
+  app.get(`${P}/versions/:vid`, async (c) => {
+    const v = await store.getVersion(c.req.param("id"), c.req.param("vid"));
+    if (!v) throw new NotFoundError("Version not found");
+    return c.json(v);
+  });
+  app.post(`${P}/versions/:vid/restore`, async (c) => {
+    await store.restoreVersion(c.req.param("id"), c.req.param("vid"), who(c));
+    return ok(c);
+  });
+}

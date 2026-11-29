@@ -1,0 +1,223 @@
+import { mkdir, rename, rm, rmdir, lstat } from "node:fs/promises";
+import { rmSync, mkdirSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
+import * as Y from "yjs";
+import { getAssets, getDirs, getFiles, tryNormalizePath } from "@typst-collab/shared";
+import type { WorkspaceLease } from "../context";
+import type { BlobStore } from "./blobstore";
+import type { DocManager, LoadedDoc } from "./docs";
+import { log } from "./log";
+
+interface Want { sig: string; write(dest: string): Promise<void> }
+
+/** On-disk copy of one project, kept in sync with its live Y.Doc while at least one lease is held. */
+class Workspace {
+  readonly dir: string;
+  refs = 0;
+  linger?: ReturnType<typeof setTimeout>;
+  private l!: LoadedDoc;
+  private written = new Map<string, string>(); // relative path -> content signature
+  private dirty = false;
+  private timer?: ReturnType<typeof setTimeout>;
+  private chain: Promise<void> = Promise.resolve();
+  private lastError: Error | null = null;
+  private onUpdate = () => { this.dirty = true; this.schedule(); };
+
+  constructor(readonly id: string, private root: string, private docs: DocManager, private blobs: BlobStore, private debounceMs: number) {
+    this.dir = join(root, id);
+  }
+
+  async start() {
+    this.l = this.docs.acquire(this.id);
+    this.l.doc.on("update", this.onUpdate);
+    await mkdir(this.dir, { recursive: true });
+    this.dirty = true;
+    await this.flush().catch(() => {}); // per-file failures are logged and retried on the next sync
+  }
+
+  stop() {
+    clearTimeout(this.timer);
+    this.l.doc.off("update", this.onUpdate);
+    this.docs.release(this.l);
+    void this.chain.then(() => rm(this.dir, { recursive: true, force: true })).catch(() => {});
+  }
+
+  private schedule() {
+    if (this.timer) return;
+    this.timer = setTimeout(() => { this.timer = undefined; void this.sync(); }, this.debounceMs);
+  }
+
+  private sync() {
+    this.dirty = false;
+    return (this.chain = this.chain.then(() => this.syncOnce()));
+  }
+
+  async flush() {
+    if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
+    if (this.dirty) this.sync();
+    await this.chain;
+    if (this.lastError) throw this.lastError;
+  }
+
+  /** Absolute destination for a project path; null if it would escape the workspace. */
+  private dest(rel: string): string | null {
+    const p = resolve(this.dir, rel);
+    return p.startsWith(this.dir + sep) ? p : null;
+  }
+
+  private desired(): Map<string, Want> {
+    const want = new Map<string, Want>();
+    const { doc } = this.l;
+    const add = (path: string, w: Want) => {
+      if (tryNormalizePath(path) !== path) { log.warn("workspace: skipping invalid path", { project: this.id, path }); return; }
+      want.set(path, w);
+    };
+    for (const [path, t] of getFiles(doc)) {
+      if (!(t instanceof Y.Text)) continue;
+      const content = t.toString();
+      add(path, { sig: `t${content.length}:${Bun.hash(content)}`, write: (d) => Bun.write(d, content).then(() => {}) });
+    }
+    for (const [path, m] of getAssets(doc)) {
+      if (!m || typeof m.hash !== "string") continue;
+      add(path, {
+        sig: `a:${m.hash}`,
+        write: async (d) => {
+          const body = await this.blobs.get(`projects/${this.id}/blobs/${m.hash}`);
+          if (!body) throw new Error(`blob ${m.hash} missing for ${path}`);
+          const out = Bun.file(d).writer(); // (Bun.write(path, Response(stream)) can stall on some streams)
+          try { for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) out.write(chunk); } finally { await out.end(); }
+        },
+      });
+    }
+    // a file cannot coexist with entries beneath it
+    for (const p of [...want.keys()]) {
+      for (let i = p.indexOf("/"); i > 0; i = p.indexOf("/", i + 1)) if (want.has(p.slice(0, i))) { want.delete(p.slice(0, i)); log.warn("workspace: file/dir clash", { project: this.id, path: p.slice(0, i) }); }
+    }
+    return want;
+  }
+
+  private async syncOnce() {
+    this.lastError = null;
+    try {
+      const want = this.desired();
+      for (const p of [...this.written.keys()]) {
+        if (want.has(p)) continue;
+        this.written.delete(p);
+        const d = this.dest(p);
+        if (!d) continue;
+        await rm(d, { force: true, recursive: true });
+        await this.pruneEmptyDirs(dirname(d));
+      }
+      const todo = [...want].filter(([p, w]) => this.written.get(p) !== w.sig);
+      let next = 0;
+      const worker = async () => {
+        for (let i = next++; i < todo.length; i = next++) {
+          const [p, w] = todo[i]!;
+          try { await this.writeFile(p, w); this.written.set(p, w.sig); }
+          catch (e) { this.lastError ??= e instanceof Error ? e : new Error(String(e)); log.warn("workspace write failed", { project: this.id, path: p, error: e }); }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(4, todo.length) }, worker));
+      for (const d of getDirs(this.l.doc).keys()) {
+        const abs = tryNormalizePath(d) === d ? this.dest(d) : null;
+        if (abs) await mkdir(abs, { recursive: true }).catch(() => {});
+      }
+    } catch (e) {
+      this.lastError = e instanceof Error ? e : new Error(String(e));
+      log.error("workspace sync failed", { project: this.id, error: e });
+    }
+  }
+
+  private async writeFile(rel: string, w: Want) {
+    const dest = this.dest(rel);
+    if (!dest) throw new Error(`path escapes workspace: ${rel}`);
+    await this.clearBlockers(rel);
+    await mkdir(dirname(dest), { recursive: true });
+    const tmp = join(this.root, ".tmp", `${this.id}-${crypto.randomUUID()}`);
+    try {
+      await w.write(tmp);
+      await rm(dest, { recursive: true, force: true }).catch(() => {}); // replaces a directory squatting on the path
+      await rename(tmp, dest);
+    } catch (e) {
+      await rm(tmp, { force: true }).catch(() => {});
+      throw e;
+    }
+  }
+
+  /** Remove regular files that sit where a parent directory is needed. */
+  private async clearBlockers(rel: string) {
+    const segs = rel.split("/");
+    for (let i = 1; i < segs.length; i++) {
+      const p = this.dest(segs.slice(0, i).join("/"));
+      if (!p) return;
+      const st = await lstat(p).catch(() => null);
+      if (!st) return;
+      if (!st.isDirectory()) { await rm(p, { force: true }); this.written.delete(segs.slice(0, i).join("/")); return; }
+    }
+  }
+
+  private async pruneEmptyDirs(from: string) {
+    for (let d = from; d.startsWith(this.dir + sep); d = dirname(d)) {
+      try { await rmdir(d); } catch { return; }
+    }
+  }
+}
+
+/** Ref-counted workspace leases. Idle workspaces linger briefly (cheap re-acquire) before being deleted. */
+export class WorkspaceManager {
+  private spaces = new Map<string, Promise<Workspace>>();
+  private live = new Map<string, Workspace>();
+
+  constructor(
+    private root: string,
+    private docs: DocManager,
+    private blobs: BlobStore,
+    private opts: { debounceMs?: number; lingerMs?: number } = {},
+  ) {
+    rmSync(root, { recursive: true, force: true }); // stale state from a previous run
+    mkdirSync(join(root, ".tmp"), { recursive: true });
+  }
+
+  async acquire(projectId: string): Promise<WorkspaceLease> {
+    let p = this.spaces.get(projectId);
+    if (!p) {
+      const ws = new Workspace(projectId, this.root, this.docs, this.blobs, this.opts.debounceMs ?? 100);
+      p = ws.start().then(() => { this.live.set(projectId, ws); return ws; });
+      p.catch(() => { if (this.spaces.get(projectId) === p) this.spaces.delete(projectId); });
+      this.spaces.set(projectId, p);
+    }
+    const ws = await p;
+    clearTimeout(ws.linger);
+    ws.refs++;
+    await ws.flush().catch(() => {});
+    let released = false;
+    return {
+      dir: ws.dir,
+      flush: () => ws.flush(),
+      release: () => { if (!released) { released = true; this.release(ws); } },
+    };
+  }
+
+  private release(ws: Workspace) {
+    if (--ws.refs > 0) return;
+    ws.linger = setTimeout(() => this.drop(ws), this.opts.lingerMs ?? 5 * 60_000);
+    ws.linger.unref?.();
+  }
+
+  private drop(ws: Workspace) {
+    if (ws.refs > 0) return;
+    ws.stop();
+    this.live.delete(ws.id);
+    this.spaces.delete(ws.id);
+  }
+
+  /** Stop a project's workspace regardless of leases (project deleted). */
+  closeProject(id: string) {
+    const ws = this.live.get(id);
+    if (ws) { clearTimeout(ws.linger); ws.refs = 0; this.drop(ws); }
+  }
+
+  closeAll() {
+    for (const ws of [...this.live.values()]) { clearTimeout(ws.linger); ws.refs = 0; this.drop(ws); }
+  }
+}

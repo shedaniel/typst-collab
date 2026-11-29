@@ -66,7 +66,8 @@ export interface ProjectStore {
 
   // ---- assets (binary, S3-backed, content-addressed)
   putAsset(projectId: string, path: string, data: Uint8Array, mime?: string, actor?: ClientIdentity): Promise<AssetMeta>;
-  getAsset(projectId: string, path: string): Promise<{ meta: AssetMeta; body: ReadableStream<Uint8Array>; } | null>;
+  /** `range` (inclusive byte offsets) streams only that slice. */
+  getAsset(projectId: string, path: string, range?: { start: number; end: number }): Promise<{ meta: AssetMeta; body: ReadableStream<Uint8Array>; } | null>;
   getAssetBytes(projectId: string, path: string): Promise<Uint8Array | null>;
 
   // ---- versions

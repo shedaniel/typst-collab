@@ -137,3 +137,20 @@ Edits go through `ProjectStore` (live Y.Doc) so human collaborators see agent ed
 ## Non-goals
 
 Accounts/auth/permissions, billing, comments/threads, git integration, mobile apps.
+
+## Core implementation notes (contract additions & behaviour)
+
+Additive changes to the contract (everything else is as specified above):
+
+* `ProjectStore.getAsset(projectId, path, range?)` takes an optional inclusive byte `range`; the stream then contains only that slice (used for HTTP Range).
+* Domain errors live in `apps/server/src/core/errors.ts` (`AppError` base with `status`/`code`; `NotFoundError`, `ValidationError`, `ConflictError`, `TooLargeError`, `EditError`, `UpstreamError`). `editText` throws `EditError` (HTTP 422 `edit_failed`). `normalizePath` failures surface as `InvalidPathError` (HTTP 400 `invalid_path`).
+* WebSocket routes: `import { upgradeWebSocket } from "../core/ws"`; `index.ts` serves with the matching Bun `websocket` handler and passes `{ server }` as the Hono env (`serve()` in `core/app.ts`).
+* REST details not spelled out above: mutating endpoints that return no resource answer `{ok:true}` (PUT file also `size`); `POST /api/projects` → 201; `POST /api/projects/import` accepts multipart (`file`, optional `name`) or a raw `application/zip` body (`?name=`), strips a single wrapping folder, skips junk/invalid entries (listed in `skipped` in the response) and records an `import` version; asset responses use `ETag: "<sha256>"` + `Cache-Control: private, no-cache` (cheap 304s), `Accept-Ranges: bytes`; SVG/HTML assets are served with a sandboxing CSP.
+* Awareness: the server never rewrites client awareness states (no IP stamping); `announcePresence` adds a transient entry with `user.kind = "agent"` (ttl capped at 25 s, no-op when nobody is connected to the project).
+* Y transaction origins: server writes `"server"`, restores `"restore"`, websocket peers use their connection object (→ `ChangeEvent.origin = "client"`).
+* `ProjectSummary.updatedAt`/`lastEditor`/`fileCount`/`mainFile` are mirrored from the live doc into SQLite (≈1 s debounce, flushed before every project read and on eviction/shutdown).
+* Persistence: every Yjs update is appended to `yjs_updates` synchronously; the log is compacted into one row after 10 s idle, at 500 rows, on eviction and on shutdown. Idle docs are evicted after 30 s without references.
+* Versions: auto snapshot when changed and ≥5 min since the latest version (any kind; unchanged content is skipped via a content hash); thinning keeps all auto snapshots for 24 h, one per hour for 7 days, one per day afterwards (max 200); manual / pre-restore / import versions are never thinned. Blobs not referenced by the live doc or any version and older than 1 h are garbage-collected (at most every 6 h per project, when its doc is evicted).
+* Workspaces: `<DATA_DIR>/workspaces/<projectId>/`, wiped on server start; one shared materialization per project, ref-counted leases, deleted 5 min after the last lease is released. Only files the server wrote are ever deleted (compiler outputs placed in the directory are left alone). Paths from the doc are re-validated before touching disk. `flush()` rejects if the latest sync could not write something (e.g. a missing S3 blob).
+* Env: additionally `LOG_LEVEL` (`debug|info|warn|error`, default `info`); `S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY` fall back to `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD`; defaults: `PORT=3000`, `DATA_DIR=./data`, `S3_ENDPOINT=http://localhost:9000`, `S3_BUCKET=typst-collab`, `S3_REGION=us-east-1`, `S3_FORCE_PATH_STYLE=true`. The bucket is created on startup (retries for 60 s while MinIO boots).
+* Built-in templates (`apps/server/src/core/templates/<id>/`, each with `meta.json`): `blank`, `article`, `report`, `cv`, `letter`, `lecture-notes`, `homework`, `slides` — all verified to compile warning-free with the Typst CLI (`test/templates.test.ts`) and use only built-in fonts/features.
