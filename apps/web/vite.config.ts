@@ -1,11 +1,18 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
+import { statSync } from "node:fs";
+
+/** Size of the compiler wasm (decoded), so the download can show "x / y MB" even when a proxy compresses it. */
+const compilerWasmBytes = (() => {
+  try { return statSync(fileURLToPath(new URL("./node_modules/@myriaddreamin/typst-ts-web-compiler/pkg/typst_ts_web_compiler_bg.wasm", import.meta.url))).size; } catch { return 0; }
+})();
 
 const backend = process.env.TYPST_COLLAB_BACKEND ?? "http://localhost:3000";
 
 export default defineConfig({
   plugins: [react()],
+  define: { __COMPILER_WASM_BYTES__: JSON.stringify(compilerWasmBytes) },
   resolve: {
     alias: [
       { find: "~", replacement: fileURLToPath(new URL("./src", import.meta.url)) },

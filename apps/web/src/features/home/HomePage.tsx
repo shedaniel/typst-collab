@@ -93,7 +93,7 @@ export function HomePage() {
           <div>
             <h1 className="home__title">Projects</h1>
             <p className="home__sub">
-              {projects.data ? `${projects.data.length} ${projects.data.length === 1 ? "document" : "documents"}, open to everyone on this network` : " "}
+              {projects.data?.length === 0 ? "No documents yet. Everything you create is open to everyone on this network." : projects.data ? `${projects.data.length} ${projects.data.length === 1 ? "document" : "documents"}, open to everyone on this network` : " "}
             </p>
           </div>
           <div className="home__cta">
@@ -107,7 +107,7 @@ export function HomePage() {
           </div>
         </div>
 
-        <div className="home__tools" role="search">
+        {projects.data?.length !== 0 && <div className="home__tools" role="search">
           <label className="home__search">
             <Search size={15} aria-hidden="true" />
             <input ref={searchRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Find a project" aria-label="Search projects" spellCheck={false} />
@@ -117,7 +117,7 @@ export function HomePage() {
               <button key={k} type="button" aria-pressed={sort === k} onClick={() => setSort(k)}>{label}</button>
             ))}
           </div>
-        </div>
+        </div>}
 
         {projects.loading && !projects.data ? (
           <div className="home__list" aria-busy="true" aria-label="Loading projects">

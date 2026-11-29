@@ -109,7 +109,8 @@ export function registerFileTools(server: McpServer, deps: McpDeps): void {
           }),
         )
         .min(1)
-        .max(50),
+        .max(50)
+        .describe("Edits applied in order, all or none (1-50)."),
     },
     annotations: { destructiveHint: true },
   }, async ({ project: ref, path, edits }) => {
@@ -169,7 +170,7 @@ export function registerFileTools(server: McpServer, deps: McpDeps): void {
       project,
       query: z.string().min(1).describe("Text or regular expression."),
       regex: z.boolean().optional().describe("Treat query as a regular expression."),
-      caseSensitive: z.boolean().optional(),
+      caseSensitive: z.boolean().optional().describe("Match case exactly (default false)."),
       path: z.string().optional().describe("Restrict to a file or directory prefix."),
       maxResults: z.number().int().min(1).max(500).optional().describe("Default 100."),
     },

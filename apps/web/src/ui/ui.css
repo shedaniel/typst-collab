@@ -111,7 +111,7 @@
 .dialog__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 20px 6px; }
 .dialog__title { font-family: var(--font-serif); font-size: 21px; font-weight: 500; letter-spacing: -0.01em; line-height: 1.25; }
 .dialog__desc { margin-top: 4px; color: var(--ink-3); font-size: 13px; max-width: 56ch; }
-.dialog__body { padding: 12px 20px 20px; overflow: auto; min-height: 0; display: grid; gap: 14px; align-content: start; }
+.dialog__body { padding: 12px 20px 20px; overflow: auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
 .dialog__text { color: var(--ink-2); max-width: 60ch; }
 .dialog__foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line-soft); background: var(--surface); }
 .dialog--drawer { margin: 0 0 0 auto; height: 100dvh; max-height: none; width: min(var(--dialog-w, 480px), 100vw); border-radius: var(--r-lg) 0 0 var(--r-lg); border-right: 0; }

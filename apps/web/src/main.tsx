@@ -12,9 +12,12 @@ import "./app/app.css";
 import { App } from "./app/App";
 import { initTheme } from "./lib/uiStore";
 import { useIdentity } from "./lib/identity";
+import { warmCompilerWhenIdle } from "./features/preview/warm";
 
 initTheme();
 void useIdentity.getState().hydrate();
+// the 28 MB compiler downloads while the user is still on the home page
+warmCompilerWhenIdle();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

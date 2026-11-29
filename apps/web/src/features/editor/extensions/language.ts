@@ -1,6 +1,7 @@
 import { Decoration, ViewPlugin, type DecorationSet, type EditorView, type ViewUpdate } from "@codemirror/view";
-import { LanguageSupport, syntaxTree } from "@codemirror/language";
-import { EditorState, RangeSetBuilder, type Extension } from "@codemirror/state";
+import { getIndentUnit, indentService, LanguageSupport, syntaxTree, type IndentContext } from "@codemirror/language";
+import { EditorState, Prec, RangeSetBuilder, type Extension } from "@codemirror/state";
+import type { SyntaxNode } from "@lezer/common";
 import { languages } from "@codemirror/language-data";
 import { typst_lezer, typstLezerLinter } from "codemirror-lang-typst/lezer";
 import { typstHighlighting } from "./theme";
@@ -38,7 +39,38 @@ const languageData = EditorState.languageData.of(() => [{
   closeBrackets: { brackets: ["(", "[", "{", '"', "$", "*", "_", "`"], before: ")]}:;,>$*_`\"" },
 }]);
 
+const DELIMITED = new Set(["Args", "MathArgs", "Array", "Dict", "Parenthesized", "Params", "Destructuring", "MathDelimited", "CodeBlock", "ContentBlock"]);
+const CLOSING: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
+const delimited = (n: SyntaxNode | null): SyntaxNode | null => { for (let c = n; c; c = c.parent) if (DELIMITED.has(c.name)) return c; return null; };
+/** Ends with its closing token, or (call args with trailing content blocks: `(..)[A][B]`) with a closed block. */
+const isClosed = (n: SyntaxNode): boolean => {
+  const last = n.lastChild;
+  return !!last && (/^Right(Paren|Bracket|Brace)$/.test(last.name) || (DELIMITED.has(last.name) && isClosed(last)));
+};
+
+/**
+ * codemirror-lang-typst 0.6 treats a call/block that closes exactly at the caret (`#f(x)|`, `#table(..)[A][B]|`) as
+ * still open, so Enter after any complete call indented the next line (aligned to its first argument). When the
+ * innermost construct before the caret is already closed, indent for the enclosing open one instead, or keep the
+ * line's own indentation (null) at top level.
+ */
+const closedCallIndent = Prec.high(indentService.of((cx: IndentContext, pos: number) => {
+  const state = cx.state;
+  let probe = pos;
+  while (probe > 0 && /[ \t]/.test(state.sliceDoc(probe - 1, probe))) probe--;
+  const inner = delimited(syntaxTree(state).resolveInner(probe, -1));
+  if (!inner || inner.to > probe || !isClosed(inner)) return undefined;
+  for (let outer = delimited(inner.parent); outer; outer = delimited(outer.parent)) {
+    if (outer.to <= probe && isClosed(outer)) continue;
+    const close = CLOSING[state.sliceDoc(outer.from, outer.from + 1)];
+    const closedHere = !!close && cx.textAfterPos(pos).trimStart().startsWith(close);
+    return cx.lineIndent(outer.from) + (closedHere ? 0 : getIndentUnit(state));
+  }
+  return null;
+}));
+
 export const typstLanguage: Extension = [
+  closedCallIndent,
   new LanguageSupport(base.language, support),
   typstHighlighting,
   mathTint,

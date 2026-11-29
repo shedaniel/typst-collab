@@ -1,0 +1,45 @@
+import { getFontPack } from "~/features/fonts/fontPack";
+import { bootDispatch, bootLog, handleBootMessage, useBoot } from "./bootStore";
+import { fontSet } from "./sources";
+import type { FromWorker, ToWorker } from "./protocol";
+
+export const createCompileWorker = () => new Worker(new URL("./compile.worker.ts", import.meta.url), { type: "module" });
+
+let warm: Worker | null = null;
+
+/**
+ * Starts the compiler download (and the default fonts) before any project is open: on the home page after idle, so
+ * the 28 MB wasm arrives while the user is still choosing a project. The workspace's engine adopts this worker.
+ */
+export function warmCompiler(): void {
+  if (warm) return;
+  const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  if (conn?.saveData) return;
+  const w = createCompileWorker();
+  warm = w;
+  w.onmessage = (e: MessageEvent<FromWorker>) => { handleBootMessage(e.data); };
+  w.onerror = (e) => bootDispatch({ t: "fail", step: "compiler", at: Date.now(), error: { reason: e.message || "The preview worker failed to start" } });
+  bootLog.page("warming the compiler (page load)");
+  const send = (m: ToWorker) => w.postMessage(m);
+  send({ t: "warm", fonts: [] });
+  void getFontPack().then((p) => { if (warm === w) send({ t: "warm", fonts: fontSet(p.fonts, [], []), fontNote: p.error }); });
+}
+
+/** The warmed worker, once; the caller owns it from here. */
+export function takeWarmWorker(): Worker | null {
+  const w = warm;
+  warm = null;
+  if (!w) return null;
+  // keep only a worker that is making progress: a failed download starts over
+  const compiler = useBoot.getState().state.steps.compiler.status;
+  if (compiler === "failed") { w.terminate(); return null; }
+  w.onmessage = null;
+  return w;
+}
+
+/** Schedules the warm-up when the browser is idle (or after a second where there is no idle callback). */
+export function warmCompilerWhenIdle() {
+  const run = () => warmCompiler();
+  if ("requestIdleCallback" in window) (window as Window & { requestIdleCallback(cb: () => void, o?: { timeout: number }): number }).requestIdleCallback(run, { timeout: 2000 });
+  else setTimeout(run, 800);
+}

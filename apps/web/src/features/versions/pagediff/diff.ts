@@ -100,8 +100,12 @@ export function mergeBoxes(input: Box[], gap = 0): Box[] {
 
 export type PageStatus = "same" | "changed" | "added" | "removed";
 
-/** Classify a page pair: `minRatio` hides sub-noise differences. */
-export function pageStatus(hasA: boolean, hasB: boolean, ratio: number, minRatio = 0.00005): PageStatus {
+/**
+ * Classify a page pair: `minRatio` hides sub-noise differences. Both sides come from the same renderer at the same scale
+ * and antialiasing is already absorbed by the per-pixel tolerance, so the floor is tiny: one changed digit of 9pt text
+ * on an A4 page at 1.5 px/pt is only ~20-40 pixels (≈ 3e-5 of the page), which a higher floor would report as "same".
+ */
+export function pageStatus(hasA: boolean, hasB: boolean, ratio: number, minRatio = 0.000005): PageStatus {
   if (hasA && !hasB) return "removed";
   if (!hasA && hasB) return "added";
   return ratio > minRatio ? "changed" : "same";

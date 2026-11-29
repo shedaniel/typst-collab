@@ -9,6 +9,10 @@ export function formatShortcut(spec: string): string {
       case "Shift": return isMac ? "⇧" : "Shift";
       case "Alt": return isMac ? "⌥" : "Alt";
       case "Ctrl": return isMac ? "⌃" : "Ctrl";
+      case "ArrowUp": return "↑";
+      case "ArrowDown": return "↓";
+      case "ArrowLeft": return "←";
+      case "ArrowRight": return "→";
       default: return p.length === 1 ? p.toUpperCase() : p;
     }
   });

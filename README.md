@@ -6,8 +6,9 @@
 
 > **No accounts, no passwords, no authentication, by design.** Anyone who can reach the server can read, edit and delete every project. Run it on a trusted internal network, behind a VPN, or behind a reverse proxy that does the authentication. **Never expose it directly to the internet.** See [Security](#security).
 
-<!-- Screenshots: drop images into docs/screenshots/ and reference them here. -->
-> Screenshots: _coming soon_ (project browser, editor + live preview, version history, connect-an-agent dialog).
+![Editing a report together: three collaborators, live preview following the cursor](docs/screenshots/workspace-light.png)
+
+More in [Screenshots](#screenshots).
 
 ## Features
 
@@ -30,7 +31,7 @@ cp .env.example .env        # optional but recommended: change the MinIO credent
 docker compose up -d --build
 ```
 
-Open <http://localhost:3000>. The first build downloads the Typst toolchain and compiles the web app, so it takes a few minutes.
+Open <http://localhost:3000>. The first build downloads the Typst toolchain and the font pack and compiles the web app, so it takes a few minutes (about 6 minutes on a fast connection; the image is about 830 MB). Later rebuilds reuse the cached layers.
 
 | URL | What |
 |---|---|
@@ -45,6 +46,18 @@ docker compose down -v     # also delete the app-data and minio-data volumes (de
 ```
 
 The stack's compose project name is fixed to `typst-collab` (`name:` in `docker-compose.yml`), so its volumes are always `typst-collab_app-data` and `typst-collab_minio-data`. The local development stack (below) uses a separate project, `typst-collab-dev`.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Project list](docs/screenshots/home-light.png) **Projects** (light) | ![Project list, dark](docs/screenshots/home-dark.png) **Projects** (dark) |
+| ![Workspace](docs/screenshots/workspace-light.png) **Workspace**: file tree, editor with collaborators' cursors, live preview | ![Workspace, dark](docs/screenshots/workspace-dark.png) **Workspace** (dark) |
+| ![Completion](docs/screenshots/completion.png) **Language server**: tinymist completion and signature help | ![Comments](docs/screenshots/comments.png) **Comments**: threads anchored to text, replies |
+| ![Insert table](docs/screenshots/table-dialog.png) **Insert table** dialog | ![Symbol palette](docs/screenshots/math-palette.png) **Math and symbol palette** |
+| ![Page diff](docs/screenshots/versions-diff.png) **Version history**: rendered page diff against a named version | ![Agent review](docs/screenshots/agent-review.png) **Agent review**: what an MCP agent changed, with revert |
+| ![Export](docs/screenshots/export-dialog.png) **Export**: PDF/A, PDF/UA, page ranges, PNG and SVG | ![Connect an AI agent](docs/screenshots/mcp-dialog.png) **Connect an AI agent** (MCP) |
+| ![Presentation mode](docs/screenshots/presentation.png) **Presentation mode** (slides template) | ![About](docs/screenshots/about.png) **About** |
 
 ## Architecture
 

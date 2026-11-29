@@ -75,7 +75,11 @@ export function registerCompileTools(server: McpServer, deps: McpDeps): void {
       return { isError: true, content: [{ type: "text", text: `Cannot render: ${await describeDiagnostics(out.result, (path) => store.readText(p.id, path))}` }] };
     }
     const file = out.files[0];
-    if (!file) throw new ToolError(`The document has ${out.result.pageCount ?? 0} page${out.result.pageCount === 1 ? "" : "s"}; page ${wanted} does not exist.`);
+    if (!file) {
+      // An out-of-range `--pages` selection produces no output file, so the page count is unknown here: ask a check.
+      const total = out.result.pageCount ?? (await compile.check(p.id, entry)).pageCount ?? 0;
+      throw new ToolError(`The document has ${total} page${total === 1 ? "" : "s"}; page ${wanted} does not exist.`);
+    }
     const warnings = out.result.diagnostics.length ? `\n${await describeDiagnostics(out.result, (path) => store.readText(p.id, path))}` : "";
     return {
       content: [

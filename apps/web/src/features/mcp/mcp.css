@@ -1,7 +1,7 @@
 .mcp-tabs { justify-self: start; flex-wrap: wrap; }
 .mcp-note { color: var(--ink-2); font-size: 13px; max-width: 62ch; }
 .codeblock { position: relative; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--line); }
-.codeblock__pre { margin: 0; padding: 14px 16px; padding-right: 92px; overflow: auto; font-size: 12.5px; line-height: 1.6; color: var(--ink); white-space: pre; }
+.codeblock__pre { margin: 0; padding: 14px 16px; padding-right: 92px; overflow: auto; font-size: 12.5px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
 .codeblock__copy { position: absolute; top: 8px; right: 8px; }
 .mcp-facts { display: grid; gap: 0; border-top: 1px solid var(--line-soft); }
 .mcp-fact { display: grid; grid-template-columns: 96px 1fr; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line-soft); font-size: 13px; }

@@ -209,8 +209,11 @@ describe("versions", () => {
     const repo = core.store.versions;
     const snap = await store().readAll(id);
     const day = 86_400_000;
-    for (let i = 0; i < 6; i++) repo.insert(id, { kind: "auto", snapshot: snap }, t0 - 2 * day + i * 60_000); // same hour bucket
-    repo.insert(id, { kind: "manual", snapshot: snap }, t0 - 2 * day);
+    // aligned to the start of an hour so the six snapshots always share one hourly bucket (unaligned, this failed
+    // whenever the test ran in the last 5 minutes of an hour)
+    const base = Math.floor((t0 - 2 * day) / 3_600_000) * 3_600_000;
+    for (let i = 0; i < 6; i++) repo.insert(id, { kind: "auto", snapshot: snap }, base + i * 60_000); // same hour bucket
+    repo.insert(id, { kind: "manual", snapshot: snap }, base);
     const removed = repo.thin(id, t0 + 6 * 60_000);
     expect(removed).toBe(5);
     expect((await store().listVersions(id)).filter((v) => v.kind === "manual")).toHaveLength(1);

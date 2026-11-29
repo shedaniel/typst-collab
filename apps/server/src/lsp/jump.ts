@@ -15,6 +15,8 @@ export interface JumpHost {
 const TASK_ID = "typst-collab-jump";
 const START_TIMEOUT_MS = 8000;
 const ANSWER_TIMEOUT_MS = 900;
+/** The first answer of a freshly started preview task waits for its initial compile (cold start right after opening a project). */
+const FIRST_ANSWER_TIMEOUT_MS = 2500;
 
 /** Parses a data-plane `jump` payload: `"1 20 65.8, 2 20 30"` -> points. */
 export function parseJump(payload: string): DocPoint[] {
@@ -35,6 +37,8 @@ export function parseJump(payload: string): DocPoint[] {
 export class PreviewJumps {
   private started: Promise<WebSocket | null> | null = null;
   private socket: WebSocket | null = null;
+  /** The current preview task has answered a jump request (it has compiled at least once). */
+  private answered = false;
   private queue: Promise<unknown> = Promise.resolve();
   private onShow: ((p: SourcePoint) => void) | null = null;
   private onJump: ((p: DocPoint[]) => void) | null = null;
@@ -60,9 +64,10 @@ export class PreviewJumps {
   fromCursor(path: string, line: number, character: number): Promise<DocPoint[]> {
     return this.serial(async () => {
       if (!(await this.ensure())) return [];
+      const timeout = this.answered ? ANSWER_TIMEOUT_MS : FIRST_ANSWER_TIMEOUT_MS;
       const answer = new Promise<DocPoint[]>((resolve) => {
-        const t = setTimeout(() => (this.onJump = null, resolve([])), ANSWER_TIMEOUT_MS);
-        this.onJump = (p) => (clearTimeout(t), this.onJump = null, resolve(p));
+        const t = setTimeout(() => (this.onJump = null, resolve([])), timeout);
+        this.onJump = (p) => (clearTimeout(t), this.onJump = null, this.answered = true, resolve(p));
       });
       await this.host.exec("tinymist.scrollPreview", [TASK_ID, { event: "panelScrollTo", filepath: path, line, character }]);
       return answer;
@@ -100,6 +105,7 @@ export class PreviewJumps {
   private closeSocket() {
     try { this.socket?.close(); } catch { /* already closed */ }
     this.socket = null;
+    this.answered = false;
   }
 
   private ensure(): Promise<WebSocket | null> {
@@ -130,6 +136,7 @@ export class PreviewJumps {
     ws.onclose = () => {
       if (this.socket !== ws) return;
       this.socket = null;
+      this.answered = false;
       this.started = null; // restart on the next request
     };
     const opened = await new Promise<boolean>((resolve) => {

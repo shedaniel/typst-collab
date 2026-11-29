@@ -41,6 +41,11 @@ export const editorTheme = EditorView.theme({
   ".cm-completionDetail": { marginLeft: "auto", paddingLeft: "14px", fontStyle: "normal", color: "var(--ink-3)", fontFamily: "var(--font-ui)", fontSize: "11.5px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "200px" },
   ".cm-completionInfo": { fontFamily: "var(--font-ui)", fontSize: "12.5px", padding: "8px 12px", maxWidth: "380px" },
   ".cm-completionIcon": { opacity: "0.8", width: "1.1em" },
+  // LSP hover / completion docs are markdown from tinymist (base styles in editor.css): keep its headings at tooltip
+  // scale (browser defaults made "Positional Parameters" a 2em h1) and long docs scrollable.
+  ".cm-tooltip-hover .cm-lsp-documentation": { maxHeight: "360px", overflow: "auto" },
+  ".cm-lsp-documentation h1, .cm-lsp-documentation h2, .cm-lsp-documentation h3, .cm-lsp-documentation h4": { fontSize: "11px", fontWeight: "650", letterSpacing: "0.04em", textTransform: "uppercase", color: "var(--ink-3)", margin: "10px 0 4px" },
+  ".cm-lsp-documentation hr": { border: "0", borderTop: "1px solid var(--line)", margin: "8px 0" },
   ".cm-diagnostic": { fontFamily: "var(--font-ui)", fontSize: "12.5px", padding: "6px 10px", borderLeft: "0" },
   ".cm-diagnostic-error": { color: "var(--error)" },
   ".cm-diagnostic-warning": { color: "var(--warn)" },

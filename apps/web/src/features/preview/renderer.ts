@@ -9,7 +9,8 @@ import rendererWasm from "@myriaddreamin/typst-ts-renderer/wasm?url";
 let sharedRenderer: Promise<TypstRenderer> | null = null;
 export const getRenderer = () => (sharedRenderer ??= (async () => {
   const r = createTypstRenderer();
-  await r.init({ getModule: () => rendererWasm });
+  // wasm-bindgen's init takes `{ module_or_path }` (a bare URL works but logs a deprecation warning).
+  await r.init({ getModule: () => ({ module_or_path: rendererWasm }) as unknown as string });
   return r;
 })());
 

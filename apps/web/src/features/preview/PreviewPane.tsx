@@ -23,6 +23,10 @@ import { Thumbnails } from "./thumbnails/Thumbnails";
 import { Presentation } from "./present/Presentation";
 import { stepZoom } from "./zoom";
 import type { DocPoint } from "./mapping/lspJump";
+import { BootPanel } from "./BootPanel";
+import { useBoot, useBootClock } from "./bootStore";
+import { summarize } from "./bootProgress";
+import { resetFontPack } from "~/features/fonts/fontPack";
 import "./preview.css";
 
 /** Starts presentation mode; not a browser-reserved combo on any platform. */
@@ -176,7 +180,7 @@ export function PreviewPane({ session, projectId }: { session: CollabSession; pr
     <section className={`pv${night ? " is-night" : ""}`} aria-label="Preview">
       <div className="pv__bar">
         <div className="pv__status" role="status" aria-live="polite">
-          <StatusChip phase={phase} boot={bootReason} ms={ms} errors={errors.length} warnings={warnings} />
+          <StatusChip phase={phase} boot={bootReason} hasDocument={hasDocument} ms={ms} errors={errors.length} warnings={warnings} />
         </div>
         <div className="pv__tools">
           {backDepth > 0 && <Tip label="Back to where you were" shortcut="Alt-ArrowLeft"><button type="button" className="btn btn--sm pv__back" onClick={() => view?.back()}><ArrowLeft size={13} /> Back</button></Tip>}
@@ -230,7 +234,7 @@ export function PreviewPane({ session, projectId }: { session: CollabSession; pr
             <span>p {pointer.page}</span><span>x {formatLength(pointer.x, tools.unit)}</span><span>y {formatLength(pointer.y, tools.unit)}</span>
           </div>
         )}
-        {!hasDocument && <PreviewEmpty phase={phase} message={message} firstError={first?.message} onRetry={() => setReloadKey((k) => k + 1)} />}
+        {!hasDocument && <PreviewEmpty phase={phase} message={message} firstError={first?.message} onRetry={() => { resetFontPack(); if (session.connection !== "connected") session.provider.connect(); setReloadKey((k) => k + 1); }} />}
         {hasDocument && first && (
           <div className="pv__overlay" role="alert">
             <button type="button" className="pv__error" onClick={() => first.file && goto({ path: first.file, line: first.line, column: first.column, endLine: first.endLine, endColumn: first.endColumn })}>
@@ -276,7 +280,15 @@ function useWorkspaceName(session: CollabSession) {
   return name;
 }
 
-function StatusChip({ phase, boot, ms, errors, warnings }: { phase: string; boot: string | null; ms: number | null; errors: number; warnings: number }) {
+function StatusChip({ phase, boot, hasDocument, ms, errors, warnings }: { phase: string; boot: string | null; hasDocument: boolean; ms: number | null; errors: number; warnings: number }) {
+  const bootState = useBoot((s) => s.state);
+  const now = useBootClock(!hasDocument);
+  if (!hasDocument && (phase === "booting" || phase === "compiling" || (phase === "crashed" && Object.values(bootState.steps).some((x) => x.status === "failed")))) {
+    const sum = summarize(bootState, now);
+    const cls = sum.health === "failed" ? "chip--error" : sum.health === "stalled" || sum.health === "slow" ? "chip--warn" : "chip--busy";
+    const text = sum.health === "slow" ? `${sum.chip}, slow connection?` : sum.chip;
+    return <Tip label={sum.focus ? `${sum.focus.id}: ${sum.focus.status}` : "Starting"} desc="Details are in the preview panel."><span className={`chip ${cls}`}>{sum.health === "failed" ? <span className="chip__dot" /> : <span className="spinner" />}{text}{bootState.offline ? " · offline" : ""}</span></Tip>;
+  }
   if (phase === "booting") return <span className="chip chip--busy"><span className="spinner" />{boot === "fonts" ? "Loading fonts" : "Starting typesetter"}</span>;
   if (phase === "compiling") return <span className="chip chip--busy"><span className="spinner" />Compiling</span>;
   if (phase === "crashed") return <span className="chip chip--error">Engine stopped</span>;
@@ -290,6 +302,15 @@ function StatusChip({ phase, boot, ms, errors, warnings }: { phase: string; boot
 }
 
 function PreviewEmpty({ phase, message, firstError, onRetry }: { phase: string; message: string | null; firstError?: string; onRetry(): void }) {
+  const startFailed = useBoot((s) => Object.values(s.state.steps).some((x) => x.status === "failed"));
+  if (phase === "crashed" && startFailed) {
+    return (
+      <div className="pv__empty pv__empty--loading" role="alert">
+        <h3>The preview could not start</h3>
+        <BootPanel onRetry={onRetry} />
+      </div>
+    );
+  }
   if (phase === "crashed") {
     return (
       <div className="pv__empty" role="alert">
@@ -311,7 +332,7 @@ function PreviewEmpty({ phase, message, firstError, onRetry }: { phase: string; 
   return (
     <div className="pv__empty pv__empty--loading" aria-busy="true">
       <div className="pv__sheet" aria-hidden="true">{[80, 55, 92, 70, 40, 88, 62].map((w, i) => <div key={i} className="skeleton" style={{ width: `${w}%` }} />)}</div>
-      <p className="pv__empty-note">{phase === "booting" ? "Warming up the typesetter" : "Setting your first page"}</p>
+      <BootPanel onRetry={onRetry} />
     </div>
   );
 }

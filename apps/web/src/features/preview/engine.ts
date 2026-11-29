@@ -7,7 +7,10 @@ import type { DocRegions, RawPageGeometry } from "./overlays/geometry";
 export interface ProbeResult { pages: RawPageGeometry[] | null; regions: DocRegions | null }
 export interface SnippetResult { data: Uint8Array | null; error: string | null }
 import { usePreview } from "./store";
-import { getFontPack, type PackFont } from "~/features/fonts/fontPack";
+import { STEP_ORDER } from "./bootProgress";
+import { bootDispatch, bootLog, handleBootMessage, useBoot } from "./bootStore";
+import { createCompileWorker, takeWarmWorker } from "./warm";
+import { getFontPack, type FontPackResult, type PackFont } from "~/features/fonts/fontPack";
 import { assetRef, fontSet } from "./sources";
 import { useMissingAssets } from "~/features/assets/missing";
 
@@ -32,6 +35,10 @@ export class PreviewEngine {
   private sentAssets = new Map<string, string>();
   private listener: ArtifactListener | null = null;
   private pack: PackFont[] | null = null;
+  private warmedFonts = false;
+  /** The project socket did not sync in time but the document is loaded: compile what we have. */
+  private offline = false;
+  private offlineTimer = 0;
   private unobserve: () => void;
   private probes = new Map<number, (r: ProbeResult | null) => void>();
   /** bumps with every new artifact; the probe result is cached per artifact */
@@ -44,9 +51,20 @@ export class PreviewEngine {
 
   constructor(private session: CollabSession, private projectId: string) {
     PreviewEngine.current = this;
-    this.worker = new Worker(new URL("./compile.worker.ts", import.meta.url), { type: "module" });
+    const adopted = takeWarmWorker();
+    this.worker = adopted ?? createCompileWorker();
+    this.ready = !!adopted; // a warmed worker has long since said "ready"
+    const steps = useBoot.getState().state.steps;
+    const keep = adopted ? (["compiler", "fonts"] as const).filter((id) => steps[id].status === "active" || steps[id].status === "done") : [];
+    const now = Date.now();
+    bootDispatch({ t: "reset", at: now, keep: [...keep] });
+    bootLog.page(`preview engine for ${projectId} (${adopted ? "adopted the warm worker" : "new worker"})`);
     this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.onMessage(e.data);
-    this.worker.onerror = (e) => usePreview.getState().set({ phase: "crashed", message: e.message || "The preview worker failed to start." });
+    this.worker.onerror = (e) => {
+      const reason = e.message || "The preview worker failed to start.";
+      bootDispatch({ t: "fail", step: useBoot.getState().state.steps.compiler.status === "done" ? "compile" : "compiler", at: Date.now(), error: { reason } });
+      usePreview.getState().set({ phase: "crashed", message: reason });
+    };
     usePreview.getState().set({ phase: "booting", hasDocument: false, ok: true, pages: 0, ms: null, message: null });
 
     const doc = session.doc;
@@ -55,12 +73,51 @@ export class PreviewEngine {
     files.observeDeep(poke);
     assets.observe(poke);
     meta.observe(poke);
-    // the first compile needs the doc to be synced from the server
-    const onSync = (synced: boolean) => { if (synced) this.schedule(); };
+
+    // step 1: the project socket
+    if (steps.fonts.status === "waiting" || !keep.includes("fonts")) bootDispatch({ t: "start", step: "fonts", at: now, note: "looking up the font list" });
+    const wsNote = () => `websocket ${session.connection}`;
+    if (session.isSynced) { bootDispatch({ t: "start", step: "connect", at: now }); bootDispatch({ t: "done", step: "connect", at: now }); }
+    else bootDispatch({ t: "start", step: "connect", at: now, note: wsNote() });
+    const onStatus = () => { if (!session.isSynced) bootDispatch({ t: "note", step: "connect", note: wsNote() }); };
+    const onSync = (synced: boolean) => {
+      if (!synced) return;
+      window.clearTimeout(this.offlineTimer);
+      this.setOffline(false);
+      bootDispatch({ t: "done", step: "connect", at: Date.now(), note: `synced ${((Date.now() - now) / 1000).toFixed(1)} s after opening` });
+      this.schedule();
+    };
+    session.provider.on("status", onStatus);
     session.provider.on("sync", onSync);
-    this.unobserve = () => { files.unobserveDeep(poke); assets.unobserve(poke); meta.unobserve(poke); session.provider.off("sync", onSync); };
-    void getFontPack().then((p) => { this.pack = p.fonts; this.schedule(0); });
+    // after 10 s without a sync, compile from the document as loaded (if there is one), and say so
+    this.offlineTimer = window.setTimeout(() => {
+      if (session.isSynced) return;
+      if (files.size > 0) { this.setOffline(true); this.schedule(0); }
+      else bootLog.page("socket not synced after 10 s and no local document yet: still waiting");
+    }, 10_000);
+    this.unobserve = () => { files.unobserveDeep(poke); assets.unobserve(poke); meta.unobserve(poke); session.provider.off("status", onStatus); session.provider.off("sync", onSync); window.clearTimeout(this.offlineTimer); };
+
+    // step 3: the font list never blocks: it answers, or the bundled fonts stand in after a few seconds
+    void getFontPack().then((p) => this.onPack(p));
+    this.worker.postMessage({ t: "warm", fonts: [] } satisfies ToWorker); // the compiler download starts now, not after the font list
     if (session.isSynced) this.schedule();
+  }
+
+  private setOffline(value: boolean) {
+    if (this.offline === value) return;
+    this.offline = value;
+    bootDispatch({ t: "offline", value });
+  }
+
+  private onPack(p: FontPackResult) {
+    this.pack = p.fonts;
+    if (p.error) bootLog.page(`font list: ${p.error}; using the bundled fonts`);
+    if (!this.warmedFonts) {
+      this.warmedFonts = true;
+      // fetch the default fonts now, while the socket is still syncing
+      this.post({ t: "warm", fonts: fontSet(p.fonts, [], []), fontNote: p.error });
+    }
+    this.schedule(0);
   }
 
   onArtifact(fn: ArtifactListener) { this.listener = fn; }
@@ -79,7 +136,7 @@ export class PreviewEngine {
   }
 
   private flush() {
-    if (!this.ready || !this.pack || this.inFlight || !this.dirty || !this.session.isSynced) return;
+    if (!this.ready || !this.pack || this.inFlight || !this.dirty || !(this.session.isSynced || this.offline)) return;
     this.dirty = false;
     this.pendingSince = 0;
     const doc = this.session.doc;
@@ -145,6 +202,7 @@ export class PreviewEngine {
     const store = usePreview.getState();
     switch (m.t) {
       case "booting": store.set({ phase: "booting", bootReason: m.reason }); break;
+      case "boot": case "log": handleBootMessage(m); break;
       case "ready":
         this.ready = true;
         this.schedule(0);
@@ -153,6 +211,7 @@ export class PreviewEngine {
         this.inFlight = false;
         useProblems.getState().setCompile(this.projectId, m.diagnostics);
         useMissingAssets.getState().setCompiled(this.projectId, m.missing);
+        bootDispatch({ t: "done", step: "compile", at: Date.now(), note: `${m.ms} ms` });
         if (m.data) { this.artifactSeq++; this.listener?.(m.data, m.action); }
         store.set({ phase: m.ok ? "idle" : "failed", bootReason: null, ok: m.ok, ms: m.ms, message: null, hasDocument: store.hasDocument || !!m.data });
         if (this.dirty) this.schedule(0);
@@ -170,6 +229,7 @@ export class PreviewEngine {
         if (m.id != null && this.probes.has(m.id)) { this.probes.get(m.id)!(null); this.probes.delete(m.id); break; }
         if (m.id != null && this.snippets.has(m.id)) { this.snippets.get(m.id)!({ data: null, error: m.message }); this.snippets.delete(m.id); break; }
         this.inFlight = false;
+        if (!STEP_ORDER.some((id) => useBoot.getState().state.steps[id].status === "failed")) bootDispatch({ t: "fail", step: "compile", at: Date.now(), error: { reason: m.message } });
         store.set({ phase: "crashed", message: m.message });
         console.error("[preview]", m.message);
         break;

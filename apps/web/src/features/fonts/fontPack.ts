@@ -19,24 +19,40 @@ const bundled = (): PackFont[] =>
     file, size: 0, url: `/typst-fonts/${file}`,
   }));
 
-let pack: Promise<{ fonts: PackFont[]; source: "server" | "bundled" }> | null = null;
+export interface FontPackResult { fonts: PackFont[]; source: "server" | "bundled"; /** why the server's list was not used */ error?: string }
+
+let pack: Promise<FontPackResult> | null = null;
+
+const bundledPack = (error?: string): FontPackResult => ({ source: "bundled", error, fonts: bundled().map((f) => ({ ...f, url: new URL(f.url, location.origin).href })) });
+
+/** Forget a failed lookup (the Retry button). */
+export const resetFontPack = () => { pack = null; };
 
 /**
- * The default font pack: the server's (shared with PDF export and tinymist) when it exists, otherwise the small set
- * bundled with the app. Fetched once per page load.
+ * The default font pack: the server's (shared with PDF export and tinymist) when it answers in time, otherwise the
+ * small set bundled with the app. A slow or broken endpoint never blocks the preview: after `timeoutMs` we carry on
+ * with the bundled fonts. Fetched once per page load.
  */
-export function getFontPack() {
+export function getFontPack(timeoutMs = 4000): Promise<FontPackResult> {
   pack ??= (async () => {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
-      const res = await fetch("/api/fonts/default");
-      if (res.ok) {
-        const list = (await res.json()) as Omit<PackFont, "url">[];
-        if (Array.isArray(list) && list.length) {
-          return { source: "server" as const, fonts: list.map((f) => ({ ...f, url: `${location.origin}/api/fonts/files/${encodeURIComponent(f.file)}` })) };
-        }
+      const res = await fetch("/api/fonts/default", { signal: ctl.signal });
+      if (!res.ok) return bundledPack(`/api/fonts/default answered HTTP ${res.status}`);
+      const list = (await res.json()) as Omit<PackFont, "url">[];
+      if (Array.isArray(list) && list.length) {
+        const fonts: PackFont[] = list.map((f) => ({ ...f, url: `${location.origin}/api/fonts/files/${encodeURIComponent(f.file)}` }));
+        // The Typst CLI (PDF export) embeds its defaults; add the bundled copies of any the pack lacks (e.g. DejaVu Sans
+        // Mono, the default `raw` font), or code would render in a fallback font in the preview only.
+        const have = new Set(fonts.map((f) => f.family.toLowerCase()));
+        for (const f of bundled()) if (!have.has(f.family.toLowerCase())) fonts.push({ ...f, url: new URL(f.url, location.origin).href });
+        return { source: "server" as const, fonts };
       }
-    } catch { /* offline or old server: use the bundled set */ }
-    return { source: "bundled" as const, fonts: bundled().map((f) => ({ ...f, url: new URL(f.url, location.origin).href })) };
+      return bundledPack("/api/fonts/default returned no fonts");
+    } catch (e) {
+      return bundledPack(ctl.signal.aborted ? `/api/fonts/default did not answer within ${timeoutMs / 1000} s` : `/api/fonts/default: ${e instanceof Error ? e.message : String(e)}`);
+    } finally { clearTimeout(timer); }
   })();
   return pack;
 }

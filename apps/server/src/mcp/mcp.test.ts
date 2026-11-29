@@ -303,7 +303,7 @@ describe.skipIf(!haveTypst)("compile tools (real typst)", () => {
 
     const out = await call(client, "render_page", { project: id, page: 9 });
     expect(out).toMatchObject({ isError: true });
-    expect(out.text).toContain("page 9 does not exist");
+    expect(out.text).toContain("The document has 2 pages; page 9 does not exist");
     await store.writeText(id, "main.typ", "#panic(\"x\")");
     const failed = await call(client, "render_page", { project: id });
     expect(failed.isError).toBe(true);

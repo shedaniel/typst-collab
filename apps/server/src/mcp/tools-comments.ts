@@ -24,8 +24,8 @@ export function formatThread(t: ThreadInfo): string {
 
 export function formatActivity(e: ActivityEvent): string {
   const who = e.actor?.name ?? "someone";
-  const what = e.detail ?? e.kind;
-  return `${isoTime(e.at)}  ${e.kind.padEnd(13)} ${who}${e.path && !what.includes(e.path) ? `  ${e.path}` : ""}  ${what}${e.versionId ? `  (version ${e.versionId})` : ""}`;
+  const what = e.detail ?? "";
+  return `${isoTime(e.at)}  ${e.kind.padEnd(13)} ${who}${e.path && !what.includes(e.path) ? `  ${e.path}` : ""}${what ? `  ${what}` : ""}${e.versionId ? `  (version ${e.versionId})` : ""}`;
 }
 
 /** Offset of the start of 1-based `line` in `text` (line may be lines.length + 1 for "end"). */

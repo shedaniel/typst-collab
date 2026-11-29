@@ -69,6 +69,8 @@ describe("page status + navigation", () => {
     expect(pageStatus(false, true, 1)).toBe("added");
     expect(pageStatus(true, true, 0)).toBe("same");
     expect(pageStatus(true, true, 0.01)).toBe("changed");
+    // a single changed digit on an A4 page (~30 px of 893 x 1263) still counts
+    expect(pageStatus(true, true, 30 / (893 * 1263))).toBe("changed");
   });
   test("next/previous change wraps and skips unchanged pages", () => {
     const s = ["same", "changed", "same", "added"] as const;

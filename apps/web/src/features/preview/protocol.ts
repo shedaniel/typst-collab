@@ -1,14 +1,17 @@
 import type { Diagnostic } from "@typst-collab/shared";
 import type { DocRegions, RawPageGeometry } from "./overlays/geometry";
+import type { BootEvent } from "./bootProgress";
 
 /** Messages between the main thread and the compile worker. */
-export interface AssetRef { url: string; hash: string }
+export interface AssetRef { url: string; hash: string; /** bytes, when known (font pack): for progress */ size?: number }
 
 /** Where the compiler is busy: fonts are loaded (and cached) at start, and again when the font set changes. */
 export type BootReason = "start" | "fonts";
 
 export type ToWorker =
   | { t: "sync"; text: Record<string, string>; removeText: string[]; assets: Record<string, AssetRef>; removeAssets: string[]; fonts: AssetRef[]; /** every path in the project (sources, assets, anything else), for "file not found" detection */ paths?: string[] }
+  /** start fetching the compiler (and these fonts) now; boots nothing. Sent early so the download overlaps everything else. */
+  | { t: "warm"; fonts: AssetRef[]; /** why the server font list was not used, for the fonts step */ fontNote?: string }
   | { t: "compile"; id: number; main: string }
   /** page margins + outline/footnote/bibliography regions of the current sources (see overlays/geometry.ts) */
   | { t: "probe"; id: number; main: string }
@@ -17,6 +20,9 @@ export type ToWorker =
 
 export type FromWorker =
   | { t: "ready" }
+  /** progress of the compiler download, fonts and assets */
+  | { t: "boot"; ev: BootEvent }
+  | { t: "log"; line: string }
   | { t: "booting"; reason: BootReason }
   | { t: "compiled"; id: number; ok: boolean; /** artifact for the renderer; absent when compilation failed */ data: Uint8Array | null; /** "reset" replaces the document, "merge" patches it */ action: "reset" | "merge"; diagnostics: Diagnostic[]; ms: number; /** assets whose content could not be fetched from storage */ missing: string[] }
   | { t: "probe"; id: number; pages: RawPageGeometry[] | null; regions: DocRegions | null }
