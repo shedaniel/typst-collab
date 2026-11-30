@@ -3,6 +3,7 @@ import { getFiles, getMeta, getWordCountExclude, isTextPath } from "@typst-colla
 import type { CollabSession } from "~/features/collab/session";
 import { useUi } from "~/lib/uiStore";
 import { countSource, EMPTY, isExcluded, sanitizeGlobs, validGlob, MAX_GLOBS, type CountOptions, type Counts } from "./count";
+import { requestIdle } from "~/lib/idle";
 
 interface WordCountState {
   perFile: Record<string, Counts>;
@@ -28,7 +29,7 @@ export function startWordCountModel(session: CollabSession): () => void {
   const dirty = new Set<string>();
   let all = true;
   let timer = 0;
-  let idle = 0;
+  let cancelIdle: () => void = () => {};
 
   const run = () => {
     const opts = countOptions();
@@ -52,7 +53,7 @@ export function startWordCountModel(session: CollabSession): () => void {
   const schedule = () => {
     window.clearTimeout(timer);
     timer = window.setTimeout(() => {
-      if ("requestIdleCallback" in window) { cancelIdleCallback(idle); idle = requestIdleCallback(run, { timeout: 1500 }); } else run();
+      cancelIdle(); cancelIdle = requestIdle(run, 1500);
     }, 500);
   };
 
@@ -64,7 +65,7 @@ export function startWordCountModel(session: CollabSession): () => void {
   const onSync = (synced: boolean) => { if (synced) { all = true; schedule(); } };
   session.provider.on("sync", onSync);
   schedule();
-  return () => { window.clearTimeout(timer); cancelIdleCallback(idle); files.unobserveDeep(onFiles as never); meta.unobserve(onMeta); unsubUi(); session.provider.off("sync", onSync); };
+  return () => { window.clearTimeout(timer); cancelIdle(); files.unobserveDeep(onFiles as never); meta.unobserve(onMeta); unsubUi(); session.provider.off("sync", onSync); };
 }
 
 export function totals(perFile: Record<string, Counts>, exclude: string[]): { total: Counts; included: number } {

@@ -1,4 +1,5 @@
 import { getFontPack } from "~/features/fonts/fontPack";
+import { requestIdle } from "~/lib/idle";
 import { bootDispatch, bootLog, handleBootMessage, useBoot } from "./bootStore";
 import { fontSet } from "./sources";
 import { getCompilerModule } from "./wasmBroker";
@@ -47,6 +48,5 @@ export function takeWarmWorker(): Worker | null {
 /** Schedules the warm-up when the browser is idle (or after a second where there is no idle callback). */
 export function warmCompilerWhenIdle() {
   const run = () => warmCompiler();
-  if ("requestIdleCallback" in window) (window as Window & { requestIdleCallback(cb: () => void, o?: { timeout: number }): number }).requestIdleCallback(run, { timeout: 2000 });
-  else setTimeout(run, 800);
+  requestIdle(run, 2000);
 }
