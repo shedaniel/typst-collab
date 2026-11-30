@@ -83,17 +83,45 @@ If the data already contains projects (an upgrade from the pre-accounts version,
 
 ## Screenshots
 
-The screenshots show the editor and workspace; the sign-in, share, account and admin screens are not pictured yet. They will be refreshed separately (by someone else, later), so small differences from the current UI are expected.
+Light and dark follow the system setting (or the theme menu). The screenshots use a demo instance with five accounts; names, projects and documents are made up.
 
 | | |
 |---|---|
-| ![Project list](docs/screenshots/home-light.png) **Projects** (light) | ![Project list, dark](docs/screenshots/home-dark.png) **Projects** (dark) |
-| ![Workspace](docs/screenshots/workspace-light.png) **Workspace**: file tree, editor with collaborators' cursors, live preview | ![Workspace, dark](docs/screenshots/workspace-dark.png) **Workspace** (dark) |
-| ![Completion](docs/screenshots/completion.png) **Language server**: tinymist completion and signature help | ![Comments](docs/screenshots/comments.png) **Comments**: threads anchored to text, replies |
-| ![Insert table](docs/screenshots/table-dialog.png) **Insert table** dialog | ![Symbol palette](docs/screenshots/math-palette.png) **Math and symbol palette** |
-| ![Page diff](docs/screenshots/versions-diff.png) **Version history**: rendered page diff against a named version | ![Agent review](docs/screenshots/agent-review.png) **Agent review**: what an MCP agent changed, with revert |
-| ![Export](docs/screenshots/export-dialog.png) **Export**: PDF/A, PDF/UA, page ranges, PNG and SVG | ![Connect an AI agent](docs/screenshots/mcp-dialog.png) **Connect an AI agent** (MCP) |
-| ![Presentation mode](docs/screenshots/presentation.png) **Presentation mode** (slides template) | ![About](docs/screenshots/about.png) **About** |
+| ![Workspace, light](docs/screenshots/workspace-light.png) | ![Workspace, dark](docs/screenshots/workspace-dark.png) |
+| **Workspace** (light): file tree, editor with collaborators' cursors and avatars, live preview | **Workspace** (dark) |
+
+### Writing
+
+| | |
+|---|---|
+| ![Completion](docs/screenshots/completion.png) **Language server**: tinymist completion, signature help and docs | ![Insert table](docs/screenshots/table-dialog.png) **Insert table**: pick a size or paste cells from a spreadsheet |
+| ![Symbol palette](docs/screenshots/math-palette.png) **Math and symbol palette** with rendered previews | ![Export](docs/screenshots/export-dialog.png) **Export**: PDF/A, PDF/UA, page ranges, PNG and SVG |
+| ![Presentation mode](docs/screenshots/presentation.png) **Presentation mode** (slides template) | ![Page diff](docs/screenshots/versions-diff.png) **Version history**: rendered page diff against a named version |
+
+### Collaboration
+
+| | |
+|---|---|
+| ![Comments](docs/screenshots/comments.png) **Comments**: threads anchored to text, replies, suggestions and pins | ![Authorship](docs/screenshots/authorship.png) **Authorship colours** with a legend for people and agents |
+| ![Word count](docs/screenshots/word-count.png) **Word count** split by author (people and agents) | ![Share dialog](docs/screenshots/share-dialog.png) **Sharing**: owner, admin, editor, commenter and viewer roles |
+| ![Share links](docs/screenshots/share-links.png) **Share links**: viewer, commenter or editor, with expiry and revoke | ![Guest view](docs/screenshots/guest-view.png) **Guest on a viewer link**: read-only editor, no account needed |
+
+### Agents
+
+| | |
+|---|---|
+| ![Connect an AI agent](docs/screenshots/connect-agent.png) **Connect an AI agent**: token and ready-to-paste setup per client | ![New token](docs/screenshots/token-dialog.png) **Agent tokens**: read or write, one project or all, with an expiry |
+| ![Agent review](docs/screenshots/agent-review.png) **Agent review**: what an MCP agent changed, with revert | |
+
+### Accounts and admin
+
+| | |
+|---|---|
+| ![Sign in](docs/screenshots/login-light.png) **Sign in** | ![Projects, light](docs/screenshots/home-light.png) **Projects**: "My projects" and "Shared with me", with role chips |
+| ![Projects, dark](docs/screenshots/home-dark.png) **Projects** (dark) | ![Account](docs/screenshots/account.png) **Account**: profile, storage, sessions, agent tokens |
+| ![Storage](docs/screenshots/quota.png) **Storage**: the owner's quota meter and where the space goes | ![Admin: users](docs/screenshots/admin-users.png) **Admin, users**: roles and per-user storage |
+| ![Admin: projects](docs/screenshots/admin-projects.png) **Admin, projects**: every project on the server | ![Admin: audit log](docs/screenshots/admin-audit.png) **Admin, audit log**: who did what, with filters |
+| ![About](docs/screenshots/about.png) **About**: what the server does, including the sharing and accounts group | |
 
 ## Accounts, roles and sharing
 
