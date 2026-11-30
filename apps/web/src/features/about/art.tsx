@@ -271,6 +271,17 @@ export function NotesArt() {
   );
 }
 
+export function AiCheckArt() {
+  return (
+    <div className="art art--aicheck" aria-hidden="true">
+      <div className="art__meter"><i style={{ width: "38%" }} /></div>
+      <span className="art__meter-l">38% likely AI</span>
+      <span className="art__flag">Furthermore, leveraging innovative strategies…</span>
+      <span className="art__plain">I got home, my feet hurt.</span>
+    </div>
+  );
+}
+
 export function BibArt() {
   return (
     <div className="art art--bib" aria-hidden="true">

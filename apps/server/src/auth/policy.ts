@@ -137,6 +137,9 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
   [`POST ${P}/threads/:threadId/accept`]: edit,
   [`POST ${P}/threads/:threadId/reject`]: edit,
 
+  // ---- AI check (relays the document text to a third-party detector: editors and above only)
+  [`POST ${P}/ai-check`]: proj("project:edit", "rate limited per user; the handler is a 404 while AI_DETECT=off"),
+
   // ---- activity, agent sessions
   [`GET ${P}/activity`]: read,
   [`GET ${P}/activity/stream`]: read,

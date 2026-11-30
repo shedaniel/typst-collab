@@ -26,11 +26,13 @@ export interface MakeAccountsOptions {
   modules?: boolean;
   now?: () => number;
   blobs?: TestCore["blobs"];
+  /** Fetch used by the AI-text detector (tests never reach the network). */
+  aiDetect?: { fetch?: (url: string, init: RequestInit) => Promise<Response> };
 }
 
 export async function makeAccounts(o: MakeAccountsOptions = {}): Promise<AccountsCore> {
   const env: Record<string, string> = { AUTH_MODE: "accounts", TRUST_PROXY: "1", ...(o.setup ? {} : { ADMIN_PASSWORD }), ...o.env };
-  const core = await makeCore({ env, modules: o.modules ?? false, auth: { now: o.now }, ...(o.dir ? { dir: o.dir } : {}), ...(o.blobs ? { blobs: o.blobs } : {}) });
+  const core = await makeCore({ env, modules: o.modules ?? false, auth: { now: o.now }, ...(o.dir ? { dir: o.dir } : {}), ...(o.blobs ? { blobs: o.blobs } : {}), ...(o.aiDetect ? { aiDetect: o.aiDetect } : {}) });
   const ids: Record<string, string> = {};
   for (const u of core.auth.users.list()) ids[u.username] = u.id;
   const api: AccountsCore = Object.assign(core, {

@@ -98,6 +98,7 @@ export function describeAudit(e: AuditSubject, nameOf: (id: string) => string | 
       const parts = Object.entries(d).filter(([, v]) => v && typeof v === "object" && "to" in (v as object)).map(([k, v]) => `${SETTING_LABEL[k] ?? k} ${show((v as { from?: unknown }).from)} → ${show((v as { to?: unknown }).to)}`);
       return info(`${who} changed settings${parts.length ? `: ${parts.join("; ")}` : ""}`);
     }
+    case "ai_check": return info(`${who} ran an AI check${typeof d.chars === "number" ? ` (${d.chars.toLocaleString("en-US")} characters)` : ""} on ${t}`);
     case "share_create": return info(`${who} created a share link${str(d.role) ? ` (${d.role})` : ""} for ${t}`);
     case "share_update": return info(`${who} changed a share link of ${t}`);
     case "share_revoke": return { tone: "warn", text: `${who} revoked a share link of ${t}` };

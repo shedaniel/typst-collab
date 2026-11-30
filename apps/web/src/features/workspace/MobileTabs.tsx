@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { create } from "zustand";
-import { BookMarked, Command, Eye, FolderTree, ListTree, MessageSquare, MoreHorizontal, Pencil, Search, TriangleAlert } from "lucide-react";
+import { BookMarked, Command, Eye, FolderTree, ListTree, MessageSquare, MoreHorizontal, Pencil, ScanSearch, Search, TriangleAlert } from "lucide-react";
 import { Popover } from "~/ui/Popover";
 import { useUi, type SidebarTab } from "~/lib/uiStore";
 import { useDiagnostics } from "~/features/problems/store";
 import { useWorkspace } from "./store";
+import { useCan } from "~/features/auth/access";
+import { loadAiConfig, useAiCheck } from "~/features/aicheck/store";
 
 export type MobileView = "files" | "editor" | "preview";
 const useView = create<{ view: MobileView }>(() => ({ view: "editor" }));
@@ -37,6 +39,17 @@ export function useMobileViews() {
   return { view, go };
 }
 
+/**
+ * "AI check" from the More sheet. Closing a sheet and leaving the Files view both step through browser history, so each waits for the
+ * one before (opening the panel at once would be undone by the pending pop): sheet closes, then the editor view, then the panel.
+ */
+function openAiCheck(view: MobileView, onView: (v: MobileView) => void, closeMore: () => void) {
+  closeMore();
+  const open = () => { if (useView.getState().view !== "editor") useView.setState({ view: "editor" }); useAiCheck.getState().setOpen(true); };
+  if (view === "editor") { window.setTimeout(open, 0); return; }
+  window.setTimeout(() => { onView("editor"); window.setTimeout(open, 350); }, 350);
+}
+
 const MORE: { id: SidebarTab; label: string; icon: typeof Search }[] = [
   { id: "outline", label: "Outline", icon: ListTree }, { id: "search", label: "Search", icon: Search },
   { id: "comments", label: "Comments", icon: MessageSquare }, { id: "bibliography", label: "Bibliography", icon: BookMarked },
@@ -49,6 +62,10 @@ export function MobileTabs({ view, onView }: { view: MobileView; onView(v: Mobil
   const setQuick = useWorkspace((s) => s.setQuickOpen);
   const problems = useDiagnostics().length;
   const [more, setMore] = useState(false);
+  const aiInfo = useAiCheck((s) => s.info);
+  const { canEdit } = useCan();
+  const aiCheck = !!aiInfo && canEdit;
+  useEffect(() => { void loadAiConfig(); }, []);
   const moreRef = useRef<HTMLButtonElement>(null);
   const tab = (id: MobileView, label: string, Icon: typeof Pencil, on?: () => void) => (
     <button type="button" role="tab" aria-selected={view === id && !more} className="mtab" onClick={() => { on?.(); onView(id); }}><Icon size={20} aria-hidden="true" /><span>{label}</span></button>
@@ -64,6 +81,7 @@ export function MobileTabs({ view, onView }: { view: MobileView; onView(v: Mobil
         <ul className="msheet__list">
           {MORE.map(({ id, label, icon: Icon }) => <li key={id}><button type="button" onClick={() => pick(id)}><Icon size={18} aria-hidden="true" />{label}</button></li>)}
           <li><button type="button" onClick={() => { set("panelOpen", true); setMore(false); onView("editor"); }}><TriangleAlert size={18} aria-hidden="true" />Problems{problems > 0 && <b className="tnum">{problems}</b>}</button></li>
+          {aiCheck && <li><button type="button" onClick={() => openAiCheck(view, onView, () => setMore(false))}><ScanSearch size={18} aria-hidden="true" />AI check</button></li>}
           <li><button type="button" onClick={() => { setMore(false); setQuick("commands"); }}><Command size={18} aria-hidden="true" />Command palette</button></li>
         </ul>
       </Popover>

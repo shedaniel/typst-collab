@@ -14,6 +14,7 @@ import { mountUsageRoutes } from "../auth/usage-routes";
 import { mountAuthorRoutes } from "../auth/authors";
 import { apiRateLimit, buildCsp, inlineScriptHashes, originMiddleware, principalMiddleware, routeGuard, securityHeaders } from "../auth/middleware";
 import { ipRedaction, redactTokens } from "../auth/redact";
+import { mountAiDetect } from "../aidetect";
 import { mount as mountCite } from "../cite";
 import { mount as mountCompile } from "../compile";
 import { mount as mountLsp } from "../lsp";
@@ -45,6 +46,8 @@ export interface CoreOptions {
   modules?: boolean;
   /** Test hooks for the auth service (injectable clock). */
   auth?: { now?: () => number };
+  /** Test hook: the fetch used for the AI-text detector (never the network in tests). */
+  aiDetect?: { fetch?: (url: string, init: RequestInit) => Promise<Response> };
 }
 
 async function loadCompileService(ctx: Pick<AppContext, "config" | "store">): Promise<CompileService> {
@@ -146,6 +149,7 @@ export async function createApp(opts: CoreOptions) {
   mountTokenRoutes(app, auth, store);
   mountRest(app, ctx, store);
   mountThreads(app, ctx, store);
+  mountAiDetect(app, ctx, { fetch: opts.aiDetect?.fetch });
   mountActivity(app, store, { auth });
   await mountCite(app, ctx);
   mountPackages(app, config);

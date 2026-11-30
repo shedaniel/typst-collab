@@ -35,6 +35,8 @@ export interface ServerConfig {
   mcpUrl: string;
   version: string;
   typstVersion: string;
+  /** AI check (AI-text detector): absent on servers that predate it. */
+  aiDetect?: { enabled: boolean; provider: string; label: string; maxChars: number; minWords: number; official: boolean };
 }
 
 /** For raw `fetch` call sites (streams, exports, lookups): report a 401/403 the way `request()` does. */

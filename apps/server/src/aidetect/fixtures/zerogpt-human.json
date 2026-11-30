@@ -1,0 +1,19 @@
+{
+  "success": true,
+  "code": 200,
+  "message": "detection result passed to proxy",
+  "data": {
+    "sentences": [],
+    "isHuman": 100,
+    "additional_feedback": "",
+    "h": [],
+    "hi": [],
+    "textWords": 142,
+    "aiWords": 0,
+    "fakePercentage": 0,
+    "specialIndexes": [],
+    "specialSentences": [],
+    "feedback": "Your Text is Human Written",
+    "detected_language": "en"
+  }
+}

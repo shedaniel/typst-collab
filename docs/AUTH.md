@@ -570,6 +570,10 @@ type AdminTokenInfo = ApiTokenInfo & { userId: string; username: string; display
 * `GET /api/admin/tokens` already returns, per token, `userId`, `username`, `displayName` (the owner; `(deleted)` / `(deleted account)` once removed), `projectId` and `projectName` (null when unrestricted or deleted).
 * Attribution during a refusal: updates that only write the `authors` / `users` maps are applied and kept and produce no notice.
 
+### AI check endpoint
+
+* `POST /api/projects/:id/ai-check` `{ provider?: "zerogpt", text: string }` -> `DetectResult` `{ provider, aiPercent, verdict: "human"|"mixed"|"ai", words, aiWords, flaggedSentences: string[], feedback?, checkedChars, at }`. Role: **`project:edit`** (owner, manager, editor, instance admin); viewers, commenters and read-only guests get 403, outsiders 404, API tokens (MCP only) 401. Origin check as for every POST. Errors: 404 `ai_detect_disabled` (`AI_DETECT=off`), 400 `invalid_request` / `unknown_provider`, 413 `payload_too_large` (body over 64 KB) or `text_too_long` (over 15,000 characters, never truncated), 422 `too_short` (under 40 words) or `detector_rejected`, 429 `rate_limited_ai` (per user and minute / hour) or `detector_rate_limited`, 503 `busy` (global in-flight cap), 502 `detector_unavailable` / `detector_timeout` / `detector_bad_response`. The text leaves the instance (to ZeroGPT) and is not stored; the audit entry `ai_check` (target = project id, detail `{ provider, chars }`) never contains it. See [CONFIGURATION.md](CONFIGURATION.md#ai-check-ai-text-detector).
+
 ## 18. Operations
 
 Running, securing and troubleshooting an instance (first start, `AUTH_MODE=none`, reverse proxies and `TRUST_PROXY`, cookies and origins, backups that contain hashed secrets, rotation, upgrading from the pre-auth version, lockout recovery with `docker compose exec app typst-collab-admin reset-password <user>`) is documented for operators in [OPERATIONS.md](OPERATIONS.md); every environment variable is in [CONFIGURATION.md](CONFIGURATION.md), agent setup in [MCP.md](MCP.md), and the entry point is the [README](../README.md).

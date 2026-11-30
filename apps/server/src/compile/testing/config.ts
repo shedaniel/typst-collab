@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { loadAiDetectConfig } from "../../aidetect/config";
 import { loadAuthConfig } from "../../auth/config";
 import type { AppConfig } from "../../context";
 import { loadRuntimeConfig } from "../../core/runtime-config";
@@ -36,5 +37,6 @@ export function testConfig(dataDir: string): AppConfig {
     fontDir: testFontDir(),
     runtime: loadRuntimeConfig({}),
     auth: loadAuthConfig({ AUTH_MODE: "none" }),
+    aiDetect: loadAiDetectConfig({ AI_DETECT: "off" }),
   };
 }

@@ -132,6 +132,8 @@ const R: Record<string, Req> = {
   "DELETE /api/projects/:id/threads/:threadId": { path: (f) => `${P(f)}/threads/${f.tid}`, ok: [200], expect: (w) => (w === "alice" || w === "admin" ? undefined : [403]) },
   "POST /api/projects/:id/threads/:threadId/accept": { path: (f) => `${P(f)}/threads/${f.tid}/accept`, ok: [400] }, // a plain comment is not an open suggestion
   "POST /api/projects/:id/threads/:threadId/reject": { path: (f) => `${P(f)}/threads/${f.tid}/reject`, ok: [400] },
+  // AI check: a one-word text is refused before any network call (422), so the matrix never reaches the detector
+  "POST /api/projects/:id/ai-check": { path: (f) => `${P(f)}/ai-check`, json: () => ({ text: "far too short" }), ok: [422] },
   // activity
   "GET /api/projects/:id/activity": { path: (f) => `${P(f)}/activity`, ok: [200] },
   "GET /api/projects/:id/activity/stream": { path: (f) => `${P(f)}/activity/stream`, ok: [200] },

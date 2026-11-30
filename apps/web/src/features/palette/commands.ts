@@ -25,6 +25,7 @@ import { getAssets, getDirs, getFiles, isTypstPath } from "@typst-collab/shared"
 import { fileKind } from "~/features/notes/kind";
 import { mdBold, mdCode, mdDeeper, mdItalic, mdLink, mdSetHeading, mdShallower } from "~/features/notes/commands";
 import { createNote } from "~/features/files/fileOps";
+import { aiCheckAvailableNow, useAiCheck } from "~/features/aicheck/store";
 
 export interface PaletteCommand {
   id: string;
@@ -110,6 +111,7 @@ export function buildCommands(ctx: { projectId: string; projectName: string; ses
     { id: "help.keys", label: "Keyboard shortcuts", group: "Help", shortcut: "?", run: () => ws.setShortcutsOpen(true) },
     { id: "proj.versions", label: "Version history", group: "Project", run: () => ws.setVersionsOpen(true) },
     { id: "proj.agent", label: "Connect an AI agent (MCP)", group: "Project", keywords: "mcp claude cursor", run: () => ws.setConnectOpen(true) },
+    ...(aiCheckAvailableNow() ? [{ id: "proj.aicheck", label: "AI check…", group: "Project", keywords: "ai detector zerogpt chatgpt generated gpt text", run: () => useAiCheck.getState().setOpen(true) }] : []),
     ...(active && isTypstPath(active) && active !== ctx.mainFile ? [{ id: "proj.main", label: `Set ${active} as main file`, group: "Project", run: () => void setMainFile(ctx.projectId, active) }] : []),
 
     { id: "proj.newnote", label: "New note (Markdown)", group: "Project", keywords: "notes markdown md text file create", run: () => { const taken = new Set([...getFiles(ctx.session.doc).keys(), ...getAssets(ctx.session.doc).keys(), ...getDirs(ctx.session.doc).keys()]); void createNote(ctx.projectId, "", taken); } },

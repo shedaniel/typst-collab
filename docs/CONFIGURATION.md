@@ -14,6 +14,7 @@ Back to the [README](../README.md) · see also [Operations](OPERATIONS.md), [MCP
 - [Limits and quotas](#limits-and-quotas)
 - [Rate limits](#rate-limits)
 - [Resource caps (both auth modes)](#resource-caps-both-auth-modes)
+- [AI check (AI-text detector)](#ai-check-ai-text-detector)
 - [Storage (S3 / MinIO)](#storage-s3--minio)
 - [Logging](#logging)
 - [Docker Compose only](#docker-compose-only)
@@ -111,6 +112,22 @@ These protect the host and apply with `AUTH_MODE=none` too. Environment only.
 | `MAX_LSP_MEM_MB` | `1536` | 0-1000000 | The same for one `tinymist` child: the editor's language-server socket closes with `1011` "Language server exceeded the memory limit" (it reconnects). `0` = unlimited |
 | `WS_MAX_BUFFERED_MB` | `8` | 0-1024 | Unsent bytes tolerated per websocket peer (plus its biggest message); a peer that stops reading is closed with `4408 slow_consumer` and reconnects. `0` = no cap |
 
+## AI check (AI-text detector)
+
+The editor's **AI check** button sends the prose of the open file (or the selection) to [ZeroGPT](https://www.zerogpt.com) and shows the detector's verdict. **It is on by default**, so by default the document text of whoever presses the button **leaves this server** (the browser asks for consent once per browser). Only people who can edit the project (owner, project admin, editor) see and can use it; the server enforces that (`POST /api/projects/:id/ai-check`, role `project:edit`). Nothing is stored or cached here and the text is never logged (the audit log records project, user, provider and character count). Both auth modes. Environment only.
+
+| Variable | Default | Description |
+|---|---|---|
+| `AI_DETECT` | `on` | `off` (also `false`, `0`, `no`) switches the feature off completely: no button, the endpoint answers `404 ai_detect_disabled`. Anything other than `on`/`off` stops the server |
+| `ZEROGPT_API_KEY` | _(empty)_ | Key from ZeroGPT's business API. With it the **official, supported** API is used (`ApiKey` header). Never logged, never sent to the browser |
+| `AI_DETECT_PER_MIN` | `6` | Checks per user (account, guest session or address) per minute (`429 rate_limited_ai` + `Retry-After`); `0` = unlimited |
+| `AI_DETECT_PER_HOUR` | `60` | The same per hour; `0` = unlimited |
+| `AI_DETECT_MAX_CONCURRENT` | `3` | Checks in flight at once, server-wide; above it `503 busy` + `Retry-After: 5`; `0` = unlimited |
+
+**Keyless mode (the default, unofficial).** Without `ZEROGPT_API_KEY` the server calls `https://api.zerogpt.com/api/detect/detectText` exactly the way ZeroGPT's own web page does (browser-like `Origin`, `Referer` and `User-Agent`, no key). That is not a supported API: ZeroGPT may rate limit or block it at any time (users then see "The detector is rate limiting; try again in a minute" or "not available right now"), and using it may be against their terms. The start-up log says which mode is active. For a deployment you depend on, set `ZEROGPT_API_KEY` (or `AI_DETECT=off`).
+
+Limits: 15,000 characters and 40 words per check (the server refuses more, or fewer, with a clear message and never truncates; the web app offers to check the first 15,000 characters), 64 KB request body, 20 s timeout, answers over 1 MB or in an unexpected shape are rejected, redirects are never followed. The result is advisory: AI detectors are unreliable.
+
 ## Storage (S3 / MinIO)
 
 | Variable | Default | Description |
@@ -178,6 +195,6 @@ Outbound HTTPS proxies: the server and the `typst`/`tinymist` child processes in
 
 | Applies | Does not apply (ignored) |
 |---|---|
-| `PORT`, `DATA_DIR`, `PUBLIC_URL`, `S3_*`, `LOG_*`, `MAX_ZIP_MB`, `LSP_MAX_SESSIONS`, `COMPILE_QUEUE_*`, `WS_MAX_BUFFERED_MB`, `ALLOW_PRIVATE_FETCH` (default `true`), `SHOW_IPS=none` (hides addresses in presence; `admins` is meaningless without admins) | `ADMIN_*`, `REGISTRATION`, `ALLOWED_ORIGINS` (CORS is open), `COOKIE_SECURE`, `TRUST_PROXY`, all per-user/per-project limits, rate limits, `MAX_LINKS_PER_PROJECT`, `MAX_TOKENS_PER_USER`, guest/invite settings |
+| `PORT`, `DATA_DIR`, `PUBLIC_URL`, `S3_*`, `LOG_*`, `AI_DETECT*`, `ZEROGPT_API_KEY`, `MAX_ZIP_MB`, `LSP_MAX_SESSIONS`, `COMPILE_QUEUE_*`, `WS_MAX_BUFFERED_MB`, `ALLOW_PRIVATE_FETCH` (default `true`), `SHOW_IPS=none` (hides addresses in presence; `admins` is meaningless without admins) | `ADMIN_*`, `REGISTRATION`, `ALLOWED_ORIGINS` (CORS is open), `COOKIE_SECURE`, `TRUST_PROXY`, all per-user/per-project limits, rate limits, `MAX_LINKS_PER_PROJECT`, `MAX_TOKENS_PER_USER`, guest/invite settings |
 
 Only the old sanity caps remain in `none` mode: 100 MiB per uploaded asset and 2 MiB per text file.

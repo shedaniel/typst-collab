@@ -104,6 +104,12 @@ services:
       RATE_LIMIT_LOOKUP_PER_MIN: "${RATE_LIMIT_LOOKUP_PER_MIN:-60}"
       # Resource caps (both auth modes; 0 = unlimited, except MAX_ZIP_MB which must be at least 1)
       MAX_ZIP_MB: "${MAX_ZIP_MB:-256}"
+      # AI check (docs/CONFIGURATION.md): on by default, sends the text of the open file to ZeroGPT; AI_DETECT=off disables it
+      AI_DETECT: "${AI_DETECT:-on}"
+      ZEROGPT_API_KEY: "${ZEROGPT_API_KEY:-}"
+      AI_DETECT_PER_MIN: "${AI_DETECT_PER_MIN:-6}"
+      AI_DETECT_PER_HOUR: "${AI_DETECT_PER_HOUR:-60}"
+      AI_DETECT_MAX_CONCURRENT: "${AI_DETECT_MAX_CONCURRENT:-3}"
       MAX_COMPILE_MEM_MB: "${MAX_COMPILE_MEM_MB:-1024}"
       MAX_LSP_MEM_MB: "${MAX_LSP_MEM_MB:-1536}"
       LSP_MAX_SESSIONS: "${LSP_MAX_SESSIONS:-40}"

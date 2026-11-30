@@ -18,6 +18,7 @@ export interface AppConfig {
   webDistDir: string | null;    // WEB_DIST_DIR – built SPA to serve (null in dev)
   fontDir: string | null;       // FONT_DIR – preloaded font pack (ttf/otf/ttc), passed to typst/tinymist as --font-path and served at /api/fonts/*; null = none
   runtime: import("./core/runtime-config").RuntimeConfig; // LSP_MAX_SESSIONS, COMPILE_QUEUE_*, WS_MAX_BUFFERED_MB, MAX_ZIP_MB (all auth modes)
+  aiDetect: import("./aidetect/config").AiDetectConfig; // AI_DETECT, ZEROGPT_API_KEY, AI_DETECT_* limits (see aidetect/config.ts)
   auth: import("./auth/types").AuthConfig; // AUTH_MODE, ADMIN_*, REGISTRATION, ALLOWED_ORIGINS, COOKIE_SECURE, TRUST_PROXY, SHOW_IPS, ... (see auth/config.ts)
 }
 

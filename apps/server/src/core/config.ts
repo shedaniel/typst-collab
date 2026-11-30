@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { resolve, join } from "node:path";
 import type { AppConfig } from "../context";
+import { loadAiDetectConfig } from "../aidetect/config";
 import { loadAuthConfig } from "../auth/config";
 import { loadRuntimeConfig } from "./runtime-config";
 
@@ -39,5 +40,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     fontDir: resolveFontDir(env.FONT_DIR),
     runtime: loadRuntimeConfig(env),
     auth: loadAuthConfig(env),
+    aiDetect: loadAiDetectConfig(env),
   };
 }

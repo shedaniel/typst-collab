@@ -1,3 +1,4 @@
+import { aiDetectInfo } from "../aidetect";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { MAX_TEXT_BYTES, randomIdentity, roleAtLeast, type ProjectSummary, type SessionInfo } from "@typst-collab/shared";
@@ -124,7 +125,7 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
   });
   app.get("/api/config", async (c) => {
     const base = config.publicUrl ?? origin(c);
-    return c.json({ publicUrl: base, mcpUrl: `${base}/mcp`, version: VERSION, typstVersion: await detectTypst(config.typstBin) });
+    return c.json({ publicUrl: base, mcpUrl: `${base}/mcp`, version: VERSION, typstVersion: await detectTypst(config.typstBin), aiDetect: aiDetectInfo(config.aiDetect) });
   });
 
   // ---- projects
