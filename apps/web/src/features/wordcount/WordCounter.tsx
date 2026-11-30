@@ -12,6 +12,7 @@ import { setExclusions, totals, useWordCount } from "./model";
 import { Tip } from "~/ui/Tooltip";
 import { AuthorShares, FileSplit, shareSummary, useAuthorShares } from "./AuthorShares";
 import { wantShares } from "./sharesModel";
+import { useCanSeeAuthorship } from "~/features/authorship/store";
 import "./wordcount.css";
 
 const fmt = (n: number) => n.toLocaleString();
@@ -28,9 +29,10 @@ export function WordCounter() {
   const here = active ? perFile[active]?.words : undefined;
   // the breakdown by author is computed only while the card is open or the button is being looked at
   const [hover, setHover] = useState(false);
-  useEffect(() => { wantShares(open || hover); }, [open, hover]);
+  const seeAuthors = useCanSeeAuthorship();
+  useEffect(() => { wantShares(seeAuthors && (open || hover)); }, [open, hover, seeAuthors]);
   const { rows } = useAuthorShares(null, exclude);
-  const summary = shareSummary(rows);
+  const summary = seeAuthors ? shareSummary(rows) : "";
 
   return (
     <>
@@ -54,6 +56,7 @@ type SortKey = "name" | "words";
 
 function WordCountPanel() {
   const session = useSession();
+  const seeAuthors = useCanSeeAuthorship();
   const { perFile, exclude } = useWordCount();
   const active = useWorkspace((s) => s.active);
   const goto = useWorkspace((s) => s.open);
@@ -96,7 +99,7 @@ function WordCountPanel() {
         <Stat label={`Project · ${included} ${included === 1 ? "file" : "files"}`} words={total.words} chars={total.chars} noSpace={total.charsNoSpace} extra={`≈ ${readingTime(total.words)} read`} />
       </div>
 
-      <AuthorShares active={active} exclude={exclude} />
+      {seeAuthors && <AuthorShares active={active} exclude={exclude} />}
 
       <div className="wc__tools">
         <button type="button" className="btn btn--sm" onClick={() => setExclusions(session, [...new Set([...exclude, ...Object.keys(perFile).filter((p) => !p.endsWith(".typ") && !isNotePath(p))])])}>Exclude non-.typ files</button>

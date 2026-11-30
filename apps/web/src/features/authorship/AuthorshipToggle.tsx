@@ -6,7 +6,7 @@ import { useSession } from "~/features/collab/hooks";
 import { authorId } from "~/lib/identity";
 import { currentByAuthorId, authorIdOf, agentLabel } from "./attribution";
 import { useAuthorDirectory } from "./directory";
-import { useAuthorship } from "./store";
+import { useAuthorship, useCanSeeAuthorship } from "./store";
 
 /** Everyone who has written in this project, current colours; follows the `authors` map live. */
 function useAuthorList() {
@@ -21,8 +21,10 @@ function useAuthorList() {
 /** Status bar switch for "Show authorship": coloured dots for the authors, and who they are on hover. */
 export function AuthorshipToggle() {
   const { enabled, toggle } = useAuthorship();
+  const allowed = useCanSeeAuthorship();
   const authors = useAuthorList();
   const me = authorId();
+  if (!allowed) return null; // read-only roles do not see who wrote what
   const desc = authors.length
     ? authors.map(({ id, info }) => (info.kind === "agent" ? agentLabel(info.name, info.ownerName) : `${info.name}${id === me ? " (you)" : ""}`)).join("\n")
     : "Tint text by the person who wrote it";

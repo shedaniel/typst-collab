@@ -6,13 +6,14 @@ import { authorId } from "~/lib/identity";
 import { agentLabel, authorResolver, computeRuns, runIndexAt, summarize, type Author, type Run } from "./attribution";
 import { permanentUsers } from "./registry";
 import { useAuthorAliases } from "./aliases";
-import { useAuthorship, isShown } from "./store";
+import { useAuthorship, isShown, authorshipOn } from "./store";
+import { useAccess } from "~/features/auth/access";
 import "./authorship.css";
 
 const setOn = StateEffect.define<boolean>();
 const refreshed = StateEffect.define<null>();
 const onField = StateField.define<boolean>({
-  create: () => useAuthorship.getState().enabled,
+  create: () => authorshipOn(),
   update: (v, tr) => tr.effects.reduce((acc, e) => (e.is(setOn) ? e.value : acc), v),
 });
 
@@ -28,6 +29,7 @@ class Blame {
   private last = 0;
   private live = true;
   private unsub: () => void;
+  private unsubAccess: () => void;
   private unsubAliases: () => void = () => undefined;
 
   constructor(readonly view: EditorView, readonly ytext: Y.Text) {
@@ -35,8 +37,12 @@ class Blame {
     this.resolve = authorResolver(doc, permanentUsers(doc));
     this.unsub = useAuthorship.subscribe((s, prev) => {
       if (!this.live) return;
-      if (s.enabled !== view.state.field(onField)) view.dispatch({ effects: setOn.of(s.enabled) });
+      if (authorshipOn() !== view.state.field(onField)) view.dispatch({ effects: setOn.of(authorshipOn()) });
       else if (s.showPeople !== prev.showPeople || s.showAgents !== prev.showAgents) this.restyle();
+    });
+    // the role can change while the editor is open (access loads after the first paint, or is lowered by an owner)
+    this.unsubAccess = useAccess.subscribe(() => {
+      if (this.live && authorshipOn() !== view.state.field(onField)) view.dispatch({ effects: setOn.of(authorshipOn()) });
     });
     ytext.observe(this.schedule);
     getAuthors(doc).observe(this.onPeople);
@@ -126,6 +132,7 @@ class Blame {
     this.live = false;
     window.clearTimeout(this.timer);
     this.unsub();
+    this.unsubAccess();
     this.unsubAliases();
     this.ytext.unobserve(this.schedule);
     getAuthors(this.ytext.doc!).unobserve(this.onPeople);
