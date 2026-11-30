@@ -97,7 +97,7 @@ export function ProjectRow({ project, onChange, onDeleted, selectable, selected,
         )}
         {accounts && info.role && (
           <span className="prow__chips">
-            <ProjectRoleChip role={info.role} viaAdmin={info.viaAdmin} />
+            {!info.viaAdmin && <ProjectRoleChip role={info.role} />}
             {info.ownerName && info.role !== "owner" || info.viaAdmin ? <span className="prow__owner" title="Owner">by {info.ownerName ?? "nobody"}</span> : null}
             {notMine && onTransfer && <button type="button" className="btn btn--sm prow__take" onClick={() => onTransfer(project, true)}><Crown size={12} />Take ownership</button>}
           </span>

@@ -47,9 +47,20 @@ const HIT_LABEL: Record<string, string> = { quota: "storage", project_count: "pr
 type AuditSubject = Pick<AuditEntryInfo, "kind" | "actor" | "target" | "detail" | "targetKind" | "targetUser" | "projectName" | "detailProjects">;
 
 /** What an entry is about, by name when the server resolved it: a project's name, a user's name, else the raw target. */
-export function targetText(e: Pick<AuditEntryInfo, "target" | "targetKind" | "targetUser" | "projectName">): string {
+/** A project name the event itself carried (the server resolves names live, so this is only set if it ever stores one). */
+const detailName = (e: { detail?: Record<string, unknown> | null }) => { const v = e.detail?.projectName ?? e.detail?.name; return typeof v === "string" && v ? v : null; };
+
+/** The Target row of an expanded entry: the readable name, then the id once (never the id twice). */
+export function targetDetail(e: Pick<AuditEntryInfo, "target" | "targetKind" | "targetUser" | "projectName" | "detail">): { text: string; id: string | null } {
+  if (!e.target) return { text: "", id: null };
+  if (e.targetKind === "token") { const l = e.detail?.label; return { text: typeof l === "string" && l ? `“${l}”` : "", id: e.target }; }
+  if (e.targetKind === "project") { const n = e.projectName ?? detailName(e); return { text: n ? `“${n}”` : "a deleted project", id: e.target }; }
+  return { text: targetText(e), id: null };
+}
+
+export function targetText(e: Pick<AuditEntryInfo, "target" | "targetKind" | "targetUser" | "projectName"> & { detail?: Record<string, unknown> | null }): string {
   if (!e.target) return "";
-  if (e.targetKind === "project") return e.projectName ? `“${e.projectName}”` : `a deleted project (${e.target})`;
+  if (e.targetKind === "project") { const n = e.projectName ?? detailName(e); return n ? `“${n}”` : `a deleted project (${e.target})`; }
   if (e.targetKind === "user") return e.targetUser ? `${e.targetUser.displayName} (@${e.targetUser.username})` : `${e.target} (deleted)`;
   return e.target;
 }

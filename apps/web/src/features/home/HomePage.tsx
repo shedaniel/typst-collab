@@ -14,7 +14,7 @@ import { useAuth, isAdmin } from "~/lib/auth";
 import { splitProjects, type HomeProject, type HomeTab } from "~/features/auth/projectAuth";
 import { TransferDialog } from "~/features/auth/TransferDialog";
 import { matchesOwner, nextSelection, type OwnerFilter, type TransferTarget } from "~/features/auth/ownership-transfer";
-import { homeSubtitle, UPGRADE_NOTE } from "./copy";
+import { dismissUpgradeNote, homeSubtitle, showUpgradeNote, UPGRADE_NOTE } from "./copy";
 import { ProjectRow } from "./ProjectRow";
 import { NewProjectDialog } from "./NewProjectDialog";
 import { EmptyProjects } from "./EmptyProjects";
@@ -40,7 +40,7 @@ export function HomePage() {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const lastClicked = useRef<string | null>(null);
   const [transfer, setTransfer] = useState<{ projects: TransferTarget[]; toMe: boolean } | null>(null);
-  const [noteGone, setNoteGone] = useState(() => { try { return localStorage.getItem("typst-collab:upgrade-note") === "1"; } catch { return false; } });
+  const [noteGone, setNoteGone] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -107,8 +107,8 @@ export function HomePage() {
   const clearSelection = () => { setSelected(new Set()); lastClicked.current = null; };
   const notMine = picked.filter((p) => p.ownerId !== me?.id);
   const transferred = () => { clearSelection(); projects.reload(); };
-  const dismissNote = () => { setNoteGone(true); try { localStorage.setItem("typst-collab:upgrade-note", "1"); } catch { /* shown again next time */ } };
-  const showNote = admin && tab === "all" && !noteGone && tabList.some((p) => p.ownerId !== me?.id);
+  const dismissNote = () => { setNoteGone(true); if (me) dismissUpgradeNote(me.id); };
+  const showNote = admin && tab === "all" && !noteGone && showUpgradeNote(me, tabList);
 
   const replace = (p: ProjectSummary) => projects.set((list) => (list ?? []).map((x) => (x.id === p.id ? p : x)));
   const drop = (id: string) => projects.set((list) => (list ?? []).filter((x) => x.id !== id));

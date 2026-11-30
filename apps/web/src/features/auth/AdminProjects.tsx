@@ -12,7 +12,7 @@ import { StorageDialog } from "./StorageDialog";
 import { TransferDialog } from "./TransferDialog";
 import { matchesOwner, nextSelection, type OwnerFilter, type TransferTarget } from "./ownership-transfer";
 import { useAuth } from "~/lib/auth";
-import { UPGRADE_NOTE } from "~/features/home/copy";
+import { dismissUpgradeNote, showUpgradeNote, UPGRADE_NOTE } from "~/features/home/copy";
 
 const asTarget = (r: AdminProjectRow): TransferTarget => ({ id: r.id, name: r.name, ownerName: r.ownerName, ownerId: r.ownerId });
 /** With an owner filter the whole list is fetched (the API has no owner parameter) and paged here. */
@@ -55,6 +55,7 @@ export function ProjectsPanel() {
   const [picked, setPicked] = useState<ReadonlyMap<string, AdminProjectRow>>(new Map());
   const last = useRef<string | null>(null);
   const [noteGone, setNoteGone] = useState(false);
+  const showNote = !noteGone && showUpgradeNote(me, data?.projects ?? []);
   useEffect(() => { adminApi.users().then(setUsers, () => setUsers([])); }, []);
   const [details, setDetails] = useState<AdminProjectRow | null>(null);
   useEffect(() => { const t = window.setTimeout(() => { setTerm(q.trim()); setOffset(0); }, 250); return () => window.clearTimeout(t); }, [q]);
@@ -102,7 +103,7 @@ export function ProjectsPanel() {
         <span className="acct__note tnum" style={{ marginLeft: "auto" }}>{data ? rangeText(offset, rows.length, total) : ""}</span>
       </div>
       {error && <p className="field__error" role="alert">{error}</p>}
-      {!noteGone && <div className="home__note" role="note"><Crown size={15} aria-hidden="true" /><p>{UPGRADE_NOTE}</p><button type="button" className="icon-btn" aria-label="Dismiss this note" onClick={() => setNoteGone(true)}><X size={14} /></button></div>}
+      {showNote && <div className="home__note" role="note"><Crown size={15} aria-hidden="true" /><p>{UPGRADE_NOTE}</p><button type="button" className="icon-btn" aria-label="Dismiss this note" onClick={() => { setNoteGone(true); if (me) dismissUpgradeNote(me.id); }}><X size={14} /></button></div>}
       {chosen.length > 0 && (
         <div className="home__bulk" role="region" aria-label="Selected projects">
           <b>{chosen.length} selected</b>

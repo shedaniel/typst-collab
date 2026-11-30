@@ -2,8 +2,8 @@
 .wc-sel { color: var(--accent-strong); }
 .wc-total { color: var(--ink-dim); }
 @media (max-width: 900px) { .wc-total { display: none; } }
-.wc-pop { width: min(440px, calc(100vw - 16px)); padding: 0; }
-.wc { display: grid; gap: 12px; padding: 14px; max-height: min(78vh, 640px); overflow: auto; }
+.wc-pop { width: min(440px, calc(100vw - 16px)); padding: 0; overflow: hidden; }
+.wc { display: grid; gap: 12px; padding: 14px; max-height: calc(100vh - 80px); max-height: calc(100dvh - 80px); overflow-y: auto; overscroll-behavior: contain; }
 .wc__stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .wc__stat { padding: 10px 12px; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--line-soft); min-width: 0; }
 .wc__stat-label { font-size: 11px; font-weight: 650; color: var(--ink-3); letter-spacing: 0.03em; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

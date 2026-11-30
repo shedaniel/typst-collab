@@ -299,3 +299,5 @@
 .art__meter.is-high u { background: var(--warn); }
 .art__meter.is-full u { background: var(--error); }
 .art--tokens { flex-direction: column; justify-content: center; gap: 6px; }
+.art__clients { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.art__clients .art__tag { min-width: 0; }

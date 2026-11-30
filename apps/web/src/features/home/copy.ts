@@ -22,4 +22,17 @@ export function emptyProjectsText(accounts: boolean): string {
     : "Start from a template or an empty document. Everyone on your network can open it and type along, live.";
 }
 
+/**
+ * The upgrade note is only true for an administrator who looks at projects that the default admin account ("admin") owns while they
+ * are somebody else. On a fresh instance nobody else owns anything, so it never shows. Dismissal is remembered per person.
+ */
+export function showUpgradeNote(me: { id: string; role: string } | null | undefined, owners: Iterable<{ ownerId?: string | null; ownerName?: string | null }>): boolean {
+  if (!me || me.role !== "admin" || upgradeNoteDismissed(me.id)) return false;
+  for (const p of owners) if (p.ownerId && p.ownerId !== me.id && (p.ownerName ?? "").trim().toLowerCase() === "admin") return true;
+  return false;
+}
+const noteKey = (userId: string) => `typst-collab:upgrade-note:${userId}`;
+export function upgradeNoteDismissed(userId: string): boolean { try { return localStorage.getItem(noteKey(userId)) === "1"; } catch { return false; } }
+export function dismissUpgradeNote(userId: string) { try { localStorage.setItem(noteKey(userId), "1"); } catch { /* shown again next time */ } }
+
 export const UPGRADE_NOTE = "After upgrading from the pre-accounts version all projects belong to the default admin: select them and transfer them to yourself.";

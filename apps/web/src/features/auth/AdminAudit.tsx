@@ -6,7 +6,7 @@ import { ipsVisible } from "~/lib/auth";
 import { formatIp } from "~/lib/ip";
 import { absoluteTime, relativeTime } from "~/lib/time";
 import { adminApi } from "./authApi";
-import { AUDIT_GROUPS, AUDIT_RANGES, describeAudit, rangeBounds, targetText, type AuditRange } from "./audit";
+import { AUDIT_GROUPS, AUDIT_RANGES, describeAudit, rangeBounds, targetDetail, type AuditRange } from "./audit";
 
 const PAGE = 100;
 
@@ -28,7 +28,7 @@ function Row({ e, nameOf }: { e: AuditEntryInfo; nameOf(id: string): string | nu
             <dt>When</dt><dd>{absoluteTime(e.at)}</dd>
             <dt>Kind</dt><dd><code>{e.kind}</code></dd>
             <dt>By</dt><dd>{e.actor ? `${e.actor.displayName} (@${e.actor.username})` : "No account (the server or an anonymous visitor)"}</dd>
-            {e.target && <><dt>Target</dt><dd>{targetText(e)}{e.targetKind === "project" || e.targetKind === "token" ? <> <code>{e.target}</code></> : null}</dd></>}
+            {e.target && <><dt>Target</dt><dd>{(() => { const t = targetDetail(e); return <>{t.text}{t.id ? <>{t.text ? " " : null}<code>{t.id}</code></> : null}</>; })()}</dd></>}
             <dt>Address</dt><dd>{showIp ? (e.actorIp ? formatIp(e.actorIp, true).text : "Not recorded") : "Hidden by the server’s SHOW_IPS setting"}</dd>
           </dl>
           {e.detail && <pre className="aud__json" aria-label="Detail">{JSON.stringify(e.detail, null, 2)}</pre>}

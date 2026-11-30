@@ -41,7 +41,7 @@ export const GROUPS: FeatureGroup[] = [
   ] },
   { id: "agents", title: "Agents", items: [
     { art: "tools", title: "An MCP server built in", text: "37 tools: read and edit files by line or quote, compile and render pages as images, search, outline and locate, comments and versions." },
-    { art: "connect", title: "Connect in one line", text: "A dialog gives ready-to-paste setup for Claude Code, Claude Desktop and Cursor." },
+    { art: "connect", title: "Connect in one line", text: "A dialog gives ready-to-paste setup for Claude Code, Claude Desktop, Cursor, Codex, Antigravity, Gemini CLI, VS Code and any MCP client." },
     { art: "snapshots", title: "A snapshot before every run", text: "An agent's first write opens a session and saves a Before version, so everything it changed is one restore away." },
     { art: "review", title: "Review what the agent did", text: "A drawer lists the agent's changes as hunks. Revert one, or undo the whole session." },
     { art: "agentAuthors", title: "Every agent is its own author", text: "Agents appear as separate authors with their own colour, name and an agent chip: in the legend, the word share and the activity feed." },

@@ -30,7 +30,7 @@
 .prow::before { content: ""; position: absolute; inset: 0 -10px; border-radius: var(--r-sm); background: var(--surface); opacity: 0; transition: opacity var(--t-fast) var(--ease); z-index: -1; }
 .prow:hover::before, .prow:focus-within::before { opacity: 1; }
 .prow__main { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
-.prow__name { font-family: var(--font-serif); font-size: 23px; font-weight: 450; letter-spacing: -0.015em; color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.prow__name { flex: 0 1 auto; min-width: 7ch; font-family: var(--font-serif); font-size: 23px; font-weight: 450; letter-spacing: -0.015em; color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .prow__name::after { content: ""; position: absolute; inset: 0; }
 .prow__name:hover { color: var(--accent-strong); }
 .prow__rename { position: relative; z-index: 1; font-family: var(--font-serif); font-size: 23px; letter-spacing: -0.015em; width: min(100%, 440px); border: 0; border-bottom: 1px solid var(--accent); background: transparent; color: var(--ink); padding: 0; }
@@ -82,7 +82,7 @@
 .home__tabs button[aria-selected="true"] { color: var(--ink); }
 .home__tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent); }
 .home__tabn { min-width: 18px; height: 18px; padding: 0 5px; display: inline-grid; place-items: center; border-radius: 9px; background: var(--surface-3); color: var(--ink-3); font-size: 11px; font-weight: 600; }
-.prow__chips { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-left: 10px; }
+.prow__chips { display: inline-flex; align-items: center; gap: 8px; flex: 0 100 auto; min-width: 0; overflow: hidden; margin-left: 10px; }
 .prow__owner { font-size: 12px; color: var(--ink-3); white-space: nowrap; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 
 .prow__sel { position: relative; z-index: 2; flex: none; align-self: center; margin: 0 2px 0 0; width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
@@ -95,3 +95,9 @@
 .home__note { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0 0; padding: 0; color: var(--ink-3); font-size: 13px; }
 .home__note > svg { display: none; }
 .home__note p { margin: 0; flex: 1; }
+
+/* the name keeps its room: the owner text shrinks first, and "Take ownership" appears on hover or focus */
+.prow__owner { flex: 0 100 auto; min-width: 0; }
+.prow__take { max-width: 0; padding-left: 0; padding-right: 0; border-width: 0; opacity: 0; overflow: hidden; white-space: nowrap; flex: none; transition: max-width var(--t-fast) var(--ease), opacity var(--t-fast); }
+.prow:hover .prow__take, .prow:focus-within .prow__take { max-width: 150px; padding: 0 9px; border-width: 1px; opacity: 1; }
+@media (hover: none) { .prow__take { max-width: 150px; padding: 0 9px; border-width: 1px; opacity: 1; } }

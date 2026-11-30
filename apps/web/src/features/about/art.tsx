@@ -210,8 +210,8 @@ export function ToolsArt() {
 export function ConnectArt() {
   return (
     <div className="art art--connect" aria-hidden="true">
-      <code className="art__cmd">claude mcp add --transport http typst-collab http://…/mcp</code>
-      <div className="art__people-row"><Avatar identity={bot} size={20} /><small>agent connected, no token needed</small></div>
+      <div className="art__clients">{["Claude Code", "Claude Desktop", "Cursor", "Codex", "Antigravity", "Gemini CLI", "VS Code"].map((c) => <b key={c} className="art__tag">{c}</b>)}</div>
+      <div className="art__people-row"><Avatar identity={bot} size={20} /><small>agent connected</small></div>
     </div>
   );
 }

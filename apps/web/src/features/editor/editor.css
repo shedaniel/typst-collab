@@ -78,3 +78,8 @@
 .cm-gutters { padding-right: 14px; }
 .cm-gutters .cm-gutter-lint, .cm-gutters .cm-bulb-gutter, .cm-gutters .cm-threads-gutter, .cm-gutters .cm-lane { width: 14px; margin-right: -14px; }
 .cm-gutters .cm-lane .cm-gutterElement, .cm-threads-gutter .cm-gutterElement { padding: 0; display: grid; place-items: center; }
+
+/* signature help sits above the line, the completion list below; when the list has to flip up they would collide, so help steps aside while it is open */
+body:has(.cm-tooltip-autocomplete) .cm-tooltip:has(.cm-lsp-signature-tooltip), body:has(.cm-tooltip-autocomplete) .cm-lsp-signature-tooltip { visibility: hidden; }
+.cm-tooltip-autocomplete { z-index: 2; background-color: var(--overlay); }
+.cm-lsp-signature-tooltip { background-color: var(--overlay); }
