@@ -39,13 +39,13 @@ export function wordsByClientOf(ytext: Y.Text, path: string, opts: CountOptions)
 export interface AuthorShare { key: string; author: Author; words: number; /** 0..1 of the scope's total words */ share: number }
 
 /** Sum clients into authors (many sessions, one author id) with the CURRENT names and colours, largest first. */
-export function aggregateShares(perClient: Iterable<Record<number, number>>, resolve: (client: number) => Author): { total: number; rows: AuthorShare[] } {
+export function aggregateShares(perClient: Iterable<Record<number, number>>, resolve: (client: number) => Author, mapUnknown?: (a: Author) => Author): { total: number; rows: AuthorShare[] } {
   const byAuthor = new Map<string, { author: Author; words: number }>();
   let total = 0;
   for (const rec of perClient) {
     for (const [c, n] of Object.entries(rec)) {
       const client = Number(c);
-      const author = client === -1 ? UNKNOWN_AUTHOR : resolve(client);
+      const author = client === -1 ? (mapUnknown ? mapUnknown(UNKNOWN_AUTHOR) : UNKNOWN_AUTHOR) : resolve(client);
       const e = byAuthor.get(author.key) ?? { author, words: 0 };
       e.words += n;
       byAuthor.set(author.key, e);

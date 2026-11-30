@@ -1,3 +1,4 @@
+import { refreshAuthorAliases } from "~/features/authorship/aliases";
 import { checkAuthResponse } from "~/lib/api";
 import { endGuestSession } from "~/lib/auth";
 import { useAccess } from "~/features/auth/access";
@@ -76,10 +77,12 @@ export function startActivity(projectId: string): () => void {
     es?.close();
     useActivity.setState({ live: "connecting" });
     es = new EventSource(`/api/projects/${projectId}/activity/stream`);
+    es.addEventListener("authors", () => { void refreshAuthorAliases(projectId); });
     es.addEventListener("ready", () => { delay = 1000; useActivity.setState({ live: "live" }); void refresh(); });
     es.addEventListener("activity", (ev) => {
       try {
         const e = JSON.parse((ev as MessageEvent<string>).data) as ActivityEvent;
+        if ((e.kind as string) === "authors") { void refreshAuthorAliases(projectId); return; }
         if (e.kind === "agent-change") { useActivity.setState((s) => ({ agentPulse: s.agentPulse + 1 })); return; }
         useActivity.setState((s) => ({ events: upsert(s.events, [e]), agentPulse: e.kind === "agent-session" ? s.agentPulse + 1 : s.agentPulse }));
       }

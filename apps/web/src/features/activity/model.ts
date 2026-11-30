@@ -32,7 +32,7 @@ export type ActorFilter = "everyone" | "people" | "agents";
 export type KindGroup = "edits" | "files" | "comments" | "versions";
 export const KIND_GROUP: Record<ActivityKind, KindGroup> = {
   edit: "edits", create: "files", delete: "files", rename: "files", upload: "files", import: "files",
-  comment: "comments", version: "versions", restore: "versions", "agent-session": "versions", "agent-change": "edits",
+  comment: "comments", version: "versions", restore: "versions", "agent-session": "versions", "agent-change": "edits", authors: "edits",
 };
 
 export function filterEvents(list: ActivityEvent[], actor: ActorFilter, kinds: Set<KindGroup>): ActivityEvent[] {

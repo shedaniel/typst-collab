@@ -10,6 +10,7 @@ import { Tip } from "~/ui/Tooltip";
 import { api, errorMessage } from "~/lib/api";
 import { toast } from "~/lib/toasts";
 import { useAuth } from "~/lib/auth";
+import { useExportAllowed } from "~/features/export/allowed";
 import { ShareDialog } from "~/features/auth/ShareDialog";
 import { authApi } from "~/features/auth/authApi";
 import { GuestBadge } from "~/features/auth/GuestMenu";
@@ -51,8 +52,7 @@ export function TopBar({ project, session, narrow, pane, onPane, onProjectRename
     catch (e) { toast.error("Couldn’t copy the project", errorMessage(e)); }
     finally { setCopying(false); }
   };
-  const guestExport = useAuth((s) => s.config?.guestExport);
-  const exportAllowed = !guest || guestExport !== false;
+  const exportAllowed = useExportAllowed();
 
   return (
     <header className="topbar">

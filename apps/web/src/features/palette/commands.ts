@@ -20,6 +20,7 @@ import { useWorkspace } from "~/features/workspace/store";
 import { useUi } from "~/lib/uiStore";
 import { toast } from "~/lib/toasts";
 import { canEditNow } from "~/features/auth/access";
+import { exportAllowedNow } from "~/features/export/allowed";
 import { isTypstPath } from "@typst-collab/shared";
 
 export interface PaletteCommand {
@@ -117,8 +118,9 @@ export function buildCommands(ctx: { projectId: string; projectName: string; ses
     { id: "ui.fontup", label: "Editor font: larger", group: "Interface", run: () => ui.set("fontSize", Math.min(24, ui.fontSize + 1)) },
     { id: "ui.fontdown", label: "Editor font: smaller", group: "Interface", run: () => ui.set("fontSize", Math.max(10, ui.fontSize - 1)) },
   ];
-  // without edit rights the commands that change the project are not offered at all
-  if (canEditNow()) return list;
+  // not offered at all: exports when a guest may not export, and, without edit rights, the commands that change the project
+  const base = exportAllowedNow() ? list : list.filter((c) => c.group !== "Export");
+  if (canEditNow()) return base;
   const edits = new Set(["ed.format", "ed.rename", "ed.fix", "ed.sectionUp", "ed.sectionDown", "proj.main"]);
-  return list.filter((c) => !edits.has(c.id) && !["Format", "Snippets", "Insert"].includes(c.group));
+  return base.filter((c) => !edits.has(c.id) && !["Format", "Snippets", "Insert"].includes(c.group));
 }

@@ -48,7 +48,7 @@ describe("migration 8", () => {
     db.run("INSERT INTO project_members (project_id, user_id, role, added_by, created_at, allow_clone) VALUES ('p1', 'u1', 'editor', 'u2', 111, 1), ('p1', 'u2', 'viewer', NULL, 222, 0), ('p2', 'u1', 'commenter', 'u2', 333, 0)");
     expect(() => db.run("INSERT INTO project_members (project_id, user_id, role, created_at) VALUES ('p3', 'u1', 'manager', 1)")).toThrow(/CHECK|constraint/i); // before: refused
     migrate(db);
-    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 8 });
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 9 });
     expect(db.query("SELECT project_id, user_id, role, added_by, created_at, allow_clone FROM project_members ORDER BY created_at").all()).toEqual([
       { project_id: "p1", user_id: "u1", role: "editor", added_by: "u2", created_at: 111, allow_clone: 1 },
       { project_id: "p1", user_id: "u2", role: "viewer", added_by: null, created_at: 222, allow_clone: 0 },

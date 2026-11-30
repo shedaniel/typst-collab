@@ -217,6 +217,20 @@ const MIGRATIONS: string[] = [
   ALTER TABLE project_members_new RENAME TO project_members;
   CREATE INDEX project_members_user ON project_members(user_id);
   `,
+  // 9: author aliases ("assign old authorship to people"): non-destructive, server-enforced, per project (docs/AUTH.md section 17)
+  `
+  CREATE TABLE project_author_aliases (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    from_id TEXT NOT NULL,
+    to_user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+    to_author_id TEXT,
+    created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (project_id, from_id),
+    CHECK ((to_user_id IS NOT NULL) + (to_author_id IS NOT NULL) = 1)
+  );
+  CREATE INDEX project_author_aliases_user ON project_author_aliases(to_user_id);
+  `,
 ];
 
 export function openDb(path: string): Database {

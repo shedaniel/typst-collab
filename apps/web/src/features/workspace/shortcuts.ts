@@ -8,6 +8,7 @@ import { editorBridge } from "~/features/editor/bridge";
 import { useLsp } from "~/features/editor/lsp/store";
 import { actionFor } from "~/lib/keymap";
 import { useExportDialog } from "~/features/export/store";
+import { exportAllowedNow } from "~/features/export/allowed";
 
 /** Workspace-level keys. Captured early so the browser's own Cmd-P / Cmd-S / Cmd-Shift-F never win. */
 export function useWorkspaceShortcuts() {
@@ -64,7 +65,7 @@ export function useWorkspaceShortcuts() {
       if (modalOpen && k !== "p" && k !== "k") return;
 
       if (k === "p" && e.shiftKey) { e.preventDefault(); ws.setQuickOpen("commands"); }
-      else if (k === "e" && e.shiftKey) { e.preventDefault(); useExportDialog.getState().setOpen(true); }
+      else if (k === "e" && e.shiftKey) { e.preventDefault(); if (exportAllowedNow()) useExportDialog.getState().setOpen(true); }
       else if ((k === "=" || k === "+") && document.activeElement?.closest(".cm-editor")) { e.preventDefault(); ui.set("fontSize", Math.min(26, ui.fontSize + 1)); }
       else if (k === "-" && document.activeElement?.closest(".cm-editor")) { e.preventDefault(); ui.set("fontSize", Math.max(10, ui.fontSize - 1)); }
     };

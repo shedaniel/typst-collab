@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { getAuthors, type AuthorInfo } from "@typst-collab/shared";
 import type { CollabSession } from "~/features/collab/session";
 import { authorIdOf, currentByAuthorId } from "./attribution";
+import { aliasApplier, useAuthorAliases } from "./aliases";
 
 /**
  * Who is who in the open project, by the shared `authors` map: lets anything that stored an identity at some point (comment
@@ -23,10 +24,19 @@ export function indexAuthors(entries: Iterable<[string, AuthorInfo]>): Map<strin
 
 export function watchAuthors(session: CollabSession): () => void {
   const map = getAuthors(session.doc);
-  const rebuild = () => { byName = indexAuthors(map.entries()); useAuthorDirectory.setState((s) => ({ version: s.version + 1 })); };
+  const rebuild = () => {
+    byName = indexAuthors(map.entries());
+    // names that were merged into somebody else show as that person (comments, activity, versions)
+    const apply = aliasApplier(session.doc);
+    for (const [name, info] of byName) {
+      const t = apply({ key: authorIdOf(info), name: info.name, color: info.color, icon: info.icon, kind: "human" });
+      if (t.key !== authorIdOf(info)) byName.set(name, { ...info, id: t.key, name: t.name, icon: t.icon ?? info.icon, color: t.color });
+    }
+    useAuthorDirectory.setState((s) => ({ version: s.version + 1 })); };
   rebuild();
   map.observe(rebuild);
-  return () => { map.unobserve(rebuild); byName = new Map(); useAuthorDirectory.setState((s) => ({ version: s.version + 1 })); };
+  const unsubAliases = useAuthorAliases.subscribe((s, p) => { if (s.version !== p.version) rebuild(); });
+  return () => { unsubAliases(); map.unobserve(rebuild); byName = new Map(); useAuthorDirectory.setState((s) => ({ version: s.version + 1 })); };
 }
 
 /** The current identity for something that stored name/icon/colour earlier; unknown names pass through unchanged. */

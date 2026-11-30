@@ -4,6 +4,7 @@ import type { CollabSession } from "~/features/collab/session";
 import { useUi } from "~/lib/uiStore";
 import { countOptions } from "./model";
 import { ShareCache } from "./shareCache";
+import { useAuthorAliases } from "~/features/authorship/aliases";
 
 interface SharesState {
   /** Words per Yjs client per file (names and colours are resolved at aggregation time). */
@@ -83,6 +84,7 @@ export function startSharesModel(session: CollabSession): () => void {
   files.observeDeep(onFiles as never);
   authors.observe(onAuthors);
   session.doc.getMap("users").observeDeep(onAuthors);
+  const unsubAliases = useAuthorAliases.subscribe((s, p) => { if (s.version !== p.version) onAuthors(); });
   const unsubUi = useUi.subscribe((s, p) => { if (s.wcComments !== p.wcComments || s.wcRaw !== p.wcRaw || s.wcMath !== p.wcMath || s.wcCjk !== p.wcCjk) { cache.clear(); schedule(150); } });
 
   controller = {
@@ -95,7 +97,7 @@ export function startSharesModel(session: CollabSession): () => void {
   };
   return () => {
     window.clearTimeout(timer); window.clearTimeout(slice); window.clearTimeout(graceTimer);
-    files.unobserveDeep(onFiles as never); authors.unobserve(onAuthors); session.doc.getMap("users").unobserveDeep(onAuthors); unsubUi();
+    files.unobserveDeep(onFiles as never); authors.unobserve(onAuthors); session.doc.getMap("users").unobserveDeep(onAuthors); unsubUi(); unsubAliases();
     controller = null;
     useShares.setState({ perFile: {}, active: false, computing: false });
   };

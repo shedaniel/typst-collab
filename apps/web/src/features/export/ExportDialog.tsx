@@ -30,6 +30,7 @@ export function ExportDialog({ open, onClose, projectId, projectName }: { open: 
   const [prefs, setPrefs] = useState<ExportPrefs>(() => readPrefs(projectId));
   const [caps, setCaps] = useState<ExportCapabilities | null>(null);
   const [capsError, setCapsError] = useState<string | null>(null);
+  const [capsTry, setCapsTry] = useState(0);
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState<string | null>(null);
   const pageCount = usePreview((s) => s.pages);
@@ -44,9 +45,10 @@ export function ExportDialog({ open, onClose, projectId, projectName }: { open: 
   useEffect(() => {
     if (!open || caps) return;
     let live = true;
+    setCapsError(null);
     api.exportOptions(projectId).then((c) => live && setCaps(c), (e) => live && setCapsError(errText(e)));
     return () => { live = false; };
-  }, [open, projectId, caps]);
+  }, [open, projectId, caps, capsTry]);
   // closing the dialog cancels whatever is running
   useEffect(() => { if (!open) { jobRef.current?.abort.abort(); setJob(null); setError(null); } }, [open]);
 
@@ -212,7 +214,7 @@ export function ExportDialog({ open, onClose, projectId, projectName }: { open: 
               ))}
             </select>
             <p id={`${ids.std}-desc`} className="field__hint">
-              {capsError ? `Couldn’t load the server’s options (${capsError}); the default PDF still works.` : !caps ? "Asking the server what its Typst supports…" : standard ? standardInfo(standard).desc : "Typst’s default; universally supported. Pick PDF/A for archiving or PDF/UA for accessibility."}
+              {capsError ? <>Couldn’t load the server’s options ({capsError}); the default PDF still works. <button type="button" className="link-btn" onClick={() => setCapsTry((n) => n + 1)}>Retry</button></> : !caps ? "Asking the server what its Typst supports…" : standard ? standardInfo(standard).desc : "Typst’s default; universally supported. Pick PDF/A for archiving or PDF/UA for accessibility."}
             </p>
           </div>
 

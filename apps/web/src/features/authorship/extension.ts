@@ -5,6 +5,7 @@ import { getAuthors, YKEY_COLLAB } from "@typst-collab/shared";
 import { authorId } from "~/lib/identity";
 import { agentLabel, authorResolver, computeRuns, runIndexAt, summarize, type Author, type Run } from "./attribution";
 import { permanentUsers } from "./registry";
+import { useAuthorAliases } from "./aliases";
 import { useAuthorship, isShown } from "./store";
 import "./authorship.css";
 
@@ -27,6 +28,7 @@ class Blame {
   private last = 0;
   private live = true;
   private unsub: () => void;
+  private unsubAliases: () => void = () => undefined;
 
   constructor(readonly view: EditorView, readonly ytext: Y.Text) {
     const doc = ytext.doc!;
@@ -38,6 +40,7 @@ class Blame {
     });
     ytext.observe(this.schedule);
     getAuthors(doc).observe(this.onPeople);
+    this.unsubAliases = useAuthorAliases.subscribe((s, prev) => { if (s.version !== prev.version) this.onPeople(); });
     doc.getMap(YKEY_COLLAB.users).observeDeep(this.onPeople);
     if (view.state.field(onField)) queueMicrotask(() => this.recompute());
   }
@@ -123,6 +126,7 @@ class Blame {
     this.live = false;
     window.clearTimeout(this.timer);
     this.unsub();
+    this.unsubAliases();
     this.ytext.unobserve(this.schedule);
     getAuthors(this.ytext.doc!).unobserve(this.onPeople);
     this.ytext.doc!.getMap(YKEY_COLLAB.users).unobserveDeep(this.onPeople);

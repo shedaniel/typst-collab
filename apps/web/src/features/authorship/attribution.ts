@@ -1,6 +1,7 @@
 import * as Y from "yjs";
 import { safeColor, safeIcon, safeName } from "~/lib/identitySafe";
 import { getAuthors, type AuthorInfo } from "@typst-collab/shared";
+import { aliasApplier, aliasMap, type AuthorAlias } from "./aliases";
 
 /** A stretch of live text written by one Yjs client. Offsets are UTF-16 indexes into the current text. */
 export interface Run { from: number; to: number; client: number }
@@ -77,8 +78,9 @@ export function agentLabel(name: string, owner?: string | null): string {
  * Map client ids to authors: the shared `authors` map first (grouped by stable id, current entry wins), then
  * Y.PermanentUserData, else "Server / agent". Build a new resolver whenever the map changes: it only restyles, runs stay.
  */
-export function authorResolver(doc: Y.Doc, pud: Y.PermanentUserData | null): (client: number) => Author {
+export function authorResolver(doc: Y.Doc, pud: Y.PermanentUserData | null, aliases: ReadonlyMap<string, AuthorAlias> = aliasMap()): (client: number) => Author {
   const authors = getAuthors(doc);
+  const merged = aliasApplier(doc, aliases);
   const byId = currentByAuthorId(authors.entries());
   const cache = new Map<number, Author>();
   return (client) => {
@@ -91,6 +93,7 @@ export function authorResolver(doc: Y.Doc, pud: Y.PermanentUserData | null): (cl
       const legacy = name ? byId.get(`n:${name}`) : undefined;
       a = !name ? SERVER_AUTHOR : legacy ? asAuthor(`n:${name}`, legacy) : { key: `n:${name}`, name: safeName(name), color: hashColor(name), kind: / \(agent\)$/.test(name) ? "agent" : "human" };
     }
+    a = merged(a);
     cache.set(client, a);
     return a;
   };

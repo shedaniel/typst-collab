@@ -237,3 +237,9 @@
 .authx__submit svg, .authx .btn svg { display: none; }
 .ledger a.ledger__name { color: var(--ink); text-decoration: none; }
 .ledger a.ledger__name:hover { color: var(--accent-strong); }
+
+/* the guest / account identity popover: nothing sticks out at 320 px */
+.guestmenu__role { align-items: center; }
+.identity-pop .guestchip, .identity-pop .rolechip { flex: none; }
+.identity-pop .acctmenu__nav { margin: 0 -6px -6px; }
+.identity-pop .guestmenu__sep { margin: 0 -14px; }

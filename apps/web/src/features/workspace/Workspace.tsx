@@ -19,6 +19,7 @@ import { AdminViewBanner } from "~/features/auth/AdminViewBanner";
 import { StorageBanner, useProjectStorage } from "~/features/auth/StorageBanner";
 import { watchTyping } from "~/features/auth/typedStash";
 import { startSharesModel } from "~/features/wordcount/sharesModel";
+import { startAuthorAliases } from "~/features/authorship/aliases";
 import { refreshMissingFromServer, useMissingAssets } from "~/features/assets/missing";
 import { startWordCountModel } from "~/features/wordcount/model";
 import { startSpellDictionary } from "~/features/spell/dictionary";
@@ -114,6 +115,7 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
   useEffect(() => startWordCountModel(session), [session]);
   useEffect(() => watchTyping(session.doc), [session]);
   useEffect(() => startSharesModel(session), [session]);
+  useEffect(() => startAuthorAliases(project.id), [project.id]);
   // Everything autosaves through Yjs, so the only thing worth a warning is edits that never reached the server.
   useEffect(() => {
     let unsynced = false;

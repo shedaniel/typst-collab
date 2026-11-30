@@ -370,3 +370,37 @@ export interface ApiTokenInfo {
   status: "active" | "expired" | "revoked";
 }
 export interface AdminTokenInfo extends ApiTokenInfo { userId: string; username: string; displayName: string }
+
+
+/** One author of a project's text (`GET /api/projects/:id/authors`). Author ids are the ones of the `authors` map: `u:<userId>`, `h:<random>`, `g:<linkId>:<name>`, `agent:...`, `n:<name>` (older, name-keyed), plus the synthetic `~server` and `~unknown`. */
+export interface ProjectAuthor {
+  id: string;
+  name: string;
+  icon: string;
+  color: string;
+  /** `account`: a signed-in person (`u:<id>`, can never be re-assigned); `human`: an older browser / anonymous identity; `guest`: a share-link guest; `agent`: an MCP agent (never re-assignable); `server`: text written before tracking or by the server; `unknown`: no usable record. */
+  kind: "human" | "account" | "agent" | "guest" | "server" | "unknown";
+  /** `account`: the user. */
+  userId?: string;
+  /** `agent`: the person it works for. */
+  ownerName?: string;
+  lastSeenAt?: number;
+}
+
+/** A non-destructive re-assignment of old authorship: text of `fromId` is shown (and counted) as written by the target. Exactly one of `toUserId` / `toAuthorId`. */
+export interface ProjectAuthorAlias {
+  fromId: string;
+  toUserId?: string;
+  toAuthorId?: string;
+  /** The target resolved now (a user's CURRENT name, icon and colour). */
+  toName?: string;
+  toIcon?: string;
+  toColor?: string;
+  createdBy: string | null;
+  createdAt: number;
+}
+
+export interface ProjectAuthors {
+  authors: ProjectAuthor[];
+  aliases: ProjectAuthorAlias[];
+}

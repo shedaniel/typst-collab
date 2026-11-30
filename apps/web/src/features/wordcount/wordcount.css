@@ -82,3 +82,11 @@
 .wc-split__text { margin: 0; font-size: 11.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wc-split--empty { font-size: 11.5px; color: var(--ink-3); }
 .wc-au__owner { margin-left: 4px; color: var(--ink-3); font-size: 11.5px; font-weight: 400; white-space: nowrap; }
+
+/* Manage authors */
+.wc-shares__manage { margin-top: 2px; }
+.mau__suggest { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin: 0 0 10px; }
+.mau > li { flex-wrap: wrap; }
+.mau__who { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.mau__act { display: inline-flex; align-items: baseline; gap: 12px; min-width: 70px; justify-content: flex-end; }
+.mau__edit { flex-basis: 100%; display: grid; gap: 10px; padding: 4px 0 6px 30px; }

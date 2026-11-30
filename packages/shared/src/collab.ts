@@ -270,7 +270,9 @@ export function acceptSuggestion(doc: Y.Doc, threadId: string, origin: unknown =
 export type ActivityKind =
   | "edit" | "create" | "delete" | "rename" | "upload" | "version" | "restore" | "import" | "comment" | "agent-session"
   /** SSE only (never stored / listed): an agent change was recorded; `versionId` = sessionId, `path`, `detail` e.g. "edit main.typ". */
-  | "agent-change";
+  | "agent-change"
+  /** Not stored: the project's author aliases changed (refetch `GET /api/projects/:id/authors`). */
+  | "authors";
 export interface ActivityEvent {
   id: string;
   projectId: string;

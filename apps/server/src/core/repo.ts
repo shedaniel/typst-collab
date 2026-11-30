@@ -47,6 +47,7 @@ export class ProjectsRepo {
       this.db.query("DELETE FROM activity WHERE project_id = ?").run(id);
       this.db.query("DELETE FROM agent_changes WHERE project_id = ?").run(id);
       this.db.query("DELETE FROM project_members WHERE project_id = ?").run(id);
+      this.db.query("DELETE FROM project_author_aliases WHERE project_id = ?").run(id);
       this.db.query("DELETE FROM sessions WHERE guest_link_id IN (SELECT id FROM share_links WHERE project_id = ?)").run(id);
       this.db.query("DELETE FROM share_links WHERE project_id = ?").run(id);
       this.db.query("DELETE FROM project_usage WHERE project_id = ?").run(id);

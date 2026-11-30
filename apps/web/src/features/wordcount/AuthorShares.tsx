@@ -6,11 +6,15 @@ import { Tip } from "~/ui/Tooltip";
 import { useSession, useCollaborators } from "~/features/collab/hooks";
 import { agentLabel, authorIdOf, authorResolver, type Author } from "~/features/authorship/attribution";
 import { permanentUsers } from "~/features/authorship/registry";
+import { aliasApplier, useAuthorAliases } from "~/features/authorship/aliases";
 import { formatIp } from "~/lib/ip";
 import { authorId } from "~/lib/identity";
 import { aggregateShares, foldOthers, formatShare, UNKNOWN_AUTHOR, type AuthorShare } from "./shares";
 import { useShares } from "./sharesModel";
 import { isExcluded } from "./count";
+import { ManageAuthorsDialog } from "./ManageAuthors";
+import { useCan } from "~/features/auth/access";
+import { useWorkspace } from "~/features/workspace/store";
 
 const kindGroup = (a: Author) => (a.kind === "human" ? "people" : "agents");
 
@@ -22,12 +26,14 @@ export function useAuthorShares(paths: string[] | null, exclude: string[]) {
   const session = useSession();
   const perFile = useShares((s) => s.perFile);
   const authorsVersion = useShares((s) => s.authorsVersion);
+  const aliasVersion = useAuthorAliases((s) => s.version);
   const computing = useShares((s) => s.computing);
-  const resolve = useMemo(() => { void authorsVersion; return authorResolver(session.doc, permanentUsers(session.doc)); }, [session, authorsVersion]);
+  const resolve = useMemo(() => { void authorsVersion; void aliasVersion; return authorResolver(session.doc, permanentUsers(session.doc)); }, [session, authorsVersion, aliasVersion]);
+  const mapUnknown = useMemo(() => { void aliasVersion; return aliasApplier(session.doc); }, [session, aliasVersion]);
   const agg = useMemo(() => {
     const use = paths ?? Object.keys(perFile).filter((p) => !isExcluded(p, exclude));
-    return aggregateShares(use.map((p) => perFile[p]).filter((r): r is Record<number, number> => !!r), resolve);
-  }, [perFile, paths, exclude, resolve]);
+    return aggregateShares(use.map((p) => perFile[p]).filter((r): r is Record<number, number> => !!r), resolve, mapUnknown);
+  }, [perFile, paths, exclude, resolve, mapUnknown]);
   return { ...agg, computing, ready: Object.keys(perFile).length > 0 };
 }
 
@@ -88,6 +94,10 @@ export function AuthorShares({ active, exclude }: { active: string | null; exclu
   const [people, setPeople] = useState(true);
   const [agents, setAgents] = useState(true);
   const [more, setMore] = useState(false);
+  const [managing, setManaging] = useState(false);
+  const { canManage } = useCan();
+  const aliasesAvailable = useAuthorAliases((s) => s.available === true);
+  const projectId = useWorkspace((s) => s.projectId) ?? "";
   const online = useOnline();
   const paths = useMemo(() => (scope === "file" ? (active ? [active] : []) : null), [scope, active]);
   const { total, rows, computing, ready } = useAuthorShares(paths, exclude);
@@ -144,6 +154,8 @@ export function AuthorShares({ active, exclude }: { active: string | null; exclu
         </>
       )}
       <p className="wc-shares__note">{SHARES_NOTE}</p>
+      {canManage && aliasesAvailable && <button type="button" className="tbtn tbtn--quiet wc-shares__manage" onClick={() => setManaging(true)}>Manage authors…</button>}
+      {managing && <ManageAuthorsDialog open onClose={() => setManaging(false)} projectId={projectId} exclude={exclude} />}
     </section>
   );
 }

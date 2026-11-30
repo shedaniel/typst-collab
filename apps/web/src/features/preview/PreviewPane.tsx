@@ -5,6 +5,7 @@ import type { CollabSession } from "~/features/collab/session";
 import { useUi } from "~/lib/uiStore";
 import { Tip } from "~/ui/Tooltip";
 import { Menu, useMenu, ContextMenu } from "~/ui/Menu";
+import { useExportAllowed } from "~/features/export/allowed";
 import { useDiagnostics } from "~/features/problems/store";
 import { useWorkspace } from "~/features/workspace/store";
 import { getMeta } from "@typst-collab/shared";
@@ -56,6 +57,7 @@ export function PreviewPane({ session, projectId }: { session: CollabSession; pr
   const [geometry, setGeometry] = useState<(Margins | null)[] | null>(null);
   const [pointer, setPointer] = useState<DocPoint | null>(null);
   const toolsMenu = useMenu();
+  const canExport = useExportAllowed();
   const projectName = useWorkspaceName(session);
 
   useEffect(() => {
@@ -230,7 +232,7 @@ export function PreviewPane({ session, projectId }: { session: CollabSession; pr
           <Tip label="Page guides & sync" desc="Margins, bleed, baseline grid, ruler, synced scroll"><button ref={toolsMenu.ref} type="button" className={`icon-btn icon-btn--sm${guidesOn || tools.syncScroll ? " is-on" : ""}`} aria-label="Page guides and sync" aria-haspopup="menu" aria-expanded={toolsMenu.open} onClick={toolsMenu.toggle}><Ruler size={14} /></button></Tip>
           <Tip label="Present" shortcut={PRESENT_SHORTCUT} desc="Full screen, one page at a time"><button type="button" className="icon-btn icon-btn--sm" aria-label="Present" disabled={!hasDocument} onClick={() => setPresenting(page)}><PresentIcon size={14} /></button></Tip>
           <Tip label="Dim pages for dark rooms"><button type="button" className={`pv__extra icon-btn icon-btn--sm${night ? " is-on" : ""}`} aria-label="Night pages" aria-pressed={night} onClick={() => setUi("nightPages", !night)}><Moon size={14} /></button></Tip>
-          <Tip label="Download PDF"><button type="button" className="pv__extra icon-btn icon-btn--sm" aria-label="Download PDF" onClick={() => void exportPdf(projectId, projectName)}><FileDown size={14} /></button></Tip>
+          {canExport && <Tip label="Download PDF"><button type="button" className="pv__extra icon-btn icon-btn--sm" aria-label="Download PDF" onClick={() => void exportPdf(projectId, projectName)}><FileDown size={14} /></button></Tip>}
           <Tip label={follow ? "Follow cursor: on" : "Follow cursor: off"} desc="Scrolls to the text you are typing, only when it can be located exactly"><button type="button" className={`pv__extra icon-btn icon-btn--sm${follow ? " is-on" : ""}`} aria-label="Follow cursor" aria-pressed={follow} onClick={() => setUi("followCursor", !follow)}><LocateFixed size={14} /></button></Tip>
           <Tip label="Recompile"><button type="button" className="icon-btn icon-btn--sm" aria-label="Recompile" onClick={() => engine.current?.refresh()}><RefreshCw size={14} className={phase === "compiling" ? "spin" : ""} /></button></Tip>
         </div>
@@ -300,8 +302,7 @@ export function PreviewPane({ session, projectId }: { session: CollabSession; pr
           { id: "spread", label: "Two-page spread", checked: spread, onSelect: () => setUi("spread", !spread) },
           { separator: true },
           { id: "present", label: "Present from this page", shortcut: PRESENT_SHORTCUT, disabled: !hasDocument, onSelect: () => setPresenting(page) },
-          { id: "pdf", label: "Download PDF", onSelect: () => void exportPdf(projectId, projectName) },
-          { id: "png", label: `Save page ${page} as PNG`, disabled: !hasDocument, onSelect: () => void exportPng(projectName) },
+          ...(canExport ? [{ id: "pdf", label: "Download PDF", onSelect: () => void exportPdf(projectId, projectName) }, { id: "png", label: `Save page ${page} as PNG`, disabled: !hasDocument, onSelect: () => void exportPng(projectName) }] : []),
           { id: "re", label: "Recompile", onSelect: () => engine.current?.refresh() },
         ]}
       />
