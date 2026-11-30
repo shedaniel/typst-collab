@@ -28,7 +28,24 @@ export function snapshotHash(s: Snapshot): string {
 
 /** `versions` table: gzip'd JSON snapshots, auto-snapshot thinning. */
 export class VersionsRepo {
+  /** Called after versions of a project were added or removed (usage accounting). */
+  onChange?: (projectId: string, added?: Map<string, number>) => void;
   constructor(private db: Database) {}
+
+  /** Bytes the stored (gzipped) snapshots of a project occupy in SQLite. */
+  dataBytes(projectId: string): number {
+    return this.db.query<{ n: number }, [string]>("SELECT COALESCE(SUM(length(data)), 0) AS n FROM versions WHERE project_id = ?").get(projectId)!.n;
+  }
+
+  /** hash -> size of every asset any stored version still references (those blobs stay in S3 for as long as the version exists). */
+  assetSizes(projectId: string): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const r of this.db.query<{ data: Uint8Array }, [string]>("SELECT data FROM versions WHERE project_id = ?").all(projectId)) {
+      const snap = JSON.parse(new TextDecoder().decode(Bun.gunzipSync(r.data as Uint8Array<ArrayBuffer>))) as Snapshot;
+      for (const a of Object.values(snap.assets)) out.set(a.hash, a.size);
+    }
+    return out;
+  }
 
   insert(projectId: string, input: { kind: VersionKind; label?: string | null; author?: ClientIdentity | null; snapshot: Snapshot }, now = Date.now()): VersionSummary {
     const s = input.snapshot;
@@ -43,6 +60,7 @@ export class VersionsRepo {
     this.db.query(`INSERT INTO versions (${COLS}, asset_hashes, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       row.id, row.project_id, row.created_at, row.label, row.kind, row.author, row.file_count, row.asset_count, row.text_bytes, row.content_hash, hashes, data,
     );
+    this.onChange?.(projectId, new Map(Object.values(s.assets).map((a) => [a.hash, a.size])));
     return toSummary(row);
   }
 
@@ -67,7 +85,7 @@ export class VersionsRepo {
   /** Latest agent-session baseline of `agentName` in the project (session id), if any. */
   latestAgentBaseline(projectId: string, agentName: string): string | null {
     const r = this.db.query<{ id: string }, [string, string]>(
-      "SELECT id FROM versions WHERE project_id = ? AND kind = 'agent' AND json_extract(author, '$.name') = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+      "SELECT id FROM versions WHERE project_id = ? AND kind = 'agent' AND COALESCE(json_extract(author, '$.authorId'), json_extract(author, '$.name')) = ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
     ).get(projectId, agentName);
     return r?.id ?? null;
   }
@@ -83,6 +101,13 @@ export class VersionsRepo {
 
   remove(projectId: string, id: string) {
     this.db.query("DELETE FROM versions WHERE project_id = ? AND id = ?").run(projectId, id);
+    this.onChange?.(projectId);
+  }
+
+  removeMany(projectId: string, ids: string[]) {
+    const del = this.db.query("DELETE FROM versions WHERE project_id = ? AND id = ?");
+    this.db.transaction(() => { for (const id of ids) del.run(projectId, id); })();
+    this.onChange?.(projectId);
   }
 
   /**
@@ -106,6 +131,7 @@ export class VersionsRepo {
     }
     const del = this.db.query("DELETE FROM versions WHERE id = ?");
     this.db.transaction(() => { for (const id of drop) del.run(id); })();
+    if (drop.length) this.onChange?.(projectId);
     return drop.length;
   }
 }

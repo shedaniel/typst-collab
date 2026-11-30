@@ -1,12 +1,21 @@
-.mcp-tabs { justify-self: start; flex-wrap: wrap; }
+.mcp-tabs { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-bottom: 14px; border-bottom: 1px solid var(--line-soft); }
+.mcp-tabs button { position: relative; height: 34px; padding: 0; border: 0; background: none; color: var(--ink-3); font-size: 13.5px; font-weight: 550; }
+.mcp-tabs button:hover { color: var(--ink); }
+.mcp-tabs button[aria-selected="true"] { color: var(--ink); }
+.mcp-tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent); }
 .mcp-note { color: var(--ink-2); font-size: 13px; max-width: 62ch; }
-.codeblock { position: relative; border-radius: var(--r-md); background: var(--surface); border: 1px solid var(--line); }
-.codeblock__pre { margin: 0; padding: 14px 16px; padding-right: 92px; overflow: auto; font-size: 12.5px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
-.codeblock__copy { position: absolute; top: 8px; right: 8px; }
+.codeblock { position: relative; border-radius: var(--r-sm); background: var(--surface); border: 1px solid var(--line-soft); }
+.codeblock__pre { margin: 0; padding: 14px 16px; padding-right: 64px; overflow: auto; font-size: 12.5px; line-height: 1.6; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+.codeblock__copy { position: absolute; top: 10px; right: 14px; }
 .mcp-facts { display: grid; gap: 0; border-top: 1px solid var(--line-soft); }
 .mcp-fact { display: grid; grid-template-columns: 96px 1fr; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line-soft); font-size: 13px; }
 .mcp-fact__k { color: var(--ink-3); }
 .mcp-fact__v { color: var(--ink-2); }
 .mcp-fact code { font-family: var(--font-mono); font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
-.mcp-warn { display: flex; gap: 9px; align-items: flex-start; padding: 10px 12px; border-radius: var(--r-sm); background: var(--warn-soft); color: var(--warn); font-size: 12.5px; line-height: 1.5; }
+.mcp-warn { margin: 0; color: var(--ink-3); font-size: 12.5px; line-height: 1.5; }
 .mcp-warn svg { flex: none; margin-top: 2px; }
+
+.mcp-token { display: grid; gap: 12px; padding: 0 0 18px; margin-bottom: 18px; border-bottom: 1px solid var(--line-soft); }
+.mcp-token__h { font-family: var(--font-serif); font-size: 17px; font-weight: 450; margin: 18px 0 2px; }
+.mcp-token .mcp-token__h { margin-top: 0; }
+.mcp-token a, .mcp-note a { color: var(--accent-strong); }

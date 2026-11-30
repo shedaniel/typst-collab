@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Download, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { ArrowRightLeft, Copy, Crown, Download, HardDrive, MoreHorizontal, Pencil, Share2, Trash2 } from "lucide-react";
 import type { ProjectSummary } from "@typst-collab/shared";
 import { Avatar } from "~/ui/Avatar";
 import { HoverCard } from "~/ui/HoverCard";
@@ -11,16 +11,36 @@ import { api, errorMessage, exportUrl } from "~/lib/api";
 import { absoluteTime, relativeTime } from "~/lib/time";
 import { downloadUrl } from "~/lib/download";
 import { toast } from "~/lib/toasts";
+import { useAuth } from "~/lib/auth";
+import { ProjectRoleChip } from "~/features/auth/RoleChip";
+import type { HomeProject } from "~/features/auth/projectAuth";
+import { ShareDialog } from "~/features/auth/ShareDialog";
+import { StorageDialog } from "~/features/auth/StorageDialog";
+import { authApi } from "~/features/auth/authApi";
 
 interface Props {
   project: ProjectSummary;
   onChange(p: ProjectSummary): void;
   onDeleted(id: string): void;
+  /** Administrators: tick boxes for bulk transfer. */
+  selectable?: boolean;
+  selected?: boolean;
+  onSelect?(id: string, shift: boolean): void;
+  /** Open the transfer dialog for this project (`toMe`: the one-click "take ownership"). */
+  onTransfer?(p: ProjectSummary, toMe: boolean): void;
 }
 
-export function ProjectRow({ project, onChange, onDeleted }: Props) {
+export function ProjectRow({ project, onChange, onDeleted, selectable, selected, onSelect, onTransfer }: Props) {
+  const accounts = useAuth((s) => s.mode === "accounts");
+  const info = project as HomeProject;
+  const owns = !accounts || info.role === "owner"; // deleting, transferring and storage belong to the owner (or a site administrator)
+  const manage = owns || info.role === "manager"; // renaming and sharing also to a project admin
+  const meId = useAuth((s) => s.me?.user.id);
+  const notMine = accounts && !!info.viaAdmin && info.ownerId !== meId; // an administrator's view of somebody else's project
   const menu = useMenu();
   const [renaming, setRenaming] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [storage, setStorage] = useState(false);
   const [draft, setDraft] = useState(project.name);
   const inputRef = useRef<HTMLInputElement>(null);
   const cancelled = useRef(false);
@@ -40,6 +60,11 @@ export function ProjectRow({ project, onChange, onDeleted }: Props) {
     }
   };
 
+  const duplicate = async () => {
+    try { const p = await authApi.clone(project.id); toast.success(`Copied as “${p.name}”`); location.assign(`/p/${p.id}`); }
+    catch (e) { toast.error("Couldn’t copy the project", errorMessage(e)); }
+  };
+
   const remove = async () => {
     const ok = await confirmDialog({
       title: `Delete “${project.name}”?`,
@@ -52,8 +77,13 @@ export function ProjectRow({ project, onChange, onDeleted }: Props) {
   };
 
   return (
-    <li className="prow">
+    <li className={`prow${selected ? " is-selected" : ""}`}>
       <div className="prow__main">
+        {selectable && (
+          <input type="checkbox" className="prow__sel" checked={!!selected} aria-label={`Select ${project.name}`}
+            onChange={() => { /* handled in onClick, which knows about Shift */ }}
+            onClick={(e) => onSelect?.(project.id, e.shiftKey)} />
+        )}
         {renaming ? (
           <input
             ref={inputRef} className="prow__rename" value={draft} aria-label="Project name" maxLength={80}
@@ -64,6 +94,13 @@ export function ProjectRow({ project, onChange, onDeleted }: Props) {
           <HoverCard placement="bottom-start" content={<ProjectCard project={project} />}>
             <Link to={`/p/${project.id}`} className="prow__name">{project.name}</Link>
           </HoverCard>
+        )}
+        {accounts && info.role && (
+          <span className="prow__chips">
+            <ProjectRoleChip role={info.role} viaAdmin={info.viaAdmin} />
+            {info.ownerName && info.role !== "owner" || info.viaAdmin ? <span className="prow__owner" title="Owner">by {info.ownerName ?? "nobody"}</span> : null}
+            {notMine && onTransfer && <button type="button" className="btn btn--sm prow__take" onClick={() => onTransfer(project, true)}><Crown size={12} />Take ownership</button>}
+          </span>
         )}
         <span className="prow__leader" aria-hidden="true" />
       </div>
@@ -80,12 +117,18 @@ export function ProjectRow({ project, onChange, onDeleted }: Props) {
       <Menu
         open={menu.open} onClose={menu.close} anchor={menu.ref} placement="bottom-end"
         items={[
-          { id: "rename", label: "Rename", icon: <Pencil size={14} />, onSelect: () => { cancelled.current = false; setDraft(project.name); setRenaming(true); } },
+          ...(manage ? [{ id: "rename", label: "Rename", icon: <Pencil size={14} />, onSelect: () => { cancelled.current = false; setDraft(project.name); setRenaming(true); } }] : []),
+          ...(accounts && manage ? [{ id: "share", label: "Share…", icon: <Share2 size={14} />, onSelect: () => setSharing(true) }] : []),
+          ...(notMine && onTransfer ? [{ id: "take", label: "Take ownership", icon: <Crown size={14} />, onSelect: () => onTransfer(project, true) }] : []),
+          ...(accounts && owns && onTransfer ? [{ id: "transfer", label: "Transfer…", icon: <ArrowRightLeft size={14} />, onSelect: () => onTransfer(project, false) }] : []),
+          ...(accounts && owns ? [{ id: "storage", label: "Storage…", icon: <HardDrive size={14} />, onSelect: () => setStorage(true) }] : []),
+          ...(accounts && manage ? [{ id: "copy", label: "Make a copy", icon: <Copy size={14} />, onSelect: () => void duplicate() }] : []),
           { id: "zip", label: "Download ZIP", icon: <Download size={14} />, onSelect: () => downloadUrl(exportUrl(project.id, "zip")) },
-          { separator: true },
-          { id: "delete", label: "Delete…", icon: <Trash2 size={14} />, danger: true, onSelect: () => void remove() },
+          ...(owns ? [{ separator: true as const }, { id: "delete", label: "Delete…", icon: <Trash2 size={14} />, danger: true, onSelect: () => void remove() }] : []),
         ]}
       />
+      {accounts && owns && <StorageDialog open={storage} onClose={() => setStorage(false)} projectId={project.id} projectName={project.name} />}
+      {accounts && manage && <ShareDialog open={sharing} onClose={() => setSharing(false)} projectId={project.id} projectName={project.name} />}
     </li>
   );
 }

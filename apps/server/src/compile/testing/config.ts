@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { loadAuthConfig } from "../../auth/config";
 import type { AppConfig } from "../../context";
+import { loadRuntimeConfig } from "../../core/runtime-config";
 
 const repoRoot = resolve(import.meta.dir, "../../../../..");
 
@@ -32,5 +34,7 @@ export function testConfig(dataDir: string): AppConfig {
     packageCacheDir: join(dataDir, "packages"),
     webDistDir: null,
     fontDir: testFontDir(),
+    runtime: loadRuntimeConfig({}),
+    auth: loadAuthConfig({ AUTH_MODE: "none" }),
   };
 }

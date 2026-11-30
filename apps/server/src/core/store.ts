@@ -1,15 +1,19 @@
 import type { Database } from "bun:sqlite";
 import { customAlphabet } from "nanoid";
 import * as Y from "yjs";
+import { randomBytes } from "node:crypto";
+import { Settings } from "../auth/settings";
 import {
   DEFAULT_MAIN_FILE, MAX_ASSET_BYTES, MAX_TEXT_BYTES, TEXT_EXTENSIONS, getAssets, getDirs, getFiles, getMainFile, getMeta, getThreads,
   guessMime, isTextPath, isTypstPath, normalizePath, readThread, resolveAnchor,
-  createThread as createThreadIn, addThreadMessage, setThreadResolved, acceptSuggestion as acceptSuggestionIn, captureThreadRanges, retargetThreads,
+  createThread as createThreadIn, addThreadMessage, editThreadMessage as editThreadMessageIn, deleteThread as deleteThreadIn, setThreadResolved, acceptSuggestion as acceptSuggestionIn, captureThreadRanges, retargetThreads,
   isAnchorLost, setThreadAnchor, revertChanges,
   type AgentChange, type AgentSessionSummary,
   type ActivityEvent, type AssetMeta, type ClientIdentity, type CommentThread, type ProjectSummary, type SuggestionPayload, type TemplateSummary,
   type ThreadKind, type TreeEntry, type Version, type VersionSummary,
 } from "@typst-collab/shared";
+import type { WriteGuard } from "../auth/limits";
+import { UsageTracker } from "./usage";
 import { AgentChangesRepo, diffSnapshots, publicChange } from "./agent-changes";
 import type { AgentUndoResult, AppConfig, ChangeEvent, LineEditResult, LinePosition, MoveLinesResult, ProjectStore, TextEdit, ThreadInfo, WorkspaceLease } from "../context";
 import { checkRange, contentSpan, lineInsertion, lineStarts, removalSpan, resolveInsertOffset, resolveLine } from "./lines";
@@ -27,8 +31,21 @@ import { WorkspaceManager } from "./workspace";
 
 const newProjectId = customAlphabet("abcdefghijklmnopqrstuvwxyz0123456789", 10);
 const AUTO_SNAPSHOT_MS = 5 * 60_000;
+/** Server secret for the workspace directory names (generated once, kept in `settings`; the workspaces themselves are rebuilt at every start). */
+function workspaceSecret(db: Database): Buffer {
+  const settings = new Settings(db);
+  const have = settings.get<string>("workspace_dir_secret");
+  if (typeof have === "string" && have.length >= 40) return Buffer.from(have, "base64");
+  const fresh = randomBytes(32);
+  settings.set("workspace_dir_secret", fresh.toString("base64"));
+  return fresh;
+}
+
 const GC_EVERY_MS = 6 * 3_600_000;
 const GC_MIN_AGE_MS = 3_600_000;
+/** Versions younger than this cannot be deleted; agent-session baselines are protected for a week. */
+const VERSION_MIN_AGE_MS = 60_000;
+const AGENT_BASELINE_PROTECT_MS = 7 * 86_400_000;
 const BLOB_INDEX_TTL_MS = 10_000;
 const blobKey = (projectId: string, hash: string) => `projects/${projectId}/blobs/${hash}`;
 const utf8 = (s: string) => Buffer.byteLength(s);
@@ -46,6 +63,10 @@ export interface StoreOptions {
   workspace?: { debounceMs?: number; lingerMs?: number };
   /** Disable the background auto-snapshot timer (tests). */
   tickMs?: number;
+  /** Quota / limit checks before text, asset and version changes (`accounts` mode). */
+  guard?: WriteGuard;
+  /** Maintain `project_usage` (`accounts` mode). */
+  trackUsage?: boolean;
 }
 
 function cleanName(name: unknown): string {
@@ -74,6 +95,8 @@ export class ProjectStoreImpl implements ProjectStore {
   /** projectId \0 agent name -> current session id (its baseline version id). */
   private agentSession = new Map<string, string>();
   readonly agentChanges: AgentChangesRepo;
+  readonly usage: UsageTracker;
+  private guard?: WriteGuard;
   private templates: Map<string, Template>;
   private blobs: BlobStore;
   private lastGc = new Map<string, number>();
@@ -90,12 +113,16 @@ export class ProjectStoreImpl implements ProjectStore {
     this.activity.prune();
     this.agentChanges = new AgentChangesRepo(o.db);
     this.agentChanges.prune();
+    this.guard = o.guard;
     this.docs = new DocManager(o.db, this.repo, {
       ...o.docs,
+      onMeta: (l) => { if (o.trackUsage) this.usage.refresh(l); },
       beforeEvict: (l) => this.beforeEvict(l),
       onLoad: (l) => observeActivity(l, this.docs, this.activity, (id) => this.muted.has(id)),
     });
-    this.workspaces = new WorkspaceManager(`${o.config.dataDir}/workspaces`, this.docs, this.blobs, o.workspace);
+    this.usage = new UsageTracker(o.db, this.docs, this.versions);
+    if (!o.trackUsage) this.versions.onChange = undefined; // `none` mode: no accounting
+    this.workspaces = new WorkspaceManager(`${o.config.dataDir}/workspaces`, this.docs, this.blobs, o.workspace, workspaceSecret(o.db));
     if (o.tickMs !== 0) {
       let ticks = 0;
       this.tick = setInterval(() => {
@@ -136,11 +163,11 @@ export class ProjectStoreImpl implements ProjectStore {
    */
   private agentWrite<T>(l: LoadedDoc, actor: ClientIdentity | null | undefined, fn: () => T): T {
     if (actor?.kind !== "agent") return fn();
-    const key = `${l.id}\0${actor.name}`;
+    const key = `${l.id}\0${actor.authorId ?? actor.name}`;
     const now = Date.now();
     const last = this.agentLast.get(key) ?? this.activity.lastAt(l.id, actor);
     const before = this.snapshot(l);
-    let sessionId = now - last < AGENT_SESSION_IDLE_MS ? (this.agentSession.get(key) ?? this.versions.latestAgentBaseline(l.id, actor.name)) : null;
+    let sessionId = now - last < AGENT_SESSION_IDLE_MS ? (this.agentSession.get(key) ?? this.versions.latestAgentBaseline(l.id, actor.authorId ?? actor.name)) : null;
     let baseline: { version: VersionSummary; event: ActivityEvent } | null = null;
     if (!sessionId) {
       const version = this.versions.insert(l.id, { kind: "agent", label: `Before ${actor.name}`, author: actor, snapshot: before }, now);
@@ -235,13 +262,13 @@ export class ProjectStoreImpl implements ProjectStore {
     return this.repo.get(id);
   }
 
-  async createProject(input: { name: string; templateId?: string; creator?: ClientIdentity }): Promise<ProjectSummary> {
+  async createProject(input: { name: string; templateId?: string; creator?: ClientIdentity; ownerId?: string | null }): Promise<ProjectSummary> {
     const name = cleanName(input.name);
     const tpl = this.templates.get(input.templateId || "blank");
     if (!tpl) throw new ValidationError(`Unknown template "${input.templateId}"`);
     const id = newProjectId();
     const now = Date.now();
-    this.repo.insert({ id, name, createdAt: now, updatedAt: now, mainFile: tpl.mainFile, fileCount: Object.keys(tpl.files).length, lastEditor: input.creator ?? null });
+    this.repo.insert({ id, name, createdAt: now, updatedAt: now, mainFile: tpl.mainFile, fileCount: Object.keys(tpl.files).length, lastEditor: input.creator ?? null }, input.ownerId ?? null);
     this.with(id, (l) => this.docs.transact(l, "server", input.creator, () => {
       const files = getFiles(l.doc);
       for (const [p, content] of Object.entries(tpl.files)) files.set(p, new Y.Text(content));
@@ -251,6 +278,39 @@ export class ProjectStoreImpl implements ProjectStore {
     this.docs.flushMeta();
     this.activity.record({ projectId: id, kind: "create", actor: input.creator ?? null, detail: `created the project${input.templateId && input.templateId !== "blank" ? ` from template “${tpl.summary.name}”` : ""}`, at: now });
     return this.repo.get(id)!;
+  }
+
+  /**
+   * "Copy to my account": a new project with the current files, assets (re-uploaded under the new project's content-addressed keys, so
+   * blob GC of either project stays independent), empty directories and main file. Versions, comments, authorship, activity and agent
+   * logs are NOT copied. Assets whose blob is missing in storage are skipped and reported.
+   */
+  async cloneProject(sourceId: string, input: { name: string; ownerId?: string | null; creator?: ClientIdentity }): Promise<{ project: ProjectSummary; skipped: string[] }> {
+    this.requireProject(sourceId);
+    const all = await this.readAll(sourceId);
+    const dirs = (await this.tree(sourceId)).filter((e) => e.type === "dir").map((e) => e.path);
+    const project = await this.createProject({ name: input.name, templateId: "blank", creator: input.creator, ownerId: input.ownerId });
+    const skipped: string[] = [];
+    try {
+      await this.withoutActivity(project.id, async () => {
+        for (const [path, text] of Object.entries(all.files)) await this.writeText(project.id, path, text, input.creator);
+        if (!(project.mainFile in all.files)) await this.remove(project.id, project.mainFile, input.creator); // the blank template's main.typ
+        for (const d of dirs) await this.createDir(project.id, d).catch(() => {});
+        const assets = Object.entries(all.assets);
+        for (let i = 0; i < assets.length; i += 4) {
+          await Promise.all(assets.slice(i, i + 4).map(async ([path, meta]) => {
+            const bytes = await this.getAssetBytes(sourceId, path);
+            if (!bytes) { skipped.push(path); return; }
+            await this.putAsset(project.id, path, bytes, meta.mime, input.creator);
+          }));
+        }
+      });
+      if (all.mainFile in all.files) await this.setMainFile(project.id, all.mainFile);
+    } catch (e) {
+      await this.deleteProject(project.id).catch(() => {});
+      throw e;
+    }
+    return { project: (await this.getProject(project.id))!, skipped };
   }
 
   async renameProject(id: string, name: string) {
@@ -345,12 +405,18 @@ export class ProjectStoreImpl implements ProjectStore {
     const created = this.write(projectId, actor, (l) => {
       const files = getFiles(l.doc);
       const existing = files.get(p);
-      if (existing instanceof Y.Text) { applyDiff(existing, content); return false; }
+      if (existing instanceof Y.Text) { this.guardText(projectId, utf8(content) - utf8(existing.toString()), false, actor); applyDiff(existing, content); return false; }
       this.assertFree(l, p);
+      this.guardText(projectId, utf8(content), true, actor);
       files.set(p, new Y.Text(content));
       return true;
     });
     if (created) this.recordActivity(projectId, { kind: "create", actor, path: p });
+  }
+
+  /** Quota / limit check before text grows or a text file is added (no-op without a guard: bare store, `none` mode). */
+  private guardText(projectId: string, growBytes: number, newFile: boolean, actor?: ClientIdentity | null) {
+    this.guard?.check({ kind: "text", projectId, growBytes, newFile }, actor);
   }
 
   private textPath(path: string): string {
@@ -377,6 +443,7 @@ export class ProjectStoreImpl implements ProjectStore {
         text = text.split(e.oldText).join(e.newText);
       });
       if (utf8(text) > MAX_TEXT_BYTES) throw new TooLargeError("Resulting file would exceed the text size limit");
+      this.guardText(projectId, utf8(text) - utf8(t.toString()), false, actor);
       applyDiff(t, text);
       return text;
     });
@@ -474,12 +541,13 @@ export class ProjectStoreImpl implements ProjectStore {
 
   // ----------------------------------------------------------------- assets
 
-  async putAsset(projectId: string, path: string, data: Uint8Array, mime?: string, actor?: ClientIdentity): Promise<AssetMeta> {
+  async putAsset(projectId: string, path: string, data: Uint8Array, mime?: string, actor?: ClientIdentity, opts?: { sha256?: string }): Promise<AssetMeta> {
     const p = normalizePath(path);
     if (isTextPath(p)) throw new ValidationError(`"${p}" has a text extension; write it as a text file instead of an asset`);
-    if (data.byteLength > MAX_ASSET_BYTES) throw new TooLargeError(`Assets are limited to ${MAX_ASSET_BYTES / 1024 / 1024} MiB`);
+    const maxUpload = this.guard?.maxUploadBytes() ?? MAX_ASSET_BYTES;
+    if (data.byteLength > maxUpload) throw new TooLargeError(`Assets are limited to ${Math.round(maxUpload / 1024 / 1024)} MiB`);
     if (!this.repo.exists(projectId)) throw new NotFoundError(`Project ${projectId} not found`);
-    const hash = new Bun.CryptoHasher("sha256").update(data).digest("hex");
+    const hash = opts?.sha256 ?? new Bun.CryptoHasher("sha256").update(data).digest("hex");
     const generic = !mime || mime === "application/octet-stream" || mime === "application/x-www-form-urlencoded"; // curl/fetch defaults
     const type = !generic && /^[\w.+-]+\/[\w.+-]+$/.test(mime) ? mime : guessMime(p);
     const meta: AssetMeta = { hash, size: data.byteLength, mime: type, updatedAt: Date.now() };
@@ -487,6 +555,7 @@ export class ProjectStoreImpl implements ProjectStore {
       // pre-check so we do not upload for a doomed request
       const existing = getAssets(l.doc).get(p);
       if (!existing) this.assertFree(l, p);
+      this.guard?.check({ kind: "asset", projectId, bytes: existing?.hash === hash ? 0 : data.byteLength, newFile: !existing }, actor);
       await this.blobs.put(blobKey(projectId, hash), data, type); // S3 first, then publish via the Y.Map
       this.blobIndex.get(projectId)?.keys?.add(hash);
       this.workspaces.noteUploaded(projectId, hash);
@@ -545,6 +614,7 @@ export class ProjectStoreImpl implements ProjectStore {
   }
 
   async createVersion(projectId: string, input: { label?: string; kind?: VersionSummary["kind"]; author?: ClientIdentity }) {
+    if (!input.kind || input.kind === "manual") this.guard?.check({ kind: "version", projectId }, input.author); // import / system snapshots are never refused
     const v = this.with(projectId, (l) => this.versions.insert(projectId, { kind: input.kind ?? "manual", label: input.label?.slice(0, 200), author: input.author, snapshot: this.snapshot(l) }));
     if (v.kind === "import") this.activity.record({ projectId, kind: "import", actor: input.author ?? null, versionId: v.id, detail: v.label ?? "imported files" });
     else if (v.kind === "manual" || v.kind === "agent") this.activity.record({ projectId, kind: "version", actor: input.author ?? null, versionId: v.id, detail: v.label ? `saved version “${v.label}”` : "saved a version" });
@@ -561,6 +631,69 @@ export class ProjectStoreImpl implements ProjectStore {
       this.docs.transact(l, "restore", author, () => this.applySnapshot(l, v));
     }));
     this.activity.record({ projectId, kind: "restore", actor: author ?? null, versionId: v.id, detail: `restored ${v.kind === "agent" ? `the state before ${v.author?.name ?? "an agent"} edited` : `version “${when}”`}` });
+  }
+
+  /**
+   * Delete one stored version (owner/admin). Refused: an agent-session baseline younger than 7 days (the "undo what the agent did" feature
+   * needs it) and any version younger than a minute (it is probably the restore point of what the user just did). Blobs that only this
+   * version kept alive are deleted from S3 right away (the hourly GC grace period is for in-flight uploads, which cannot be involved here:
+   * every candidate is checked against the live document and the remaining versions) and the project's usage is recomputed.
+   */
+  async deleteVersion(projectId: string, versionId: string, now = Date.now()): Promise<{ freedBytes: number; blobsRemoved: number }> {
+    this.requireProject(projectId);
+    const v = this.versions.get(projectId, versionId);
+    if (!v) throw new NotFoundError(`Version ${versionId} not found`);
+    const why = this.versionProtection(v, now);
+    if (why) throw new ConflictError(why);
+    return this.dropVersions(projectId, [versionId], now);
+  }
+
+  private versionProtection(v: { kind: VersionSummary["kind"]; createdAt: number }, now: number): string | null {
+    if (now - v.createdAt < VERSION_MIN_AGE_MS) return "This version was just created; it can be deleted after a minute.";
+    if (v.kind === "agent" && now - v.createdAt < AGENT_BASELINE_PROTECT_MS) return "This is the starting point of a recent agent session (kept for 7 days so its changes can be undone).";
+    return null;
+  }
+
+  /**
+   * Delete the versions older than `olderThanDays` except the newest `keepLast` (of all). Protected versions (see `deleteVersion`) are skipped.
+   * `dryRun` only reports. Returns how many were (or would be) removed and the bytes the project's usage dropped by.
+   */
+  async pruneVersions(projectId: string, o: { keepLast: number; olderThanDays: number; dryRun?: boolean }, now = Date.now()): Promise<{ removed: number; kept: number; skipped: number; freedBytes: number; blobsRemoved: number; dryRun: boolean }> {
+    this.requireProject(projectId);
+    const all = this.versions.list(projectId); // newest first
+    const cutoff = now - o.olderThanDays * 86_400_000;
+    const drop: string[] = [];
+    let skipped = 0;
+    all.forEach((v, i) => {
+      if (i < o.keepLast || v.createdAt >= cutoff) return;
+      if (this.versionProtection(v, now)) { skipped++; return; }
+      drop.push(v.id);
+    });
+    if (o.dryRun || !drop.length) return { removed: drop.length, kept: all.length - drop.length, skipped, freedBytes: 0, blobsRemoved: 0, dryRun: !!o.dryRun };
+    const r = await this.dropVersions(projectId, drop, now);
+    return { removed: drop.length, kept: all.length - drop.length, skipped, ...r, dryRun: false };
+  }
+
+  private async dropVersions(projectId: string, ids: string[], now: number) {
+    const usageBefore = this.usage?.ensure(projectId).totalBytes ?? 0;
+    const candidates = new Set<string>();
+    for (const id of ids) for (const a of Object.values(this.versions.get(projectId, id)?.assets ?? {})) candidates.add(a.hash);
+    this.versions.removeMany(projectId, ids); // fires the usage recompute
+    this.agentChanges.prune(projectId);
+    const keep = this.versions.referencedHashes(projectId);
+    for (const h of this.agentChanges.referencedHashes(projectId)) keep.add(h);
+    this.with(projectId, (l) => { for (const m of getAssets(l.doc).values()) keep.add(m.hash); });
+    const orphaned = [...candidates].filter((h) => !keep.has(h)).map((h) => blobKey(projectId, h));
+    let blobsRemoved = 0;
+    for (let i = 0; i < orphaned.length; i += 100) {
+      const batch = orphaned.slice(i, i + 100);
+      try { await this.blobs.delete(batch); blobsRemoved += batch.length; } catch (e) { log.warn("version blob delete failed", { project: projectId, error: e }); }
+    }
+    if (blobsRemoved) this.blobIndex.delete(projectId);
+    this.usage?.recompute(projectId); // (also repairs the cached version asset sizes)
+    const usageAfter = this.usage?.get(projectId)?.totalBytes ?? 0;
+    void now;
+    return { freedBytes: Math.max(0, usageBefore - usageAfter), blobsRemoved };
   }
 
   /** Make the live doc equal to `s` in the current transaction (text via minimal diffs, to keep cursors). */
@@ -693,6 +826,36 @@ export class ProjectStoreImpl implements ProjectStore {
     });
   }
 
+  /** Replace the text of one message of a thread (sets `editedAt`). Authorization (own message only) is the caller's job. */
+  async editThreadMessage(projectId: string, threadId: string, messageId: string, text: string, actor: ClientIdentity): Promise<ThreadInfo> {
+    const body = this.commentText(text, true)!;
+    return this.with(projectId, (l) => {
+      const m = this.thread(l, threadId);
+      if (!this.docs.transact(l, "server", actor, () => editThreadMessageIn(l.doc, threadId, messageId, body))) throw new NotFoundError(`Message ${messageId} not found`);
+      return this.threadInfo(l, readThread(threadId, m));
+    });
+  }
+
+  /** Remove one reply of a thread (never the root message: delete the thread instead). */
+  async deleteThreadMessage(projectId: string, threadId: string, messageId: string, actor: ClientIdentity): Promise<ThreadInfo> {
+    return this.with(projectId, (l) => {
+      const m = this.thread(l, threadId);
+      const msgs = m.get("messages") as Y.Array<{ id: string }> | undefined;
+      const i = msgs?.toArray().findIndex((x) => x.id === messageId) ?? -1;
+      if (!msgs || i < 0) throw new NotFoundError(`Message ${messageId} not found`);
+      this.docs.transact(l, "server", actor, () => msgs.delete(i, 1));
+      return this.threadInfo(l, readThread(threadId, m));
+    });
+  }
+
+  /** Remove a whole thread with its messages. */
+  async deleteThread(projectId: string, threadId: string, actor: ClientIdentity): Promise<void> {
+    this.with(projectId, (l) => {
+      this.thread(l, threadId);
+      this.docs.transact(l, "server", actor, () => deleteThreadIn(l.doc, threadId));
+    });
+  }
+
   async resolveThread(projectId: string, threadId: string, resolved: boolean, actor: ClientIdentity): Promise<ThreadInfo> {
     return this.with(projectId, (l) => {
       const m = this.thread(l, threadId);
@@ -790,6 +953,7 @@ export class ProjectStoreImpl implements ProjectStore {
         endLine = startLine + body.split("\n").length - 1;
       }
       this.sizeCheck(next);
+      this.guardText(l.id, utf8(next) - utf8(cur), false, actor);
       applyDiff(t, next);
       return { path: p, startLine, endLine, lineCount: next.split("\n").length };
     });
@@ -810,6 +974,7 @@ export class ProjectStoreImpl implements ProjectStore {
         body = ins.body;
       }
       this.sizeCheck(cur + insert);
+      this.guardText(l.id, utf8(insert), false, actor);
       t.insert(offset, insert);
       const next = t.toString();
       const startLine = lineAt(next, at);
@@ -859,6 +1024,7 @@ export class ProjectStoreImpl implements ProjectStore {
       const afterRemoval = same ? srcText.slice(0, rem.from) + srcText.slice(rem.to) : tgtText;
       const plan = lineInsertion(afterRemoval, ins, blockText, input.separate ?? false);
       this.sizeCheck(afterRemoval.slice(0, ins) + plan.insert + afterRemoval.slice(ins));
+      this.guardText(l.id, 0, created, actor); // a move keeps the size; a new target file counts against the file limit
 
       src.delete(rem.from, rem.to - rem.from);
       if (created) { tgt = new Y.Text(); files.set(toPath, tgt); }

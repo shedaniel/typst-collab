@@ -9,7 +9,16 @@
     "dev:server": "bun run --cwd apps/server dev",
     "dev:web": "bun run --cwd apps/web dev",
     "build": "bun run --cwd apps/web build",
+    "admin": "bun run --cwd apps/server admin",
     "typecheck": "bun run --filter '@typst-collab/*' typecheck",
-    "test": "bun run --filter '@typst-collab/*' test"
+    "test": "bun run --filter '@typst-collab/*' test",
+    "e2e:install": "bun install --cwd e2e && bun run --cwd e2e install:browsers",
+    "e2e": "bun run --cwd e2e test",
+    "e2e:smoke": "bun run --cwd e2e smoke",
+    "e2e:none": "bun run --cwd e2e none",
+    "e2e:accounts": "bun run --cwd e2e accounts",
+    "e2e:ui": "bun run --cwd e2e ui",
+    "e2e:report": "bun run --cwd e2e report",
+    "e2e:typecheck": "bun run --cwd e2e typecheck"
   }
 }

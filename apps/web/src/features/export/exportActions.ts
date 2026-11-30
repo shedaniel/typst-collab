@@ -1,5 +1,7 @@
+import { checkAuthResponse } from "~/lib/api";
 import type { Diagnostic } from "@typst-collab/shared";
-import { exportUrl, ApiError } from "~/lib/api";
+import { exportUrl, ApiError, reportLimit } from "~/lib/api";
+import { isQuotaCode, isRateCode, limitMessage } from "~/lib/limits";
 import { downloadBlob, downloadUrl } from "~/lib/download";
 import { toast } from "~/lib/toasts";
 import { previewHandle, usePreview } from "~/features/preview/store";
@@ -17,13 +19,18 @@ export const exportFileName = (project: string, ext: string, suffix?: string) =>
 /** Human message for a failed export: the server's `{error:{message}}`, or the first compile error of a 422. */
 export async function exportError(res: Response): Promise<ApiError> {
   let message = `The server answered ${res.status}.`;
+  let code = "export_failed"; let details: unknown;
   try {
-    const body = (await res.json()) as { error?: { message?: string }; diagnostics?: Diagnostic[] };
+    const body = (await res.json()) as { error?: { message?: string; code?: string; details?: unknown }; diagnostics?: Diagnostic[] };
     const firstErr = body.diagnostics?.find((d) => d.severity === "error");
-    if (body.error?.message) message = body.error.message;
+    if (body.error?.message) { message = body.error.message; if (body.error.code && (isQuotaCode(body.error.code) || isRateCode(body.error.code))) { code = body.error.code; details = body.error.details; } }
     else if (firstErr) message = `${firstErr.file ? `${firstErr.file}:${firstErr.line}: ` : ""}${firstErr.message}`;
   } catch { /* not JSON */ }
-  return new ApiError(res.status, "export_failed", message);
+  const retry = Number(res.headers.get("retry-after"));
+  if (retry > 0) details = { ...(details && typeof details === "object" ? details : {}), retryAfterSec: retry };
+  const err = new ApiError(res.status, code, limitMessage(code, details) ?? message, details);
+  reportLimit(err);
+  return err;
 }
 
 /** GET/POST an export and return its bytes; throws ApiError with the server's message, or an AbortError. */
@@ -35,7 +42,7 @@ export async function fetchExport(url: string, signal?: AbortSignal, init: Reque
     if (e instanceof DOMException && e.name === "AbortError") throw e;
     throw new ApiError(0, "network", "Cannot reach the server. Check your connection and try again.");
   }
-  if (!res.ok) throw await exportError(res);
+  if (!res.ok) { await checkAuthResponse(res); throw await exportError(res); }
   return res.blob();
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
-import { History, Bot, PanelLeft, Eye, Pencil } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+import { History, Bot, PanelLeft, Eye, Pencil, Share2, Copy } from "lucide-react";
 import type { ProjectSummary } from "@typst-collab/shared";
 import { getMeta } from "@typst-collab/shared";
 import { LogoMark } from "~/app/Logo";
@@ -9,11 +9,17 @@ import { IdentityMenu } from "~/app/IdentityMenu";
 import { Tip } from "~/ui/Tooltip";
 import { api, errorMessage } from "~/lib/api";
 import { toast } from "~/lib/toasts";
+import { useAuth } from "~/lib/auth";
+import { ShareDialog } from "~/features/auth/ShareDialog";
+import { authApi } from "~/features/auth/authApi";
+import { GuestBadge } from "~/features/auth/GuestMenu";
 import type { CollabSession } from "~/features/collab/session";
 import { useCollaborators } from "~/features/collab/hooks";
 import { PresenceStack } from "~/features/presence/PresenceStack";
 import { useWorkspace } from "./store";
 import { ConnectionPill } from "./ConnectionPill";
+import { ProjectAdminChip, ReadOnlyChip } from "~/features/auth/WorkspaceAccess";
+import { noteReadOnly, useAccess, useCan } from "~/features/auth/access";
 import { ExportMenu } from "~/features/export/ExportMenu";
 import { SettingsPopover } from "./SettingsPopover";
 import { ActivityButton } from "~/features/activity/ActivityButton";
@@ -32,7 +38,21 @@ interface Props {
 
 export function TopBar({ project, session, narrow, pane, onPane, onProjectRenamed, sidebarOpen, onSidebar }: Props) {
   const people = useCollaborators(session);
-  const { setVersionsOpen, setConnectOpen } = useWorkspace();
+  const { setVersionsOpen, setConnectOpen, shareOpen, setShareOpen } = useWorkspace();
+  const accounts = useAuth((s) => s.mode === "accounts");
+  const guest = useAuth((s) => s.guest);
+  const { canManage } = useCan();
+  const canClone = useAccess((a) => a.canClone);
+  const navigate = useNavigate();
+  const [copying, setCopying] = useState(false);
+  const copyProject = async () => {
+    setCopying(true);
+    try { const p = await authApi.clone(project.id); toast.success(`Copied to your account as “${p.name}”`, p.skipped?.length ? `${p.skipped.length} missing asset${p.skipped.length === 1 ? "" : "s"} were skipped.` : undefined); navigate(`/p/${p.id}`); }
+    catch (e) { toast.error("Couldn’t copy the project", errorMessage(e)); }
+    finally { setCopying(false); }
+  };
+  const guestExport = useAuth((s) => s.config?.guestExport);
+  const exportAllowed = !guest || guestExport !== false;
 
   return (
     <header className="topbar">
@@ -42,7 +62,7 @@ export function TopBar({ project, session, narrow, pane, onPane, onProjectRename
             <PanelLeft size={17} />
           </button>
         </Tip>
-        <Tip label="All projects"><Link to="/" className="topbar__logo" aria-label="All projects"><LogoMark size={24} /></Link></Tip>
+        {guest ? <span className="topbar__logo" aria-hidden="true"><LogoMark size={24} /></span> : <Tip label="All projects"><Link to="/" className="topbar__logo" aria-label="All projects"><LogoMark size={24} /></Link></Tip>}
         <ProjectName session={session} project={project} onRenamed={onProjectRenamed} />
       </div>
 
@@ -56,16 +76,22 @@ export function TopBar({ project, session, narrow, pane, onPane, onProjectRename
       <div className="topbar__right">
         <ReviewChip session={session} />
         <PresenceStack people={people} />
+        <ProjectAdminChip />
+        <ReadOnlyChip />
+        <GuestBadge />
         <ConnectionPill session={session} />
         <span className="topbar__sep" />
-        <Tip label="Version history"><button type="button" className="btn btn--ghost btn--sm" aria-label="Version history" onClick={() => setVersionsOpen(true)}><History size={15} /><span className="topbar__btn-label">Versions</span></button></Tip>
+        <Tip label="Version history"><button type="button" className="btn btn--ghost btn--sm" aria-label="Versions: version history" onClick={() => setVersionsOpen(true)}><History size={15} /><span className="topbar__btn-label">Versions</span></button></Tip>
         <ActivityButton />
-        <Tip label="Connect an AI agent over MCP"><button type="button" className="btn btn--ghost btn--sm" aria-label="Connect an AI agent" onClick={() => setConnectOpen(true)}><Bot size={15} /><span className="topbar__btn-label">Agents</span></button></Tip>
-        <ExportMenu projectId={project.id} projectName={project.name} />
+        {!guest && <Tip label="Connect an AI agent over MCP"><button type="button" className="btn btn--ghost btn--sm" aria-label="Agents: connect an AI agent" onClick={() => setConnectOpen(true)}><Bot size={15} /><span className="topbar__btn-label">Agents</span></button></Tip>}
+        {accounts && canClone && !canManage && !guest && <Tip label="Copy to my account" desc="Files and assets, without the history"><button type="button" className="btn btn--ghost btn--sm" aria-label="Copy to my account" disabled={copying} onClick={() => void copyProject()}><Copy size={15} /><span className="topbar__btn-label">{copying ? "Copying…" : "Copy"}</span></button></Tip>}
+        {accounts && canManage && !guest && <Tip label="Share this project" desc="People and links"><button type="button" className="btn btn--sm" aria-label="Share" onClick={() => setShareOpen(true)}><Share2 size={14} /><span className="topbar__btn-label">Share</span></button></Tip>}
+        {exportAllowed && <ExportMenu projectId={project.id} projectName={project.name} />}
         <SettingsPopover />
         <ThemeMenu />
         <IdentityMenu takenNames={people.filter((p) => !p.isSelf).map((p) => p.user.name)} />
       </div>
+      {accounts && canManage && !guest && <ShareDialog open={shareOpen} onClose={() => setShareOpen(false)} projectId={project.id} projectName={project.name} />}
     </header>
   );
 }
@@ -110,7 +136,7 @@ function ProjectName({ session, project, onRenamed }: { session: CollabSession; 
   }
   return (
     <Tip label="Rename project">
-      <button type="button" className="topbar__name" onClick={() => { cancelled.current = false; setDraft(name); setEditing(true); }}>{name}</button>
+      <button type="button" className="topbar__name" onClick={() => { if (!useAccess.getState().canManage) { noteReadOnly("rename the project"); return; } cancelled.current = false; setDraft(name); setEditing(true); }}>{name}</button>
     </Tip>
   );
 }

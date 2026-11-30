@@ -153,12 +153,16 @@ describe.skipIf(!haveTypst)("compile service (real typst)", () => {
   test("requests arriving during a run get a fresh run that sees the latest content", async () => {
     // typst that lingers after it has read its input, so the first run is still in flight when the second request arrives
     const slow = join(dataDir, "slow-typst.sh");
-    await Bun.write(slow, `#!/bin/sh\n"${config.typstBin}" "$@"; code=$?; sleep 1; exit $code\n`);
+    const done = join(dataDir, "slow-typst.done");
+    rmSync(done, { force: true });
+    await Bun.write(slow, `#!/bin/sh\n"${config.typstBin}" "$@"; code=$?; touch "${done}"; sleep 1; exit $code\n`);
     chmodSync(slow, 0o755);
     const slowCompile = createCompileService({ config: { ...config, typstBin: slow }, store });
     await store.writeText(id, "main.typ", "one\n");
     const a = slowCompile.check(id);
-    await Bun.sleep(500);
+    // wait until the first run has really read its input (a fixed sleep fails on a CPU-starved machine where typst starts late)
+    for (let i = 0; i < 1500 && !existsSync(done); i++) await Bun.sleep(10);
+    expect(existsSync(done)).toBe(true);
     await store.writeText(id, "main.typ", '#panic("two")\n');
     const [first, second] = await Promise.all([a, slowCompile.check(id), slowCompile.check(id)]);
     expect(first.ok).toBe(true);

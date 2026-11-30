@@ -23,7 +23,7 @@ export function registerChangeTools(server: McpServer, deps: McpDeps): void {
   const project = z.string().describe(PROJECT_ARG);
 
   async function mySession(projectId: string): Promise<AgentSessionSummary | null> {
-    return (await store.listAgentSessions(projectId)).find((s) => s.actor.name === deps.actor.name) ?? null;
+    return (await store.listAgentSessions(projectId)).find((s) => (s.actor.authorId ?? s.actor.name) === (deps.actor.authorId ?? deps.actor.name)) ?? null;
   }
 
   defineTool(server, "list_my_changes", {

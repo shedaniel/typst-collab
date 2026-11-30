@@ -1,6 +1,7 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { CiteLookupResult } from "@typst-collab/shared";
+import { authOf } from "../auth";
 import type { Mount, ProjectStore } from "../context";
 import { AppError, NotFoundError, UpstreamError } from "../core/errors";
 import { log } from "../core/log";
@@ -131,7 +132,10 @@ export const mount: Mount = (app, ctx) => {
     const q = c.req.query("q") ?? "";
     const taken = (c.req.query("keys") ?? "").split(",").map((k) => k.trim()).filter(Boolean);
     const project = c.req.query("project");
-    if (project) taken.push(...(await projectKeys(ctx.store, project)));
+    if (project) {
+      authOf(ctx).require(c.get("principal"), "project:read", project); // the project's .bib keys are project data
+      taken.push(...(await projectKeys(ctx.store, project)));
+    }
     return c.json(await service.lookup(q, taken), 200, { "cache-control": "private, max-age=300" });
   });
 };

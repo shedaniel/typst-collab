@@ -25,8 +25,13 @@ export function deepMerge(base: Json, over: Json): Json {
  * Settings for tinymist: server defaults < client choices < non-negotiable server settings (the workspace
  * root/fonts of the leased directory, no background PDF export which would only burn CPU, compile status).
  */
-export function tinymistSettings(workspaceDir: string, fromClient: unknown, fontDir?: string | null): Json {
-  const client = isObject(fromClient) ? fromClient : {};
+/** Client settings accepted when the server is confined (accounts mode): formatting/completion/lint preferences only. */
+const CLIENT_SETTING_KEYS = ["formatterMode", "formatterPrintWidth", "formatterIndentSize", "formatterProseWrap", "semanticTokens", "completion", "lint"];
+
+export function tinymistSettings(workspaceDir: string, fromClient: unknown, fontDir?: string | null, confine = false): Json {
+  let client = isObject(fromClient) ? fromClient : {};
+  // `typstExtraArgs` (--root /), extra font/package paths, output paths ... would let a client reach beyond its project directory
+  if (confine) client = Object.fromEntries(Object.entries(client).filter(([k]) => CLIENT_SETTING_KEYS.includes(k)));
   return deepMerge(deepMerge(DEFAULTS, client), {
     // The bridge waits for the first `tinymist/compileStatus` after pinning the main file (see bridge.ts).
     compileStatus: "enable",

@@ -1,15 +1,27 @@
-import { useEffect, useRef, useState } from "react";
-import { Dices, Globe, Pencil } from "lucide-react";
+import { useRef, useState } from "react";
+import { Dices, Globe } from "lucide-react";
 import { AVATAR_ICONS, IDENTITY_COLORS } from "@typst-collab/shared";
 import { Avatar } from "~/ui/Avatar";
 import { Popover } from "~/ui/Popover";
 import { Tip } from "~/ui/Tooltip";
-import { NAME_MAX, useIdentity } from "~/lib/identity";
+import { useIdentity } from "~/lib/identity";
+import { NameField } from "~/ui/NameField";
+import { AccountMenu } from "~/features/auth/AccountMenu";
+import { GuestMenu } from "~/features/auth/GuestMenu";
+import { useAuth } from "~/lib/auth";
 import { formatIp } from "~/lib/ip";
 import { AGENT_ICON } from "@typst-collab/shared";
 
 /** Profile popover: rename, re-roll icon/colour, and shows the IP collaborators see. */
-export function IdentityMenu({ size = 28, takenNames = [] }: { size?: number; takenNames?: string[] }) {
+/** Local random identity (`none` mode) or the account menu (accounts mode). */
+export function IdentityMenu(props: { size?: number; takenNames?: string[] }) {
+  const signedIn = useAuth((s) => s.mode === "accounts" && !!s.me);
+  const guest = useAuth((s) => s.mode === "accounts" && !!s.guest);
+  if (guest) return <GuestMenu {...props} />;
+  return signedIn ? <AccountMenu size={props.size} /> : <LocalIdentityMenu {...props} />;
+}
+
+function LocalIdentityMenu({ size = 28, takenNames = [] }: { size?: number; takenNames?: string[] }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const { identity, setName, setIcon, setColor, reroll } = useIdentity();
@@ -61,67 +73,4 @@ export function IdentityMenu({ size = 28, takenNames = [] }: { size?: number; ta
   );
 }
 
-/** Commit this long after typing stops. */
-const COMMIT_DELAY_MS = 600;
-
-/**
- * The display-name field. It keeps a local draft and never remounts: the name is committed on Enter, blur, and shortly
- * after typing stops (not while an IME is composing), never per keystroke. Validation happens on commit: 1 to 32
- * characters, trimmed, and a hint (not a re-roll) when someone in the project already has that name.
- */
-export function NameField({ name, taken, onCommit }: { name: string; taken: string[]; onCommit(name: string): void }) {
-  const input = useRef<HTMLInputElement>(null);
-  const [draft, setDraft] = useState(name);
-  const [conflict, setConflict] = useState<string | null>(null);
-  const draftRef = useRef(draft);
-  const composing = useRef(false);
-  const timer = useRef(0);
-  const latest = useRef({ name, taken, onCommit });
-  latest.current = { name, taken, onCommit };
-  const dirty = draft !== name || conflict != null;
-
-  const setBoth = (v: string) => { draftRef.current = v; setDraft(v); };
-  const commit = (force = false) => {
-    window.clearTimeout(timer.current);
-    const { name: cur, taken: others, onCommit: apply } = latest.current;
-    const value = draftRef.current.trim().slice(0, NAME_MAX);
-    if (!value || value === cur) { setConflict(null); setBoth(cur); return; }
-    if (!force && others.some((n) => n.trim().toLowerCase() === value.toLowerCase())) { setConflict(value); return; }
-    setConflict(null);
-    apply(value);
-    setBoth(value);
-  };
-  const cancel = () => { window.clearTimeout(timer.current); setConflict(null); setBoth(latest.current.name); };
-  const schedule = () => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => commit(), COMMIT_DELAY_MS); };
-
-  // a name changed from elsewhere (randomize, another tab) shows up, unless the user is in the middle of editing
-  useEffect(() => { if (document.activeElement !== input.current) { setConflict(null); setBoth(name); } }, [name]);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
-
-  return (
-    <>
-      <label className="identity-pop__name">
-        <Pencil size={13} aria-hidden="true" />
-        <input
-          ref={input} className="identity-pop__input" value={draft} maxLength={NAME_MAX} aria-label="Display name" spellCheck={false}
-          aria-invalid={conflict != null} data-escape-own={dirty ? "" : undefined}
-          onChange={(e) => { setBoth(e.target.value); setConflict(null); if (!composing.current) schedule(); }}
-          onCompositionStart={() => { composing.current = true; window.clearTimeout(timer.current); }}
-          onCompositionEnd={(e) => { composing.current = false; setBoth((e.target as HTMLInputElement).value); schedule(); }}
-          onBlur={() => commit()}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
-            if (e.key === "Enter") { e.preventDefault(); commit(); }
-            else if (e.key === "Escape" && dirty) { e.preventDefault(); cancel(); }
-          }}
-        />
-      </label>
-      {conflict && (
-        <div className="identity-pop__hint" role="status">
-          Someone in this project is already called “{conflict}”.{" "}
-          <button type="button" className="linkish" onClick={() => commit(true)}>Keep anyway</button>
-        </div>
-      )}
-    </>
-  );
-}
+export { NameField };

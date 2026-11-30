@@ -42,9 +42,9 @@ const cache = new Map<string, Promise<ExportCapabilities>>();
 export function exportCapabilities(bin: string): Promise<ExportCapabilities> {
   let c = cache.get(bin);
   if (!c) {
-    c = exec(bin, ["compile", "--help"], { cwd: tmpdir(), timeoutMs: 5000, maxBytes: 256 * 1024 }).then(
-      (r) => (r.code === 0 ? parseCompileHelp(r.stdout.toString("utf8")) : NONE),
-      () => NONE,
+    c = exec(bin, ["compile", "--help"], { cwd: tmpdir(), timeoutMs: 20_000, maxBytes: 256 * 1024 }).then(
+      (r) => { if (r.code === 0) return parseCompileHelp(r.stdout.toString("utf8")); cache.delete(bin); return NONE; }, // a failed probe (e.g. starved machine) is retried next time
+      () => { cache.delete(bin); return NONE; },
     );
     cache.set(bin, c);
   }

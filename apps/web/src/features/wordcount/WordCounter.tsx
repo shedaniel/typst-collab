@@ -6,7 +6,7 @@ import { useUi } from "~/lib/uiStore";
 import { useSession } from "~/features/collab/hooks";
 import { useWorkspace } from "~/features/workspace/store";
 import { useEditorStatus } from "~/features/editor/status";
-import { globToRegExp, isExcluded } from "./count";
+import { isExcluded, MAX_GLOB_LENGTH, MAX_GLOBS, validGlob } from "./count";
 import { setExclusions, totals, useWordCount } from "./model";
 import { Tip } from "~/ui/Tooltip";
 import { AuthorShares, FileSplit, shareSummary, useAuthorShares } from "./AuthorShares";
@@ -35,7 +35,7 @@ export function WordCounter() {
     <>
       <span className="wc-wrap" onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)} onFocus={() => setHover(true)} onBlur={() => setHover(false)}>
         <Tip label="Word count" desc={summary || "Click for the breakdown"} side="top">
-          <button ref={ref} type="button" className="sb-btn wc-btn tnum" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)} aria-label={`Word count: ${here ?? 0} in this file, ${total.words} in the project${summary ? `. ${summary}` : ""}`}>
+          <button ref={ref} type="button" className="sb-btn wc-btn tnum" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)} aria-label={`${selWords > 0 ? `${fmt(selWords)} selected · ` : ""}${fmt(here ?? 0)} ${here === 1 ? "word" : "words"} · ${fmt(total.words)} total. Word count: ${here ?? 0} in this file, ${total.words} in the project${summary ? `. ${summary}` : ""}`}>
             {selWords > 0 && <span className="wc-sel">{fmt(selWords)} selected ·</span>}
             <span>{fmt(here ?? 0)} {here === 1 ? "word" : "words"}</span>
             <span className="wc-total"> · {fmt(total.words)} total</span>
@@ -59,6 +59,7 @@ function WordCountPanel() {
   const ui = useUi();
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "words", dir: -1 });
   const [pattern, setPattern] = useState("");
+  const [patternError, setPatternError] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const { total, included } = useMemo(() => totals(perFile, exclude), [perFile, exclude]);
@@ -71,7 +72,7 @@ function WordCountPanel() {
 
   const exactIdx = (p: string) => exclude.indexOf(p);
   const toggle = (p: string) => setExclusions(session, exactIdx(p) >= 0 ? exclude.filter((x) => x !== p) : [...exclude, p]);
-  const addPattern = (e: React.FormEvent) => { e.preventDefault(); const v = pattern.trim(); if (!v) return; try { globToRegExp(v); } catch { return; } setExclusions(session, [...exclude, v]); setPattern(""); };
+  const addPattern = (e: React.FormEvent) => { e.preventDefault(); const v = pattern.trim(); if (!v) return; if (!validGlob(v) || exclude.length >= MAX_GLOBS) { setPatternError(exclude.length >= MAX_GLOBS ? `At most ${MAX_GLOBS} patterns.` : `Patterns are at most ${MAX_GLOB_LENGTH} characters.`); return; } setPatternError(null); setExclusions(session, [...exclude, v]); setPattern(""); };
   const head = (key: SortKey, label: string) => (
     <button type="button" className="wc-th" onClick={() => setSort((s) => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : key === "words" ? -1 : 1 }))} aria-sort={sort.key === key ? (sort.dir === 1 ? "ascending" : "descending") : "none"}>
       {label}{sort.key === key && (sort.dir === 1 ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
@@ -119,9 +120,10 @@ function WordCountPanel() {
       <form className="wc__patterns" onSubmit={addPattern}>
         <label className="field__label" htmlFor="wc-pattern">Exclude by pattern</label>
         <div className="wc__pattern-row">
-          <input id="wc-pattern" className="input" value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="appendix/**   *.bib" spellCheck={false} />
+          <input id="wc-pattern" className="input" value={pattern} onChange={(e) => { setPattern(e.target.value); setPatternError(null); }} placeholder="appendix/**   *.bib" maxLength={MAX_GLOB_LENGTH} aria-invalid={!!patternError} spellCheck={false} />
           <button type="submit" className="btn btn--sm" disabled={!pattern.trim()}>Add</button>
         </div>
+        {patternError && <p className="field__error" role="alert">{patternError}</p>}
         {exclude.length > 0 && (
           <ul className="wc__chips">
             {exclude.map((p) => <li key={p} className="wc__chip"><code>{p}</code><button type="button" aria-label={`Remove ${p}`} onClick={() => setExclusions(session, exclude.filter((x) => x !== p))}><X size={11} /></button></li>)}

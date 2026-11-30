@@ -1,0 +1,13 @@
+# Used ONLY by the `docker` job of .github/workflows/ci.yml together with `-f docker-compose.yml` (never the override file):
+#   docker compose -p <throwaway-name> -f docker-compose.yml -f .github/compose.ci.yml up -d --no-build
+# It makes the stack self-contained for CI: the image that buildx just built (no second build), and an EPHEMERAL loopback host port
+# for the app so nothing can clash with anything else on the machine (find it with `docker compose ... port app 3000`).
+services:
+  app:
+    image: typst-collab:ci-e2e
+    pull_policy: never
+    restart: "no"
+    ports:
+      - "127.0.0.1::3000"
+  minio:
+    restart: "no"

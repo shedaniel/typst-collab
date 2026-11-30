@@ -108,19 +108,66 @@ export function countSource(text: string, path: string, opts: CountOptions): Cou
   return total;
 }
 
-// Glob (appendix/<any depth>, *.bib, chapters/<one level>/draft.typ) to RegExp. A pattern without wildcards matches that exact path or folder.
-export function globToRegExp(glob: string): RegExp {
-  const g = glob.trim().replace(/^\/+/, "");
-  if (!/[*?]/.test(g)) return new RegExp(`^${g.replace(/[.+^${}()|[\]\\]/g, "\\$&")}(/.*)?$`);
-  let re = "";
-  for (let i = 0; i < g.length; i++) {
-    const c = g[i]!;
-    if (c === "*") { if (g[i + 1] === "*") { re += ".*"; i++; if (g[i + 1] === "/") i++; } else re += "[^/]*"; }
-    else if (c === "?") re += "[^/]";
-    else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-  }
-  // a bare `*.bib` should also match inside folders, like .gitignore
-  return new RegExp(`^${g.includes("/") ? "" : "(?:.*/)?"}${re}$`);
+/* ------------------------------------------------------------------------------------------ exclusion globs
+ * The glob list lives in the shared document: anyone who can edit may write anything into it, and every collaborator's tab evaluates it.
+ * So there is no regular expression anywhere here: matching is linear (two pointers, no backtracking blow-up), and the list and each
+ * pattern are capped, so a hostile value costs a few thousand steps at most.
+ */
+
+export const MAX_GLOB_LENGTH = 200;
+export const MAX_GLOBS = 50;
+
+/** A pattern the word counter accepts: a non-empty path-like string of reasonable length, without control characters. */
+export const validGlob = (g: unknown): g is string => typeof g === "string" && g.trim().length > 0 && g.length <= MAX_GLOB_LENGTH && !/[\u0000-\u001f\u007f]/.test(g);
+
+/** Whatever the document holds, as a harmless list: only valid patterns, no more than MAX_GLOBS, de-duplicated. */
+export function sanitizeGlobs(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  const out: string[] = [];
+  for (const g of list) { if (validGlob(g) && !out.includes(g)) out.push(g); if (out.length >= MAX_GLOBS) break; }
+  return out;
 }
 
-export const isExcluded = (path: string, patterns: string[]) => patterns.some((p) => { try { return globToRegExp(p).test(path); } catch { return false; } });
+/** One path segment against one pattern segment: `*` any run of characters, `?` one character. Iterative, O(pattern x segment) worst case with a single backtrack point. */
+function segmentMatch(p: string, s: string): boolean {
+  let pi = 0, si = 0, star = -1, mark = 0;
+  while (si < s.length) {
+    if (pi < p.length && (p[pi] === "?" || p[pi] === s[si])) { pi++; si++; }
+    else if (pi < p.length && p[pi] === "*") { star = pi++; mark = si; }
+    else if (star >= 0) { pi = star + 1; si = ++mark; }
+    else return false;
+  }
+  while (pi < p.length && p[pi] === "*") pi++;
+  return pi === p.length;
+}
+
+/** Pattern segments against path segments; a segment that is exactly `**` stands for any number of folders (including none). Same single-backtrack-point scheme, one level up. */
+function segmentsMatch(ps: string[], ss: string[]): boolean {
+  let pi = 0, si = 0, star = -1, mark = 0;
+  while (si < ss.length) {
+    if (pi < ps.length && ps[pi] !== "**" && segmentMatch(ps[pi]!, ss[si]!)) { pi++; si++; }
+    else if (pi < ps.length && ps[pi] === "**") { star = pi++; mark = si; }
+    else if (star >= 0) { pi = star + 1; si = ++mark; }
+    else return false;
+  }
+  while (pi < ps.length && ps[pi] === "**") pi++;
+  return pi === ps.length;
+}
+
+/**
+ * Does `path` match the glob? `*` stays inside a folder, `?` is one character, a whole segment `**` crosses folders (`appendix/**`,
+ * `chapters/*​/draft.typ`). A pattern without wildcards is that exact path or a folder (everything below it). A pattern without a slash
+ * (`*.bib`) also matches inside folders, like .gitignore. (A `**` that is not a whole segment behaves like `*`.)
+ */
+export function globMatch(glob: string, path: string): boolean {
+  if (!validGlob(glob)) return false;
+  const g = glob.trim().replace(/^\/+/, "").replace(/\/+$/, "");
+  if (!g) return false;
+  if (!/[*?]/.test(g)) return path === g || path.startsWith(`${g}/`);
+  const ps = g.split("/"), ss = path.split("/");
+  if (ps.length > 1) return segmentsMatch(ps, ss);
+  for (let i = 0; i < ss.length; i++) if (segmentsMatch(ps, ss.slice(i))) return true; // a bare pattern matches at any depth
+  return false;
+}
+
+export const isExcluded = (path: string, patterns: string[]) => sanitizeGlobs(patterns).some((p) => globMatch(p, path));

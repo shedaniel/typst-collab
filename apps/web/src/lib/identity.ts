@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { safeColor, safeIcon, safeName } from "./identitySafe";
 import { randomIdentity, AVATAR_ICONS, IDENTITY_COLORS, type ClientIdentity, type SessionInfo } from "@typst-collab/shared";
 
 const STORAGE_KEY = "typst-collab:identity";
@@ -14,7 +15,7 @@ function readStored(): (ClientIdentity & { authorId?: string }) | null {
     if (!raw) return null;
     const v = JSON.parse(raw) as Partial<ClientIdentity>;
     if (typeof v.name === "string" && typeof v.icon === "string" && typeof v.color === "string") {
-      return { name: v.name, icon: v.icon, color: v.color, kind: "human", authorId: (v as { authorId?: string }).authorId };
+      return { name: safeName(v.name), icon: safeIcon(v.icon), color: safeColor(v.color), kind: "human", authorId: (v as { authorId?: string }).authorId };
     }
   } catch {
     /* storage unavailable or corrupt: fall through to a fresh identity */
@@ -23,6 +24,7 @@ function readStored(): (ClientIdentity & { authorId?: string }) | null {
 }
 
 function persist(identity: ClientIdentity) {
+  if (account) return; // the account owns it
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ name: identity.name, icon: identity.icon, color: identity.color, authorId: authorId() }));
   } catch {
@@ -45,13 +47,33 @@ interface IdentityState {
 const initial = readStored();
 let currentAuthorId: string = initial?.authorId ?? newAuthorId();
 /** This browser's stable author id (created once, persisted with the identity). */
-export const authorId = () => currentAuthorId;
+export const authorId = () => account?.authorId ?? currentAuthorId;
+
+/**
+ * Accounts mode: the identity (name, icon, colour) and the author id (`u:<userId>`) belong to the account. Nothing here is ever
+ * written to localStorage, so `none` mode and the stored random identity are unaffected.
+ */
+let account: { authorId: string; guest: boolean; sessionId?: string } | null = null;
+export function applyAccountIdentity(u: { id: string; displayName: string; icon: string; color: string } | null) {
+  account = u ? { authorId: `u:${u.id}`, guest: false } : null;
+  if (u) useIdentity.setState((s) => ({ identity: { ...s.identity, name: u.displayName, icon: u.icon, color: u.color, kind: "human" }, ready: true }));
+}
+/** A share-link guest: the name, icon and colour of the guest session, the server's author id (`g:<link>:<name>`) and the session id that makes a comment editable by its author. */
+export function applyGuestIdentity(g: { name: string; icon: string; color: string; authorId: string; sessionId: string } | null) {
+  account = g ? { authorId: g.authorId, guest: true, sessionId: g.sessionId } : null;
+  if (g) useIdentity.setState((s) => ({ identity: { ...s.identity, name: g.name, icon: g.icon, color: g.color, kind: "human" }, ready: true }));
+}
+export const isAccountIdentity = () => account !== null;
+/** The id of this guest session (guests only): "is this comment mine?" compares it, never the display name. */
+export const guestSessionId = () => (account?.guest ? account.sessionId ?? null : null);
+export const isGuestIdentity = () => account?.guest === true;
 if (initial && !initial.authorId) persist({ name: initial.name, icon: initial.icon, color: initial.color }); // older identity: give it its stable id now
 
 export const useIdentity = create<IdentityState>((set, get) => ({
   identity: initial ? { name: initial.name, icon: initial.icon, color: initial.color, kind: "human" as const } : randomIdentity(),
   ready: false,
   setName(name) {
+    if (account) return;
     const clean = name.trim().slice(0, NAME_MAX);
     if (!clean) return;
     const identity = { ...get().identity, name: clean };
@@ -59,16 +81,19 @@ export const useIdentity = create<IdentityState>((set, get) => ({
     set({ identity });
   },
   setIcon(icon) {
+    if (account) return;
     const identity = { ...get().identity, icon };
     persist(identity);
     set({ identity });
   },
   setColor(color) {
+    if (account) return;
     const identity = { ...get().identity, color };
     persist(identity);
     set({ identity });
   },
   reroll(parts, taken = []) {
+    if (account) return;
     const cur = get().identity;
     const fresh = randomIdentity(taken);
     const next: ClientIdentity = {
@@ -81,6 +106,7 @@ export const useIdentity = create<IdentityState>((set, get) => ({
     set({ identity: next });
   },
   async hydrate() {
+    if (account) return;
     try {
       const res = await fetch("/api/session");
       if (res.ok) {

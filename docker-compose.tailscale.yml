@@ -9,8 +9,16 @@
 #
 # Tailnet setup: enable MagicDNS + HTTPS certificates (admin console > DNS), or use the HTTP variant (see README).
 # Auth key: https://login.tailscale.com/admin/settings/keys (reusable; tag it with `--advertise-tags` via TS_EXTRA_ARGS if you use ACL tags).
-# There is still NO authentication inside the app: everyone on your tailnet who may reach the node can edit every project.
-# Use tailnet ACLs / tags to restrict who can connect.
+# The app has its own accounts (AUTH_MODE=accounts, default): the first start creates admin/admin (change it at first sign-in; or set
+# ADMIN_PASSWORD). Tailscale identity headers (Tailscale-User-Login, ...) are NOT used for authentication: being on the tailnet only gets a
+# device to the sign-in page. With AUTH_MODE=none everyone on your tailnet who may reach the node can edit every project: use tailnet ACLs / tags.
+#
+# Recommended .env for the HTTPS edition (TS_SERVE_PROTO=https, the default):
+#   PUBLIC_URL=https://<TS_HOSTNAME>.<your-tailnet>.ts.net   share/invite links, MCP snippets, Origin check
+#   COOKIE_SECURE=true                                       always Secure/__Host- cookies, whatever headers the proxy forwards
+# For the HTTP edition (TS_SERVE_PROTO=http) leave COOKIE_SECURE at auto and set PUBLIC_URL=http://<TS_HOSTNAME>.<tailnet>.ts.net.
+# TRUST_PROXY defaults to 1 here: the tailscale sidecar is the one proxy in front of the app (client address = last X-Forwarded-For hop).
+# The app listens on port 3000 in this file (APP_INTERNAL_PORT is not used here).
 #
 name: typst-collab
 
@@ -52,8 +60,56 @@ services:
       S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:-${MINIO_ROOT_USER:-typstcollab}}"
       S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:-${MINIO_ROOT_PASSWORD:-change-me-minio-secret}}"
       S3_FORCE_PATH_STYLE: "${S3_FORCE_PATH_STYLE:-true}"
-      # Where the server proxies/caches @preview packages (see README: air-gapped installs).
+      # Where the server proxies/caches @preview packages (see docs/OPERATIONS.md: air-gapped installs).
       PACKAGE_CACHE_DIR: "${PACKAGE_CACHE_DIR:-/data/packages}"
+      # Log verbosity (JSON lines on stdout): debug | info | warn | error
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      # Accounts and security (docs/AUTH.md). AUTH_MODE=none disables everything: no login, anyone can edit everything.
+      AUTH_MODE: "${AUTH_MODE:-accounts}"
+      # First start only: the administrator account. Without ADMIN_PASSWORD it is admin/admin and must be changed at first sign-in.
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      REGISTRATION: "${REGISTRATION:-closed}"
+      # Extra browser origins (comma separated) allowed to call the API / open websockets, besides the page's own origin and PUBLIC_URL.
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-auto}"
+      # Number of reverse proxies in front of the app (X-Forwarded-For hops that are trusted); 0 when the container is exposed directly.
+      TRUST_PROXY: "${TRUST_PROXY:-1}"
+      SHOW_IPS: "${SHOW_IPS:-everyone}"
+      ALLOW_PRIVATE_FETCH: "${ALLOW_PRIVATE_FETCH:-}"
+      ALLOW_GUEST_EDIT_LINKS: "${ALLOW_GUEST_EDIT_LINKS:-true}"
+      GUEST_EXPORT: "${GUEST_EXPORT:-true}"
+      USERS_CAN_INVITE: "${USERS_CAN_INVITE:-false}"
+      MAX_LINKS_PER_PROJECT: "${MAX_LINKS_PER_PROJECT:-20}"
+      # Limits (docs/CONFIGURATION.md; 0 = unlimited unless noted; admins can override the first nine at runtime; nothing is enforced with AUTH_MODE=none)
+      DEFAULT_USER_STORAGE_MB: "${DEFAULT_USER_STORAGE_MB:-1024}"
+      DEFAULT_USER_MAX_PROJECTS: "${DEFAULT_USER_MAX_PROJECTS:-0}"
+      MAX_PROJECT_MB: "${MAX_PROJECT_MB:-0}"
+      MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-100}"
+      MAX_FILES_PER_PROJECT: "${MAX_FILES_PER_PROJECT:-500}"
+      MAX_DOC_MB: "${MAX_DOC_MB:-64}"
+      MAX_COMPILES_PER_USER: "${MAX_COMPILES_PER_USER:-2}"
+      MAX_LSP_PER_USER: "${MAX_LSP_PER_USER:-4}"
+      MAX_WS_PER_IP: "${MAX_WS_PER_IP:-40}"
+      RATE_LIMIT_API_PER_MIN: "${RATE_LIMIT_API_PER_MIN:-600}"
+      RATE_LIMIT_HEAVY_PER_MIN: "${RATE_LIMIT_HEAVY_PER_MIN:-30}"
+      RATE_LIMIT_MCP_PER_MIN: "${RATE_LIMIT_MCP_PER_MIN:-300}"
+      # 1-10000 (no "unlimited"): active MCP API tokens per account
+      MAX_TOKENS_PER_USER: "${MAX_TOKENS_PER_USER:-20}"
+      LOGIN_MAX_PER_USER: "${LOGIN_MAX_PER_USER:-10}"
+      LOGIN_MAX_PER_IP: "${LOGIN_MAX_PER_IP:-60}"
+      RATE_LIMIT_SHARE_RESOLVE_PER_MIN: "${RATE_LIMIT_SHARE_RESOLVE_PER_MIN:-30}"
+      RATE_LIMIT_INVITE_INFO_PER_MIN: "${RATE_LIMIT_INVITE_INFO_PER_MIN:-30}"
+      RATE_LIMIT_REGISTER_PER_HOUR: "${RATE_LIMIT_REGISTER_PER_HOUR:-10}"
+      RATE_LIMIT_LOOKUP_PER_MIN: "${RATE_LIMIT_LOOKUP_PER_MIN:-60}"
+      # Resource caps (both auth modes; 0 = unlimited, except MAX_ZIP_MB which must be at least 1)
+      MAX_ZIP_MB: "${MAX_ZIP_MB:-256}"
+      MAX_COMPILE_MEM_MB: "${MAX_COMPILE_MEM_MB:-1024}"
+      MAX_LSP_MEM_MB: "${MAX_LSP_MEM_MB:-1536}"
+      LSP_MAX_SESSIONS: "${LSP_MAX_SESSIONS:-40}"
+      COMPILE_QUEUE_MAX: "${COMPILE_QUEUE_MAX:-64}"
+      COMPILE_QUEUE_TIMEOUT_S: "${COMPILE_QUEUE_TIMEOUT_S:-45}"
+      WS_MAX_BUFFERED_MB: "${WS_MAX_BUFFERED_MB:-8}"
     volumes:
       - app-data:/data
     depends_on:

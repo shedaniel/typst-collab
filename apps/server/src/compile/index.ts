@@ -88,7 +88,7 @@ export const mount: Mount = (app, ctx) => {
       ? { format, ppi: ppi as number | undefined, main, pdf: pdfOptions({ ...body, pages }) }
       : { format, pages: pages as number[] | undefined, ppi: ppi as number | undefined, main };
 
-    const out = await compile.compile(c.req.param("id"), opts);
+    const out = await compile.compile(c.req.param("id"), { ...opts, signal: c.req.raw.signal });
     if (!out.files) return failed(c, out);
     const header = { "X-Typst-Diagnostics": diagnosticsHeader(out), "Cache-Control": "no-store" };
     if (c.req.query("json") === "1" || (format !== "pdf" && out.files.length !== 1)) {
@@ -106,7 +106,7 @@ export const mount: Mount = (app, ctx) => {
     const id = c.req.param("id");
     const project = await store.getProject(id);
     if (!project) throw new NotFoundError(`Project "${id}" not found`);
-    const out = await compile.compile(id, { format: "pdf", main: c.req.query("main"), pdf: pdfOptions(c.req.query()) });
+    const out = await compile.compile(id, { format: "pdf", main: c.req.query("main"), pdf: pdfOptions(c.req.query()), signal: c.req.raw.signal });
     if (!out.files) return failed(c, out);
     const file = out.files[0]!;
     return new Response(file.data, {
@@ -134,7 +134,7 @@ export const mount: Mount = (app, ctx) => {
       if (Number.isNaN(ppi)) throw new ValidationError(`"ppi" must be an integer`);
       const range = c.req.query("pages");
       const pages = range ? expandPageRanges(range, 200) : undefined;
-      const out = await compile.compile(id, { format, ppi, pages, main: c.req.query("main") });
+      const out = await compile.compile(id, { format, ppi, pages, main: c.req.query("main"), signal: c.req.raw.signal });
       if (!out.files) return failed(c, out);
       if (out.files.length === 0) throw new NotFoundError("No pages to export");
       const width = String(out.result.pageCount ?? out.files.length).length;
@@ -156,14 +156,14 @@ export const mount: Mount = (app, ctx) => {
     });
   }
 
-  app.get("/api/projects/:id/check", async (c) => c.json(await compile.check(c.req.param("id"), c.req.query("main"))));
+  app.get("/api/projects/:id/check", async (c) => c.json(await compile.check(c.req.param("id"), c.req.query("main"), c.req.raw.signal)));
 
   app.get("/api/projects/:id/pages/:file", async (c) => {
     const m = /^(\d+)\.png$/.exec(c.req.param("file"));
     if (!m || Number(m[1]) < 1) throw new NotFoundError("Use /pages/<n>.png with n >= 1");
     const ppi = parseInt10(c.req.query("ppi"));
     if (Number.isNaN(ppi)) throw new ValidationError(`"ppi" must be an integer`);
-    const out = await compile.compile(c.req.param("id"), { format: "png", pages: [Number(m[1])], ppi, main: c.req.query("main") });
+    const out = await compile.compile(c.req.param("id"), { format: "png", pages: [Number(m[1])], ppi, main: c.req.query("main"), signal: c.req.raw.signal });
     if (!out.files) return failed(c, out);
     const file = out.files[0];
     if (!file) throw new NotFoundError(`Document has only ${out.result.pageCount ?? 0} page(s)`);

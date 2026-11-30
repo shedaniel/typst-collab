@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CompileResult, PdfStandard } from "@typst-collab/shared";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { CompileResult, PdfExportOptions, PdfStandard } from "@typst-collab/shared";
 import { pdfArgs } from "../compile/capabilities";
 import { z } from "zod";
 import { sourceExcerpt } from "./excerpt";
@@ -7,6 +8,8 @@ import { defineTool, PROJECT_ARG, resolveProject, ToolError, type McpDeps } from
 
 const MAX_DETAILED = 15;
 const DEFAULT_PPI = 110;
+/** `export_pdf` embeds the PDF in its reply only below this size (base64 inflates it by a third and agents read it into their context). */
+const EMBED_MAX_BYTES = 5 * 1024 * 1024;
 
 /** Render diagnostics with `file:line:col`, a source excerpt (line +/- 1) and hints. */
 export async function describeDiagnostics(result: CompileResult, readSource: (path: string) => Promise<string | null>): Promise<string> {
@@ -92,7 +95,8 @@ export function registerCompileTools(server: McpServer, deps: McpDeps): void {
   defineTool(server, "export_pdf", {
     title: "Export PDF",
     description:
-      "Get the download link of the compiled PDF (`<server>/api/projects/<id>/export.pdf`). The link compiles on demand each time it is opened. This tool first checks that the document compiles and reports problems. " +
+      "Get the compiled PDF. Returns a download link (valid for 10 minutes: it needs no login, so you or the user can fetch it with a plain GET; it compiles on demand when opened) after checking that the document compiles and reporting problems. " +
+      "Set `embed: true` to receive the PDF itself in the reply (base64, only when it is under 5 MB; larger files are answered with the link). " +
       "Optional: `standard` enforces a PDF standard (e.g. `a-2b` for archival PDF/A, `ua-1` for accessible PDF/UA; the error lists what the installed Typst supports), `tagged: false` drops accessibility tags (smaller file), `pages` selects pages (e.g. `1-3,5`).",
     inputSchema: {
       project,
@@ -100,25 +104,35 @@ export function registerCompileTools(server: McpServer, deps: McpDeps): void {
       standard: z.string().max(10).optional().describe("PDF standard: 1.4-2.0, a-1b, a-2b, a-2u, a-3b, a-4, ua-1, ..."),
       tagged: z.boolean().optional().describe("Tagged (accessible) PDF; default true."),
       pages: z.string().max(200).optional().describe("Page ranges, e.g. `1-3,5,8-`."),
+      embed: z.boolean().optional().describe("Also return the PDF itself (base64 resource) when it is smaller than 5 MB."),
     },
     annotations: { readOnlyHint: true },
-  }, async ({ project: ref, main: entry, standard, tagged, pages }) => {
+  }, async ({ project: ref, main: entry, standard, tagged, pages, embed }) => {
     const p = await resolveProject(deps.ctx, ref);
     // Validate the PDF options up front (throws a ValidationError with the supported standards).
-    pdfArgs({ standard: standard?.trim().toLowerCase() as PdfStandard | undefined, tagged, pages }, await compile.exportCapabilities(), null);
+    const pdf: PdfExportOptions = { standard: standard?.trim().toLowerCase() as PdfStandard | undefined, tagged, pages };
+    pdfArgs(pdf, await compile.exportCapabilities(), null);
     const result = await compile.check(p.id, entry);
     const query = new URLSearchParams();
     if (entry) query.set("main", entry);
     if (standard) query.set("standard", standard.trim().toLowerCase());
     if (tagged === false) query.set("tagged", "0");
     if (pages) query.set("pages", pages);
-    const url = `${deps.publicBase}/api/projects/${p.id}/export.pdf${query.size ? `?${query}` : ""}`;
+    // accounts mode: a signed link that expires (an API token cannot authenticate against the REST API)
+    const signed = deps.signExportLink?.(p.id, "pdf", "", query);
+    const link = `${deps.publicBase}/api/projects/${p.id}/export.pdf${signed ? `?${signed.query}` : query.size ? `?${query}` : ""}`;
     const status = result.ok ? `The document compiles (${result.pageCount ?? "?"} pages).` : `WARNING: the document does not compile right now, so this link will return an error until it is fixed.\n${await describeDiagnostics(result, (path) => store.readText(p.id, path))}`;
-    return {
-      content: [
-        { type: "text", text: `PDF download: ${url}\n${status}` },
-        { type: "resource_link", uri: url, name: `${p.name}.pdf`, mimeType: "application/pdf" },
-      ],
-    };
+    const expires = signed ? `\nThe link expires at ${new Date(signed.expiresAt).toISOString()} (10 minutes); call this tool again for a fresh one.` : "";
+    const content: CallToolResult["content"] = [
+      { type: "text", text: `PDF download: ${link}${expires}\n${status}` },
+      { type: "resource_link", uri: link, name: `${p.name}.pdf`, mimeType: "application/pdf" },
+    ];
+    if (embed && result.ok) {
+      const out = await compile.compile(p.id, { format: "pdf", main: entry, pdf: Object.fromEntries(Object.entries(pdf).filter(([, v]) => v !== undefined)) as PdfExportOptions });
+      const file = out.files?.[0];
+      if (file && file.data.byteLength < EMBED_MAX_BYTES) content.push({ type: "resource", resource: { uri: link, mimeType: "application/pdf", blob: Buffer.from(file.data).toString("base64") } });
+      else content.push({ type: "text", text: file ? `Not embedded: the PDF is ${(file.data.byteLength / 1048576).toFixed(1)} MB (the limit is 5 MB); use the link.` : "Not embedded: the PDF could not be produced." });
+    }
+    return { content };
   });
 }

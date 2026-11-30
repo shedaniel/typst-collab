@@ -1,10 +1,11 @@
 import * as Y from "yjs";
+import { safeColor, safeIcon, safeName } from "~/lib/identitySafe";
 import { getAuthors, type AuthorInfo } from "@typst-collab/shared";
 
 /** A stretch of live text written by one Yjs client. Offsets are UTF-16 indexes into the current text. */
 export interface Run { from: number; to: number; client: number }
 
-export interface Author { /** stable author id (`h:…`, `agent:…`, or `n:<name>` for older data) */ key: string; name: string; color: string; icon?: string; kind: "human" | "agent" | "server" }
+export interface Author { /** stable author id (`h:…`, `agent:…`, or `n:<name>` for older data) */ key: string; name: string; color: string; icon?: string; kind: "human" | "agent" | "server"; /** agents, accounts mode: the person they work for */ owner?: string }
 
 export const SERVER_AUTHOR: Author = { key: "~server", name: "Server / agent", color: "#8b8f98", icon: "robot", kind: "server" };
 
@@ -48,15 +49,29 @@ export function currentByAuthorId(entries: Iterable<[string, AuthorInfo]>): Map<
   for (const [, info] of entries) {
     const id = authorIdOf(info);
     const cur = byId.get(id);
-    if (!cur || (info.at ?? 0) > (cur.at ?? 0)) byId.set(id, info);
+    if (!cur || (info.at ?? 0) > (cur.at ?? 0)) byId.set(id, safeAuthor(info)); // entries come from the shared document: only safe tokens go on
   }
   return byId;
 }
 
-const asAuthor = (id: string, info: AuthorInfo): Author => ({
+/** An `authors` entry with a safe name, icon and colour (the owner label too). */
+const safeAuthor = (i: AuthorInfo): AuthorInfo => ({ ...i, name: safeName(i.name), icon: safeIcon(i.icon), color: safeColor(i.color), ...(i.ownerName ? { ownerName: safeName(i.ownerName) } : {}) });
+
+const asAuthor = (id: string, rawInfo: AuthorInfo): Author => {
+  const info = safeAuthor(rawInfo);
+  return asAuthorSafe(id, info);
+};
+const asAuthorSafe = (id: string, info: AuthorInfo): Author => ({
   key: id, name: info.name, color: info.color, icon: info.icon,
   kind: info.kind === "agent" || / \(agent\)$/.test(info.name) ? "agent" : "human",
+  ...(info.ownerName ? { owner: info.ownerName } : {}),
 });
+
+/** "claude-code (agent) — shedaniel": the agent's name and the person it works for (accounts mode); plain name otherwise. */
+export function agentLabel(name: string, owner?: string | null): string {
+  const base = / \(agent\)$/.test(name) ? name : `${name} (agent)`;
+  return owner ? `${base} — ${owner}` : base;
+}
 
 /**
  * Map client ids to authors: the shared `authors` map first (grouped by stable id, current entry wins), then
@@ -74,7 +89,7 @@ export function authorResolver(doc: Y.Doc, pud: Y.PermanentUserData | null): (cl
     else {
       const name = pud?.getUserByClientId(client) ?? null;
       const legacy = name ? byId.get(`n:${name}`) : undefined;
-      a = !name ? SERVER_AUTHOR : legacy ? asAuthor(`n:${name}`, legacy) : { key: `n:${name}`, name, color: hashColor(name), kind: / \(agent\)$/.test(name) ? "agent" : "human" };
+      a = !name ? SERVER_AUTHOR : legacy ? asAuthor(`n:${name}`, legacy) : { key: `n:${name}`, name: safeName(name), color: hashColor(name), kind: / \(agent\)$/.test(name) ? "agent" : "human" };
     }
     cache.set(client, a);
     return a;

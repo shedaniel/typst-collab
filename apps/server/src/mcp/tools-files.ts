@@ -1,3 +1,4 @@
+import { checkPattern, regexSearch } from "./regex-search";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { MAX_TEXT_BYTES, isTextPath, normalizePath, TEXT_EXTENSIONS } from "@typst-collab/shared";
 import { z } from "zod";
@@ -169,7 +170,7 @@ export function registerFileTools(server: McpServer, deps: McpDeps): void {
   defineTool(server, "search", {
     title: "Search text files",
     description:
-      "Find text in all text files of a project (names of assets are not searched). Plain substring by default, case-insensitive; set `regex` for a JavaScript regular expression. " +
+      "Find text in all text files of a project (names of assets are not searched). Plain substring by default, case-insensitive; set `regex` for a JavaScript regular expression (at most 200 characters, stopped after 1.5 s; counts as a heavy request). " +
       "Returns `path:line: text` rows. Useful to locate a function, label, or every reference to a file before renaming it.",
     inputSchema: {
       project,
@@ -182,24 +183,27 @@ export function registerFileTools(server: McpServer, deps: McpDeps): void {
     annotations: { readOnlyHint: true },
   }, async ({ project: ref, query, regex, caseSensitive, path, maxResults }) => {
     const p = await resolveProject(deps.ctx, ref);
-    let re: RegExp;
-    try {
-      re = new RegExp(regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), caseSensitive ? "" : "i");
-    } catch (e) {
-      throw new ToolError(`Invalid regular expression: ${(e as Error).message}`);
-    }
+    const flags = caseSensitive ? "" : "i";
     const scope = path ? normalizePath(path) : null;
     const limit = maxResults ?? 100;
     const { files } = await store.readAll(p.id);
-    const hits: string[] = [];
+    const searched = Object.entries(files).filter(([file]) => !scope || file === scope || file.startsWith(`${scope}/`)).sort(([a], [b]) => a.localeCompare(b));
+    let hits: string[] = [];
     let total = 0;
-    for (const [file, text] of Object.entries(files).sort(([a], [b]) => a.localeCompare(b))) {
-      if (scope && file !== scope && !file.startsWith(`${scope}/`)) continue;
-      splitLines(text).forEach((line, i) => {
-        if (!re.test(line)) return;
-        total++;
-        if (hits.length < limit) hits.push(`${file}:${i + 1}: ${line.trim().slice(0, 200)}`);
-      });
+    if (regex) {
+      // a user-supplied regular expression can backtrack for minutes: it runs in a worker with a deadline, and counts as a heavy request
+      checkPattern(query, flags);
+      deps.heavyHit?.();
+      ({ hits, total } = await regexSearch(query, flags, searched, limit));
+    } else {
+      const needle = caseSensitive ? query : query.toLowerCase(); // plain substring: linear, no pattern involved
+      for (const [file, text] of searched) {
+        splitLines(text).forEach((line, i) => {
+          if (!(caseSensitive ? line : line.toLowerCase()).includes(needle)) return;
+          total++;
+          if (hits.length < limit) hits.push(`${file}:${i + 1}: ${line.trim().slice(0, 200)}`);
+        });
+      }
     }
     if (total === 0) return `No matches for ${JSON.stringify(query)}.`;
     return `${hits.join("\n")}${total > hits.length ? `\n… ${total - hits.length} more matches; narrow the query or path` : ""}`;

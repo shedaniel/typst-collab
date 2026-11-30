@@ -2,14 +2,20 @@ import { useParams } from "react-router-dom";
 import { ApiError, api } from "~/lib/api";
 import { useAsync } from "~/lib/useAsync";
 import { BootScreen } from "~/app/BootScreen";
-import { NotFound } from "~/app/NotFound";
 import { Workspace } from "./Workspace";
+import { loadAccess } from "~/features/auth/access";
+import { authApi } from "~/features/auth/authApi";
+import { GuestEnded, ProjectUnavailable } from "~/features/auth/AccessScreens";
+import { useAuth } from "~/lib/auth";
 
 export default function WorkspacePage() {
   const { projectId = "" } = useParams();
-  const project = useAsync(() => api.project(projectId), [projectId]);
+  // rights first (accounts mode), then the project: both must be here before the workspace opens
+  const project = useAsync(async () => { const a = await loadAccess(projectId, authApi.access); void a; return api.project(projectId); }, [projectId]);
 
-  if (project.error instanceof ApiError && project.error.status === 404) return <NotFound what="project" />;
+  const ended = useAuth((s) => s.ended);
+  if (ended) return <GuestEnded reason={ended} />;
+  if (project.error instanceof ApiError && (project.error.status === 404 || project.error.status === 403)) return <ProjectUnavailable />;
   if (project.error && (!project.data || project.data.id !== projectId)) {
     return (
       <div className="crash" role="alert">

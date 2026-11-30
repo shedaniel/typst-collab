@@ -11,14 +11,12 @@ import "./app/chrome.css";
 import "./app/app.css";
 import { App } from "./app/App";
 import { initTheme } from "./lib/uiStore";
-import { useIdentity } from "./lib/identity";
-import { warmCompilerWhenIdle } from "./features/preview/warm";
+import { bootAuth } from "./lib/auth";
 import { startVersionWatch } from "./features/version/watch";
 
 initTheme();
-void useIdentity.getState().hydrate();
-// the 28 MB compiler downloads while the user is still on the home page
-warmCompilerWhenIdle();
+// mode first (none / accounts), then identity; the 28 MB compiler is warmed once there is a session to fetch it with (auth/Gate)
+void bootAuth();
 startVersionWatch();
 
 createRoot(document.getElementById("root")!).render(

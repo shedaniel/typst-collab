@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import type { Hono } from "hono";
@@ -36,12 +37,24 @@ export function cacheControl(path: string, isIndex: boolean): string {
 export interface SpaOptions {
   /** Precompress dist files with brotli in the background at startup (default true). */
   precompress?: boolean;
+  /** Extra response headers for a served file (e.g. a Content-Security-Policy for worker scripts). */
+  headersFor?: (file: string) => Record<string, string> | undefined;
 }
 
 /** Serve the built SPA: ETag/304, Range, br/gzip (cached in memory), long-lived caching and index.html history fallback. */
 export function mountSpa(app: Hono, distDir: string, opts: SpaOptions = {}) {
   const root = resolve(distDir);
   const compressor = new Compressor();
+  // `<file>.br` written at image build time (scripts/precompress-dist.ts), found once at startup (dist is immutable per deploy).
+  const sidecars = new Map<string, { path: string; size: number; data?: Uint8Array }>();
+  try {
+    for (const name of readdirSync(root, { recursive: true }) as string[]) {
+      if (!name.endsWith(".br")) continue;
+      const br = join(root, name), orig = br.slice(0, -3);
+      const b = statSync(br), o = statSync(orig, { throwIfNoEntry: false });
+      if (o?.isFile() && b.mtimeMs >= o.mtimeMs - 1000) sidecars.set(orig, { path: br, size: b.size, data: b.size <= 256 * 1024 ? new Uint8Array(readFileSync(br)) : undefined });
+    }
+  } catch { /* no dist yet */ }
 
   if (opts.precompress !== false) {
     void (async () => {
@@ -50,9 +63,10 @@ export function mountSpa(app: Hono, distDir: string, opts: SpaOptions = {}) {
         if (!COMPRESSIBLE.test(name) || name.endsWith(".map")) continue;
         const path = join(root, name);
         const info = await stat(path).catch(() => null);
-        if (info?.isFile() && info.size > 512) files.push({ path, etag: weakEtag(info.size, info.mtimeMs), size: info.size });
+        if (info?.isFile() && info.size > 512 && !sidecars.has(path)) files.push({ path, etag: weakEtag(info.size, info.mtimeMs), size: info.size });
       }
-      await compressor.warm(files, async (p) => new Uint8Array(await Bun.file(p).arrayBuffer()));
+      if (sidecars.size) log.info("static assets: serving prebuilt brotli (.br) files from the web build", { sidecars: sidecars.size, compressedAtRuntime: files.length });
+      if (files.length) await compressor.warm(files, async (p) => new Uint8Array(await Bun.file(p).arrayBuffer()));
     })().catch((e) => log.warn("static precompression aborted", { error: e }));
   }
 
@@ -74,8 +88,9 @@ export function mountSpa(app: Hono, distDir: string, opts: SpaOptions = {}) {
     const headers = new Headers({
       "content-type": MIME[ext] ?? Bun.file(file).type ?? "application/octet-stream",
       "cache-control": cacheControl(file, file === join(root, "index.html")),
+      ...opts.headersFor?.(file),
     });
-    return sendFile({ req: c.req.raw, path: file, size: info.size, etag: weakEtag(info.size, info.mtimeMs), headers, compressor: COMPRESSIBLE.test(file) ? compressor : null });
+    return sendFile({ req: c.req.raw, path: file, size: info.size, etag: weakEtag(info.size, info.mtimeMs), headers, compressor: COMPRESSIBLE.test(file) ? compressor : null, sidecar: sidecars.get(file) ?? null });
   });
 }
 

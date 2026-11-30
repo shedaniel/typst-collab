@@ -17,6 +17,8 @@ export interface AppConfig {
   packageCacheDir: string;      // PACKAGE_CACHE_DIR, default <dataDir>/packages
   webDistDir: string | null;    // WEB_DIST_DIR – built SPA to serve (null in dev)
   fontDir: string | null;       // FONT_DIR – preloaded font pack (ttf/otf/ttc), passed to typst/tinymist as --font-path and served at /api/fonts/*; null = none
+  runtime: import("./core/runtime-config").RuntimeConfig; // LSP_MAX_SESSIONS, COMPILE_QUEUE_*, WS_MAX_BUFFERED_MB, MAX_ZIP_MB (all auth modes)
+  auth: import("./auth/types").AuthConfig; // AUTH_MODE, ADMIN_*, REGISTRATION, ALLOWED_ORIGINS, COOKIE_SECURE, TRUST_PROXY, SHOW_IPS, ... (see auth/config.ts)
 }
 
 export type ChangeEvent =
@@ -45,7 +47,8 @@ export interface ProjectStore {
   // ---- projects
   listProjects(): Promise<ProjectSummary[]>;
   getProject(id: string): Promise<ProjectSummary | null>;
-  createProject(input: { name: string; templateId?: string; creator?: ClientIdentity }): Promise<ProjectSummary>;
+  /** `ownerId`: account that owns the project (`accounts` mode; null/absent = ownerless, e.g. `none` mode). */
+  createProject(input: { name: string; templateId?: string; creator?: ClientIdentity; ownerId?: string | null }): Promise<ProjectSummary>;
   renameProject(id: string, name: string): Promise<ProjectSummary>;
   deleteProject(id: string): Promise<void>;
   listTemplates(): TemplateSummary[];
@@ -67,7 +70,8 @@ export interface ProjectStore {
   readAll(projectId: string): Promise<{ mainFile: string; files: Record<string, string>; assets: Record<string, AssetMeta> }>;
 
   // ---- assets (binary, S3-backed, content-addressed)
-  putAsset(projectId: string, path: string, data: Uint8Array, mime?: string, actor?: ClientIdentity): Promise<AssetMeta>;
+  /** `opts.sha256`: the content hash when the caller already computed it while reading the data (trusted: only the server's own REST layer passes it). */
+  putAsset(projectId: string, path: string, data: Uint8Array, mime?: string, actor?: ClientIdentity, opts?: { sha256?: string }): Promise<AssetMeta>;
   /** `range` (inclusive byte offsets) streams only that slice. */
   getAsset(projectId: string, path: string, range?: { start: number; end: number }): Promise<{ meta: AssetMeta; body: ReadableStream<Uint8Array>; } | null>;
   /** Paths of assets whose blob is missing from object storage (cached S3 listing; empty if storage is unreachable). */
@@ -196,6 +200,8 @@ export interface CompileOptions {
   main?: string;
   /** PDF only: standard / tagging / page ranges (validated against the installed typst, ValidationError otherwise). */
   pdf?: PdfExportOptions;
+  /** Abort when the caller goes away: a queued job is dropped, a running one is killed unless another caller still waits for it (ClientClosedError). */
+  signal?: AbortSignal;
 }
 
 /** GET /api/projects/:id/export-options – what the installed typst CLI supports. */
@@ -211,7 +217,7 @@ export type CompileOutput =
 export interface CompileService {
   compile(projectId: string, opts: CompileOptions): Promise<CompileOutput>;
   /** Fast check: diagnostics only (no artifacts). */
-  check(projectId: string, main?: string): Promise<import("@typst-collab/shared").CompileResult>;
+  check(projectId: string, main?: string, signal?: AbortSignal): Promise<import("@typst-collab/shared").CompileResult>;
   /** Parsed from `typst compile --help` once per binary (cached). */
   exportCapabilities(): Promise<ExportCapabilities>;
   /** Labels, headings and references of the compiled document with page numbers (cached per content hash). ValidationError-like
@@ -224,8 +230,13 @@ export interface AppContext {
   config: AppConfig;
   store: ProjectStore;
   compile: CompileService;
-  /** Resolve the caller identity: from request headers (X-Collab-Name/Icon/Color) + remote IP. */
+  /**
+   * The caller identity used as `actor` for store writes. `none` mode: from request headers (X-Collab-Name/Icon/Color) + remote IP.
+   * `accounts` mode: stamped from the signed-in account (the headers are ignored).
+   */
   identityFromRequest(req: Request, server?: unknown): ClientIdentity;
+  /** Accounts / authorization (docs/AUTH.md). Absent in hand-built test contexts = `AUTH_MODE=none` (use `authOf(ctx)`). */
+  auth?: import("./auth/service").AuthService;
 }
 
 /** Each of these modules exports one function of this shape; composition root calls them. */

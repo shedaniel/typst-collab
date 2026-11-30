@@ -34,7 +34,7 @@ export const YKEY_COLLAB = { threads: "threads", users: "users", authors: "autho
  * greatest `at` (missing = 0) is the author's current name / icon / colour, which restyles all of that author's past text.
  * Entries without `id` (older data) are keyed by name (`n:<name>`).
  */
-export type AuthorInfo = Pick<ClientIdentity, "name" | "icon" | "color" | "kind"> & { id?: string; at?: number };
+export type AuthorInfo = Pick<ClientIdentity, "name" | "icon" | "color" | "kind"> & { id?: string; at?: number; /** agents: the account they work for (id `agent:<ownerId>:<name>`) */ ownerId?: string; ownerName?: string };
 export const getAuthors = (doc: Y.Doc) => doc.getMap<AuthorInfo>(YKEY_COLLAB.authors);
 
 export type ThreadKind = "comment" | "suggestion" | "pin";

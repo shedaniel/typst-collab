@@ -5,7 +5,7 @@ import * as Y from "yjs";
 import { useUi } from "~/lib/uiStore";
 import type { CollabSession } from "~/features/collab/session";
 import { useWorkspace } from "~/features/workspace/store";
-import { buildExtensions, completionCompartment, completionExtension, lspUiCompartment, lspUiExtension, vimCompartment, wrapCompartment } from "./extensions";
+import { buildExtensions, readOnlyCompartment, readOnlyExtension, completionCompartment, completionExtension, lspUiCompartment, lspUiExtension, vimCompartment, wrapCompartment } from "./extensions";
 import { flashRange } from "./extensions/flash";
 import { guidesCompartment, guidesExtension, rainbowCompartment, rainbowExtension, whitespaceCompartment, whitespaceExtension } from "./extensions/decorations";
 import { editorBridge } from "./bridge";
@@ -15,6 +15,7 @@ import { useEditorStatus } from "./status";
 import { useKeymap } from "~/lib/keymap";
 import { ySyncAnnotation } from "y-codemirror.next";
 import { emitSourceCursor } from "~/features/preview/sourceCursor";
+import { useAccess } from "~/features/auth/access";
 import { editorPositions, makeEditorPos, resolveEditorPos } from "./viewPositions";
 
 const undoManagers = new WeakMap<Y.Text, Y.UndoManager>();
@@ -156,6 +157,9 @@ export function CodeEditor({ session, path, ytext, projectId }: Props) {
       viewRef.current = null;
     };
   }, [path, ytext, session, keymapVersion, projectId]);
+
+  const editable = useAccess((s) => s.canEdit && s.denied === null);
+  useEffect(() => { viewRef.current?.dispatch({ effects: readOnlyCompartment.reconfigure(readOnlyExtension(!editable)) }); }, [editable, path, ytext]);
 
   useEffect(() => { // preferences
     const view = viewRef.current;

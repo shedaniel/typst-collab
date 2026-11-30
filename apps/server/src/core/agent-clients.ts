@@ -14,12 +14,18 @@
 import * as Y from "yjs";
 import { AGENT_ICON, getAuthors, YKEY_COLLAB, type AuthorInfo, type ClientIdentity } from "@typst-collab/shared";
 
-/** Stable author id of an agent ("claude-code (agent)" -> "agent:claude-code"), shared by all its client ids. */
-export const agentAuthorId = (name: string) => `agent:${name.replace(/\s*\(agent\)\s*$/i, "").trim().toLowerCase()}`;
+const slug = (name: string) => name.replace(/\s*\(agent\)\s*$/i, "").trim().toLowerCase();
+
+/**
+ * Stable author id of an agent, shared by all its client ids: `agent:<ownerId>:<name>` when the agent works for an account (so two
+ * accounts' same-named agents are different authors), the old `agent:<name>` otherwise (`none` mode, and entries written before P4).
+ */
+export const agentAuthorId = (actor: Pick<ClientIdentity, "name" | "authorId" | "ownerId">) =>
+  actor.authorId?.startsWith("agent:") ? actor.authorId : actor.ownerId ? `agent:${actor.ownerId}:${slug(actor.name)}` : `agent:${slug(actor.name)}`;
 
 export interface AgentClients {
   pud: Y.PermanentUserData | null;
-  /** agent name -> virtual client id (this doc) */
+  /** agent author id (`agent:<owner>:<name>`; the plain name in `none` mode) -> virtual client id (this doc) */
   ids: Map<string, number>;
   /** ids already registered in PermanentUserData + authors during this load */
   registered: Set<number>;
@@ -44,18 +50,20 @@ export function permanentUsers(doc: Y.Doc, st: AgentClients): Y.PermanentUserDat
  * the server's own id, ids present in the store, awareness ids and ids registered to anyone else.
  */
 export function agentClientId(doc: Y.Doc, st: AgentClients, projectId: string, actor: ClientIdentity, serverId: number, awarenessIds: Iterable<number>): number {
-  const cached = st.ids.get(actor.name);
+  const aid = agentAuthorId(actor);
+  const cached = st.ids.get(aid);
   if (cached !== undefined) return cached;
   const pud = permanentUsers(doc, st);
   const authors = getAuthors(doc);
   for (const [id, name] of pud.clients) {
-    if (name === actor.name && authors.get(String(id))?.kind === "agent") { st.ids.set(actor.name, id); return id; }
+    const a = authors.get(String(id));
+    if (name === actor.name && a?.kind === "agent" && (a.id ?? `agent:${slug(a.name)}`) === aid) { st.ids.set(aid, id); return id; }
   }
   const taken = new Set(awarenessIds);
   for (let salt = 0; ; salt++) {
-    const id = fnv1a(`${projectId}\0${actor.name}\0${salt}`);
+    const id = fnv1a(`${projectId}\0${aid}\0${salt}`); // the owner is part of the author id: two accounts' agents never share a client id
     if (id === 0 || id === serverId || taken.has(id) || doc.store.clients.has(id) || pud.clients.has(id) || authors.has(String(id))) continue;
-    st.ids.set(actor.name, id);
+    st.ids.set(aid, id);
     return id;
   }
 }
@@ -68,7 +76,7 @@ export function registerAgentClient(doc: Y.Doc, st: AgentClients, id: number, ac
   const authors = getAuthors(doc);
   if (!authors.has(String(id))) {
     // Format agreed with the web app: `id` groups every clientID of one author; the entry with the newest `at` wins for colour/name.
-    const entry: AuthorInfo = { id: agentAuthorId(actor.name), name: actor.name, icon: actor.icon || AGENT_ICON, color: actor.color, kind: "agent", at: Date.now() };
+    const entry: AuthorInfo = { id: agentAuthorId(actor), name: actor.name, icon: actor.icon || AGENT_ICON, color: actor.color, kind: "agent", at: Date.now(), ...(actor.ownerId ? { ownerId: actor.ownerId, ownerName: actor.ownerName } : {}) };
     authors.set(String(id), entry);
   }
   st.registered.add(id);

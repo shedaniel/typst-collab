@@ -37,3 +37,4 @@
 .pcard--list .pcard__name { font-size: 15px; }
 .pcard--list .btn { display: none; }
 .pcard--list .pcard__file { padding-top: 4px; border-top: 0; }
+.pcard__owner { font-size: 12px; color: var(--ink-3); }

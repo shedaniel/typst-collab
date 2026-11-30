@@ -3,6 +3,9 @@ import { getFiles, getThreads, readThread, type ClientIdentity, type SuggestionP
 import type { ActivityLog } from "./activity";
 import type { DocManager, LoadedDoc } from "./docs";
 
+/** `tr.meta` flag: a transaction that nets out to nothing (a refused write applied and reverted at once) leaves no trace in the activity feed. */
+export const NO_ACTIVITY = "typst-collab:no-activity";
+
 const clip = (s: string, n = 120) => {
   const one = s.replace(/\s+/g, " ").trim();
   return one.length > n ? `${one.slice(0, n - 1)}…` : one;
@@ -16,11 +19,11 @@ const clip = (s: string, n = 120) => {
  * Actor = server-side actor for string origins, else the awareness identity of the websocket peer (null if unknown).
  */
 export function observeActivity(l: LoadedDoc, docs: DocManager, activity: ActivityLog, muted: (projectId: string) => boolean) {
-  const skip = (origin: unknown) => origin === "load" || origin === "restore" || muted(l.id);
+  const skip = (origin: unknown, tr?: Y.Transaction) => origin === "load" || origin === "restore" || muted(l.id) || tr?.meta.get(NO_ACTIVITY) === true;
 
   const files = getFiles(l.doc);
   files.observeDeep((events, tr) => {
-    if (skip(tr.origin)) return;
+    if (skip(tr.origin, tr)) return;
     const actor = docs.actorOf(l, tr.origin);
     const now = Date.now();
     const counts = new Map<string, { added: number; removed: number }>();
@@ -36,6 +39,15 @@ export function observeActivity(l: LoadedDoc, docs: DocManager, activity: Activi
       } else if (ev.target instanceof Y.Text && typeof ev.path[0] === "string") {
         const path = ev.path[0];
         const c = counts.get(path) ?? { added: 0, removed: 0 };
+        if (events.length === 1 && tr.changed.size === 1 && tr.changed.has(ev.target as Y.AbstractType<any>)) {
+          // The common case (one keystroke / paste in one file, nothing else touched): count from the transaction itself, O(clients).
+          // `YTextEvent.delta` walks EVERY item of the text, so on a long-lived doc each keystroke cost O(items): 0.1 ms -> 1.75 ms after
+          // 40k edits. (`tr.changed` guards against counting items of other types, e.g. a comment thread edited in the same transaction.)
+          for (const [client, clock] of tr.afterState) c.added += clock - (tr.beforeState.get(client) ?? 0);
+          for (const items of tr.deleteSet.clients.values()) for (const d of items) c.removed += d.len;
+          counts.set(path, c);
+          continue;
+        }
         for (const d of (ev as Y.YTextEvent).delta) {
           if (typeof d.insert === "string") c.added += d.insert.length;
           else if (d.insert !== undefined) c.added += 1;
@@ -55,7 +67,7 @@ export function observeActivity(l: LoadedDoc, docs: DocManager, activity: Activi
 
   const threads = getThreads(l.doc);
   threads.observeDeep((events, tr) => {
-    if (skip(tr.origin)) return;
+    if (skip(tr.origin, tr)) return;
     const origActor = docs.actorOf(l, tr.origin);
     const now = Date.now();
     const out: { threadId: string; detail: string; actor: ClientIdentity | null }[] = [];

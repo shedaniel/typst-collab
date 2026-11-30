@@ -1,12 +1,16 @@
+import { WS_CLOSE } from "@typst-collab/shared";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { AppConfig, ProjectStore, WorkspaceLease } from "../context";
 import { killTree } from "../compile/exec";
+import { childEnv } from "../compile/child-env";
+import { watchMemory } from "../compile/memwatch";
 import { log } from "../core/log";
 import { FrameDecoder, FrameError, encodeFrame } from "./framing";
 import { tinymistSettings } from "./settings";
 import { CLIENT_ROOT, UriMapper } from "./uris";
+import { messageProblem } from "./confine";
 import { PreviewJumps, type DocPoint } from "./jump";
 
 const MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
@@ -77,6 +81,9 @@ export class LspBridge {
     this.chain = this.chain.then(() => this.forwardToServer(text)).catch((e) => log.warn("lsp: client message failed", { error: e }));
   }
 
+  private largestSent = 0;
+  private unwatchMemory: () => void = () => {};
+
   /** The browser went away (or the server is shutting down). */
   close(): void {
     this.terminate();
@@ -96,7 +103,7 @@ export class LspBridge {
         cwd: real,
         detached: true,
         stdio: ["pipe", "pipe", "pipe"],
-        env: { ...process.env, TYPST_PACKAGE_CACHE_PATH: packageDir, TYPST_PACKAGE_PATH: packageDir, NO_COLOR: "1" },
+        env: childEnv({ TYPST_PACKAGE_CACHE_PATH: packageDir, TYPST_PACKAGE_PATH: packageDir, NO_COLOR: "1" }),
       });
       this.child.once("error", (e) => {
         log.error("lsp: cannot run tinymist", { bin: config.tinymistBin, error: e });
@@ -110,7 +117,11 @@ export class LspBridge {
         this.stderrTail = (this.stderrTail + text).slice(-STDERR_TAIL_BYTES);
       });
       this.child.stdin.on("error", () => undefined); // EPIPE after a crash is reported through `close`
-      this.child.once("close", (code, signal) => this.onExit(code, signal));
+      this.child.once("close", (code, signal) => { this.unwatchMemory(); this.onExit(code, signal); });
+      this.unwatchMemory = watchMemory(this.child.pid, { limitMb: config.runtime.maxLspMemMb, kind: "lsp", projectId: this.projectId, onExceed: (rss) => { // MAX_LSP_MEM_MB: killed by the watchdog
+        log.warn("lsp: tinymist exceeded its memory limit", { project: this.projectId, rssMB: Math.round(rss / 1048576) });
+        this.fail(1011, `Language server exceeded the memory limit (${config.runtime.maxLspMemMb} MB)`);
+      } });
 
       this.unsubscribe = await store.subscribe(this.projectId, (e) => {
         if (e.kind === "tree") void this.repinMain().catch(() => undefined);
@@ -134,6 +145,15 @@ export class LspBridge {
       return this.fail(1007, "Invalid JSON");
     }
     if (typeof msg !== "object" || msg === null) return this.fail(1007, "Invalid JSON-RPC message");
+    if (this.confined) {
+      const problem = messageProblem(msg);
+      if (problem) { log.warn("lsp: refused a client message", { project: this.projectId, reason: problem }); return this.fail(1008, "File URI outside the project"); }
+    }
+    if (this.confined && msg.method === "workspace/executeCommand") {
+      // tinymist commands can export to arbitrary paths / start servers; the editor never sends them (the bridge issues its own)
+      if (msg.id != null) this.transport.send(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "executeCommand is not available" } }));
+      return;
+    }
     if ((msg.method === JUMP_FROM_CLICK || msg.method === JUMP_FROM_CURSOR) && msg.id != null) return void this.answerJump(msg);
 
     switch (msg.method) {
@@ -176,8 +196,11 @@ export class LspBridge {
     if (!this.closing) this.transport.send(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }));
   }
 
+  /** accounts mode: the client may only touch its own project directory (viewers get a tinymist process too). */
+  private get confined() { return this.deps.config.auth.mode === "accounts"; }
+
   private currentSettings(): Record<string, unknown> {
-    this.settings = tinymistSettings(this.mapper.dir, this.clientSettings, this.deps.config.fontDir);
+    this.settings = tinymistSettings(this.mapper.dir, this.clientSettings, this.deps.config.fontDir, this.confined);
     return this.settings;
   }
 
@@ -188,6 +211,7 @@ export class LspBridge {
     params.processId = null; // the browser's pid means nothing here; lifetime is tied to the socket
     params.rootUri ??= `${CLIENT_ROOT}/`;
     params.workspaceFolders ??= [{ uri: `${CLIENT_ROOT}/`, name: "project" }];
+    if (this.confined) { delete params.rootPath; params.rootUri = `${CLIENT_ROOT}/`; params.workspaceFolders = [{ uri: `${CLIENT_ROOT}/`, name: "project" }]; }
   }
 
   private write(msg: Message): void {
@@ -259,7 +283,9 @@ export class LspBridge {
       this.onCompileSettled = null;
     }
 
-    if (this.transport.bufferedAmount() > MAX_BUFFERED_BYTES) return this.fail(1013, "Client is too slow");
+    const cap = this.deps.config.runtime.wsMaxBufferedMb * 1024 * 1024; // WS_MAX_BUFFERED_MB (+ the biggest message sent: one huge answer is in flight for a healthy client too)
+    this.largestSent = Math.max(this.largestSent, text.length);
+    if (cap > 0 && this.transport.bufferedAmount() > cap + this.largestSent) return this.fail(WS_CLOSE.slowConsumer, "slow_consumer");
     this.transport.send(this.mapper.mentionsServerPaths(text) ? JSON.stringify(this.mapper.toClient(msg)) : text);
   }
 
@@ -333,4 +359,9 @@ export class LspBridge {
       this.lease.release();
     }
   }
+}
+
+/** Does the message name a file outside the virtual project root (see `confine.ts`)? Kept for callers that only need the verdict. */
+export function escapesProject(value: unknown): boolean {
+  return messageProblem(value) !== null;
 }

@@ -1,0 +1,29 @@
+{
+  "name": "typst-collab-e2e",
+  "private": true,
+  "type": "module",
+  "description": "End-to-end suite (Playwright Test). Standalone like scripts/loadtest: NOT a workspace of the root package, so the Dockerfile's `bun install --frozen-lockfile` is unaffected. Run `bun install` here once (or `bun run e2e:install` from the repo root).",
+  "scripts": {
+    "test": "playwright test",
+    "smoke": "playwright test --grep @smoke",
+    "ui": "playwright test --ui",
+    "report": "playwright show-report",
+    "typecheck": "tsc -p . --noEmit",
+    "install:browsers": "playwright install chromium",
+    "none": "playwright test --project=none",
+    "accounts": "playwright test --project=accounts --project=admin --project=limits --project=bootstrap"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@playwright/test": "1.64.0",
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.18.1",
+    "lib0": "0.2.120",
+    "playwright-core": "1.64.0",
+    "typescript": "^5.9.0",
+    "ws": "^8.18.3",
+    "y-protocols": "1.0.7",
+    "yjs": "13.6.33"
+  }
+}

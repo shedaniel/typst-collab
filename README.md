@@ -2,23 +2,30 @@
 
 # typst-collab
 
-**A self-hosted, real-time collaborative [Typst](https://typst.app) editor.** Open a project, share the link, and edit together: live cursors, a vector live preview that updates as you type, and full language-server intelligence. Built for teams on an internal network, and for AI agents too: every project is also reachable through an MCP server.
+**A self-hosted, real-time collaborative [Typst](https://typst.app) editor.** Open a project, share the link, and edit together: live cursors, a vector live preview that updates as you type, and full language-server intelligence. Real accounts with roles (owner, editor, commenter, viewer), share links for guests, invites, storage quotas and an admin area, so it can serve a team or a class and not only a trusted LAN. AI agents are first-class: every project is reachable through an MCP server with per-user, revocable API tokens.
 
-> **No accounts, no passwords, no authentication, by design.** Anyone who can reach the server can read, edit and delete every project. Run it on a trusted internal network, behind a VPN, or behind a reverse proxy that does the authentication. **Never expose it directly to the internet.** See [Security](#security).
+> **Accounts are on by default** (`AUTH_MODE=accounts`). On the first start the administrator is `admin` / `admin` and the instance is locked down until that password is changed ([first start](#first-start)). For a trusted LAN, or to keep the behaviour of the pre-accounts version, set **`AUTH_MODE=none`**: no sign-in, anyone who can reach the server can read, edit and delete every project ([what it does](#auth_modenone-lan-and-legacy-installs)).
 
 ![Editing a report together: three collaborators, live preview following the cursor](docs/screenshots/workspace-light.png)
 
 More in [Screenshots](#screenshots).
 
+**Documentation:** [Configuration reference](docs/CONFIGURATION.md) · [Operations guide](docs/OPERATIONS.md) (admin, reverse proxy, backup, upgrading, troubleshooting) · [MCP / AI agents](docs/MCP.md) · [Auth and accounts contract](docs/AUTH.md) · [Architecture](docs/ARCHITECTURE.md)
+
+## Contents
+
+[Features](#features) · [Quick start](#quick-start) · [Screenshots](#screenshots) · [Accounts, roles and sharing](#accounts-roles-and-sharing) · [Configuration](#configuration) · [AI agents (MCP)](#connecting-ai-agents-mcp) · [Administration](#administration) · [Security](#security) · [Deployment](#deployment) · [Backup and upgrading](#backup-and-restore) · [Troubleshooting](#troubleshooting) · [Performance](#performance) · [Architecture](#architecture) · [Toolchain, MinIO and fonts](#toolchain-minio-image-and-fonts) · [Development](#development)
+
 ## Features
 
-- **Real-time collaboration** on a Yjs CRDT: multi-cursor editing, selections, "who is in which file" presence. Each browser session gets a random name, avatar and colour (editable); collaborators' IP addresses are shown on hover.
+- **Real-time collaboration** on a Yjs CRDT: multi-cursor editing, selections, "who is in which file" presence. Accounts supply the name, avatar and colour; collaborators' IP addresses are shown on hover (configurable with `SHOW_IPS`).
+- **Accounts, roles and sharing**: sign-in with server-side sessions, project roles (owner / editor / commenter / viewer), instance administrators, **share links** (view, comment or edit, with expiry and use limits, with or without an account), invite links, per-user storage quotas, an audit log. Switch it all off with `AUTH_MODE=none`.
 - **Editor**: CodeMirror 6 with Typst syntax highlighting and the **tinymist** language server (completion, diagnostics, hover, signature help, outline, go to definition, rename, formatting).
 - **Live preview**: Typst compiled to WebAssembly in the browser (`@myriaddreamin/typst.ts`), incremental vector rendering, compile errors surfaced in place.
-- **Projects**: open project list, templates (article, report, CV, letter, slides, ...), ZIP import/export, PDF export, images / fonts / PDFs as assets stored in S3 (MinIO).
+- **Projects**: project list ("My projects", "Shared with me"), templates (article, report, CV, letter, slides, ...), ZIP import/export, PDF export, images / fonts / PDFs as assets stored in S3 (MinIO), comments and suggestions.
 - **Version history**: automatic and named snapshots, diff view, one-click restore.
 - **Packages and fonts**: `@preview` packages are proxied and cached by the server. A preloaded [font pack](#fonts) (New Computer Modern Sans/Mono/Math, Libertinus, Inter, Noto incl. CJK and emoji, STIX Two, Source/Fira/IBM Plex families, ...) plus custom fonts per project.
-- **AI agents over MCP**: a Streamable-HTTP MCP endpoint (`/mcp`) to read and edit files, compile, and *see* rendered pages as images. Agent edits appear live to human collaborators.
+- **AI agents over MCP**: a Streamable-HTTP MCP endpoint (`/mcp`) to read and edit files, compile, and *see* rendered pages as images. Agents authenticate with personal tokens (read or write scope, optionally one project), are attributed in the document, and their edits appear live to human collaborators and can be reviewed and reverted.
 - **Single `docker compose up`**: app, MinIO and bucket bootstrap included. Multi-arch images (amd64 and arm64).
 
 ## Quick start
@@ -27,11 +34,11 @@ Requirements: Docker with the Compose plugin (v2.20+).
 
 ```bash
 git clone <this repo> typst-collab && cd typst-collab
-cp .env.example .env        # optional but recommended: change the MinIO credentials
+cp .env.example .env        # optional but recommended: change the MinIO credentials, set ADMIN_PASSWORD
 docker compose up -d --build
 ```
 
-Open <http://localhost:3000>. The first build downloads the Typst toolchain and the font pack and compiles the web app, so it takes a few minutes (about 6 minutes on a fast connection; the image is about 830 MB). Later rebuilds reuse the cached layers.
+Open <http://localhost:3000>. The first build downloads the Typst toolchain and the font pack and compiles the web app, so it takes a few minutes (about 6 minutes on a fast connection; the image is about 870 MB). Later rebuilds reuse the cached layers.
 
 | URL | What |
 |---|---|
@@ -47,7 +54,36 @@ docker compose down -v     # also delete the app-data and minio-data volumes (de
 
 The stack's compose project name is fixed to `typst-collab` (`name:` in `docker-compose.yml`), so its volumes are always `typst-collab_app-data` and `typst-collab_minio-data`. The local development stack (below) uses a separate project, `typst-collab-dev`.
 
+### First start
+
+In the default `accounts` mode the log shows (`docker compose logs app`):
+
+```
+created the administrator account "admin" with the default password "admin"; it must be changed at first sign-in (the instance is locked down until then)
+```
+
+1. Open the app: you get the sign-in page. Sign in as **`admin` / `admin`**.
+2. You are taken to **"Choose a new password"** (10+ characters). Until you have done this the instance is in *setup state*: only sign-in, password change and sign-out work, and registration, share links, tokens and every project return `403 setup_required`. This does not stop someone who reaches a fresh instance before you: whoever signs in first with `admin`/`admin` chooses the password and owns the instance. **If the server is reachable beyond your own machine or LAN, set `ADMIN_PASSWORD` before the first start** (below).
+3. Create accounts under **Admin > Users** (or send invites), and start working.
+
+To skip the default password, set the first administrator in `.env` **before the first start**: `ADMIN_USERNAME=alice` and `ADMIN_PASSWORD=<10+ characters>` (no forced change then). These two variables are only read when no user exists yet; changing them later has no effect (use the account page or `docker compose exec app typst-collab-admin reset-password <user>`).
+
+If the data already contains projects (an upgrade from the pre-accounts version, or a previous `AUTH_MODE=none` run), the first start also assigns **all of them to the administrator** (`assigned N ownerless project(s) to "admin"`). See [Upgrading](#upgrading).
+
+### `AUTH_MODE=none`: LAN and legacy installs
+
+`AUTH_MODE=none` in `.env` restores the behaviour of the version before accounts:
+
+- **No sign-in at all.** Everyone who can reach the port can list, read, edit, export and delete every project, and use the MCP endpoint. Only run it on a trusted network or behind a VPN / authenticating proxy.
+- Each browser session gets a random name, avatar and colour (editable, kept in the browser); there are no accounts, roles, share links, invites, tokens, quotas or rate limits, and no Share/Admin/Account screens. Presence shows IP addresses (`SHOW_IPS`).
+- MCP is open; the agent's name comes from the `X-Collab-Name` header or the MCP client name.
+- Still applied in this mode: the resource caps that protect the host (`MAX_ZIP_MB`, `LSP_MAX_SESSIONS`, `COMPILE_QUEUE_*`, `WS_MAX_BUFFERED_MB`), 100 MiB per uploaded asset and 2 MiB per text file. `TRUST_PROXY`, `ALLOWED_ORIGINS` and `COOKIE_SECURE` are ignored.
+- Switching is safe in both directions: from `none` to `accounts` the first start gives existing projects to the administrator; from `accounts` back to `none` users, shares and tokens are hidden but not deleted.
+- The server prints one line at start-up: `AUTH_MODE=none: no authentication; ...`, and `GET /api/auth/config` reports `"mode":"none"`.
+
 ## Screenshots
+
+The screenshots show the editor and workspace; the sign-in, share, account and admin screens are not pictured yet. They will be refreshed separately (by someone else, later), so small differences from the current UI are expected.
 
 | | |
 |---|---|
@@ -58,6 +94,219 @@ The stack's compose project name is fixed to `typst-collab` (`name:` in `docker-
 | ![Page diff](docs/screenshots/versions-diff.png) **Version history**: rendered page diff against a named version | ![Agent review](docs/screenshots/agent-review.png) **Agent review**: what an MCP agent changed, with revert |
 | ![Export](docs/screenshots/export-dialog.png) **Export**: PDF/A, PDF/UA, page ranges, PNG and SVG | ![Connect an AI agent](docs/screenshots/mcp-dialog.png) **Connect an AI agent** (MCP) |
 | ![Presentation mode](docs/screenshots/presentation.png) **Presentation mode** (slides template) | ![About](docs/screenshots/about.png) **About** |
+
+## Accounts, roles and sharing
+
+Applies to `AUTH_MODE=accounts` (the default). The full contract is [`docs/AUTH.md`](docs/AUTH.md).
+
+**Roles.** An account is either an instance **admin** or a regular **user**. On each project the strongest of owner (who created it, or who it was transferred to), membership and share link applies: **owner > manager > editor > commenter > viewer**. A **manager** (called **"Admin"** in the project's People list) can do everything an editor can plus manage sharing and the project's settings; only owners (and instance admins) delete or transfer the project and see its storage. Instance admins have owner rights on every project. Whatever the role, a project nobody gave you access to answers "not found".
+
+| Action | viewer | commenter | editor | manager | owner | instance admin |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|
+| Open, read files and assets, live preview, version list, activity | yes | yes | yes | yes | yes | yes |
+| Export PDF / PNG / SVG / ZIP | yes | yes | yes | yes | yes | yes |
+| Comment, reply, suggest edits; resolve own threads | | yes | yes | yes | yes | yes |
+| Edit text, upload / move / delete assets, create and restore versions | | | yes | yes | yes | yes |
+| Accept / reject suggestions, resolve any thread | | | yes | yes | yes | yes |
+| Share (members including other managers, links, invites), rename, set the main file, delete / prune versions | | | | yes | yes | yes |
+| Delete project, transfer ownership, storage view, delete others' comments | | | | | yes | yes |
+| "Copy to my account" | if allowed | if allowed | if allowed | yes | yes | yes |
+| Admin area, all projects, users, settings, audit | | | | | | yes |
+
+A manager cannot change their own role, touch the owner, or give out `manager` through a share link (links and guests are viewer, commenter or editor only). Storage is always charged to the owner.
+
+Viewers and commenters get a read-only editor and the server drops their document changes, so this is enforced server-side, not just in the UI. Guests (share links) get exactly the link's role and never more; they cannot see other projects, use MCP or open the account pages, and can export only while the admin setting "guests can export" is on.
+
+### Sharing
+
+- **Members:** the project's **Share** dialog (owners, project admins (managers) and instance admins) adds existing users by username with a role (admin, editor, commenter, viewer) and a "can copy" switch. Projects they can reach show up under **Shared with me**.
+- **Share links** (`/s/<token>`): role viewer, commenter or editor; expiry (1 hour, 1 day, 7 days, 30 days or never); optional use limit and label; **"Require an account"** (visitors must sign in or register first) and **"Allow copying"**. Without "require an account", visitors become **guests**: they choose a display name and need no account. The address is shown once at creation; revoke a link and its guests are signed out within seconds. At most `MAX_LINKS_PER_PROJECT` (20) active links per project. The admin setting "editor links without an account" can turn anonymous edit links off.
+- **Invites** (`/invite/<token>`): create accounts without e-mail. Admins create them (optionally straight into a project with a role); with `USERS_CAN_INVITE` and `REGISTRATION=invite|open`, regular users can too. Single use, expire after 7 days by default.
+- **Registration mode** (`REGISTRATION`, changeable by admins at runtime): `closed` (default, only admins create accounts), `invite` (accounts only through invite links), `open` (anyone can register at `/register`). There is no e-mail: nobody can reset their own password, an admin issues a temporary password (or use the CLI, see [Administration](#administration)).
+- **Copy to my account** clones a project (files and assets; not history, comments or members) as a new project owned by you; it counts against your storage. Allowed for owners and admins, and for members/links the owner allowed it for.
+- **Transfer ownership:** owner or admin to any account; the previous owner can stay as admin (manager), editor, commenter or viewer. This is how you move projects from the pre-accounts days to a person's own account.
+
+### Quotas and limits
+
+Charged to the **owner** of a project (so a collaborator's uploads use the owner's space); administrators are exempt; nothing is enforced with `AUTH_MODE=none`. Defaults come from the environment, administrators change them under *Admin > Settings*, and set per-user overrides under *Admin > Users*.
+
+| Limit | Default | Variable |
+|---|---|---|
+| Storage per account (unique asset blobs + text + versions of everything it owns) | 1 GiB | `DEFAULT_USER_STORAGE_MB` |
+| Projects per account | unlimited | `DEFAULT_USER_MAX_PROJECTS` |
+| One project's size | unlimited | `MAX_PROJECT_MB` |
+| One uploaded file | 100 MiB | `MAX_UPLOAD_MB` |
+| Files per project (text + assets) | 500 | `MAX_FILES_PER_PROJECT` |
+| Text of one live document | 64 MiB | `MAX_DOC_MB` |
+| Concurrent compiles / editor language servers per account; websockets per address | 2 / 4 / 40 | `MAX_COMPILES_PER_USER`, `MAX_LSP_PER_USER`, `MAX_WS_PER_IP` |
+| API / compile-export / MCP requests per minute | 600 / 30 / 300 | `RATE_LIMIT_*_PER_MIN` |
+
+At **80 %** of the storage limit a meter turns amber; at **100 %** the owner's projects refuse uploads, ZIP imports, copies, new projects and manual versions (with a message naming the owner); **text edits continue until 110 %**, after which edits that add text are removed again by the server (the web app offers "Copy what I typed" first). Deleting assets or old versions frees space (Storage dialog). `0` means unlimited for the limits above. ZIP imports are checked on their real, decompressed size. Every limit and its range: [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md).
+
+## Configuration
+
+Everything is configured through environment variables; with Docker Compose put them in `.env` (see [`.env.example`](.env.example)). All have defaults, and an invalid value stops the server at start-up with a clear message. The ones you will most likely touch:
+
+| Variable | Default | Description |
+|---|---|---|
+| `AUTH_MODE` | `accounts` | `accounts` or `none` (no authentication at all) |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / _(empty)_ | First start only. Without a password: `admin`/`admin` and a forced change |
+| `REGISTRATION` | `closed` | `closed` / `invite` / `open` (runtime-changeable) |
+| `PUBLIC_URL` | _(empty)_ | Public base URL, e.g. `https://typst.example.com`. **Set it behind any proxy**: share/invite links, MCP snippets, allowed origin |
+| `TRUST_PROXY` | `1` in the compose files, `0` with the published-port override | Proxies in front whose `X-Forwarded-*` headers are trusted |
+| `COOKIE_SECURE` | `auto` | `true` for HTTPS deployments |
+| `ALLOWED_ORIGINS` | _(empty)_ | Extra browser origins besides the page's own and `PUBLIC_URL` |
+| `APP_PORT` / `APP_INTERNAL_PORT` | `3000` / `3000` | Host port (published by the override file) / port inside the container (proxies route to it) |
+| `DEFAULT_USER_STORAGE_MB` | `1024` | Storage quota per account |
+| `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | `typstcollab` / `change-me-minio-secret` | MinIO credentials: **change them** before the first start |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+
+**All variables** (auth, cookies, proxy trust, origins, registration, sharing, limits and quotas, rate limits, compile queue, language-server and websocket caps, ZIP, tokens, S3, toolchain build arguments), with defaults, ranges and which apply in `none` mode: [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md). The compose files pass every one of them through.
+
+Using an external S3 (AWS S3, Cloudflare R2, Garage, SeaweedFS, ...): set all `S3_*` variables in `.env`, create the bucket yourself, and start only the app: `docker compose up -d --build --no-deps app`.
+
+## Connecting AI agents (MCP)
+
+The server speaks MCP over Streamable HTTP at `<URL>/mcp`: tools to read and edit files, search, compile with diagnostics, **render pages to PNG so the agent can see the result**, export PDFs, manage versions and comments. The in-app **Connect AI agent** dialog creates a token and shows ready-to-copy snippets. Full guide: [`docs/MCP.md`](docs/MCP.md).
+
+**Accounts mode: create a token** under *Account > Agent tokens* (or in the Connect dialog): a name (becomes `<name> (agent)` in the document), a scope (`read`: only reading, compiling, rendering; `write`: everything your account may do), optionally **one project**, an expiry. The `tcp_...` secret is shown **once**. An agent can never do more than its owner can right now, tokens only work on `/mcp`, edits are attributed to the agent with the owner shown, and the owner's quota applies.
+
+```bash
+# Claude Code
+claude mcp add --transport http typst-collab https://typst.example.com/mcp --header "Authorization: Bearer tcp_XXXXXXXX"
+```
+
+```json
+{
+  "mcpServers": {
+    "typst-collab": { "url": "https://typst.example.com/mcp", "headers": { "Authorization": "Bearer tcp_XXXXXXXX" } }
+  }
+}
+```
+
+The JSON above is for Cursor (`~/.cursor/mcp.json`). The Connect dialog and [`docs/MCP.md`](docs/MCP.md) also have Claude Desktop (through `mcp-remote`), **Codex** (`bearer_token_env_var` in `~/.codex/config.toml`), **Antigravity** (`serverUrl` in `mcp_config.json`), Gemini CLI and VS Code, plus details on scopes, project-restricted tokens and errors. **`AUTH_MODE=none`:** the endpoint is open, use the same commands without the header (the agent's name comes from `X-Collab-Name` or the client name).
+
+## Administration
+
+Admins get an **Admin** area: **Users** (create, roles, disable, reset password, sessions, storage overrides), **Invites**, **Projects** (all projects, size, members, links, transfer ownership, delete), **Settings** (registration, guest options, the instance limits) and **Audit** (sign-ins, changes, link and token events; 90 days). Details and the rotation checklist: [`docs/OPERATIONS.md`](docs/OPERATIONS.md#administration).
+
+Command line, on the same database (also while the server runs):
+
+```bash
+docker compose exec app typst-collab-admin list-users
+docker compose exec app typst-collab-admin create-user alice [--admin] [--password '...'] [--name "Alice"]
+docker compose exec app typst-collab-admin reset-password alice     # prints a one-time temporary password
+```
+
+**Locked out?** There is no e-mail reset by design. `reset-password <admin>` prints a temporary password, signs that user out everywhere, clears their lockout and ends the setup state; the user must choose a new password at the next sign-in. On Coolify run the same commands in the service terminal.
+
+## Security
+
+- **Use HTTPS** for anything beyond a trusted LAN: terminate TLS in a reverse proxy (Caddy, Traefik, Coolify, nginx) or with `tailscale serve`, and set `PUBLIC_URL=https://...`, `COOKIE_SECURE=true` and `TRUST_PROXY` to the number of proxies in front. Without the right `TRUST_PROXY`, logins and edits can fail with `403 bad_origin`, or every user shares one address for lockouts and caps. The proxy must pass websocket upgrades (`/ws/*`) and `X-Forwarded-For`/`-Proto`/`-Host`.
+- **Do not publish MinIO** (the compose files keep the S3 port internal) and change `MINIO_ROOT_PASSWORD`. The bundled MinIO image is frozen and gets no security updates ([MinIO image](#minio-image)).
+- Passwords are stored as argon2id hashes (10+ characters, common passwords refused); sessions, share links, invites and API tokens are random secrets stored **only as SHA-256 hashes** and shown once; sign-in is rate limited with lockouts; cross-origin writes are refused (`Origin` check, strict CSP).
+- **Not encrypted:** there is no end-to-end encryption (the server has to read documents to compile them, run the language server and serve MCP), the bundled storage is unencrypted at rest, and traffic inside the compose network is plain. Use disk or volume encryption (or S3 server-side encryption) if the host is not trusted.
+- **Backups contain secrets:** password hashes, token/link hashes, the audit log with IP addresses and the key for signed PDF links. Protect and encrypt them; restoring an old one resurrects revoked links and old passwords. How to rotate everything: [`docs/OPERATIONS.md`](docs/OPERATIONS.md#security-notes).
+- **Tailscale identity headers are not trusted** for authentication; being on the tailnet is not being signed in.
+- With `AUTH_MODE=none` there is **no authentication or authorization**: do not publish the ports to the internet; bind to an internal interface if needed (e.g. `"10.0.0.5:3000:3000"` in `docker-compose.override.yml`), or put it behind a VPN or an authenticating proxy (OAuth2 Proxy, Authelia, Cloudflare Access).
+
+## Deployment
+
+### Docker Compose
+
+`docker compose up -d --build` loads `docker-compose.yml` plus `docker-compose.override.yml`, which publishes the app on `${APP_PORT:-3000}` and the MinIO console on `${MINIO_CONSOLE_PORT:-9001}` and sets `TRUST_PROXY=0` (the port is reachable directly, so forwarding headers from clients are not trusted). **If you put a reverse proxy on the same host in front of that published port, set `TRUST_PROXY=1` in `.env`** (and `PUBLIC_URL`, `COOKIE_SECURE=true`). The base file alone publishes no ports and defaults `TRUST_PROXY` to `1`, which is what proxy platforms need.
+
+### Coolify (or any reverse-proxy platform)
+
+`docker-compose.yml` publishes **no host ports**, so it works as-is with Coolify, Traefik, Caddy or Portainer; the host-port mappings live in `docker-compose.override.yml`, which only plain `docker compose up` loads (Coolify runs `docker compose -f docker-compose.yml ...`, which skips it).
+
+1. In Coolify create a **Docker Compose** resource from this repository (compose file: `docker-compose.yml`).
+2. Set the domain of the **`app`** service, including the container port, e.g. `https://typst.example.com:3000`. The port after the domain is `APP_INTERNAL_PORT` (default `3000`; to change it set `APP_INTERNAL_PORT` in the resource's variables and use the same number in the domain).
+3. Environment variables of the resource:
+   - `AUTH_MODE` (leave `accounts`, or `none` only for a private network),
+   - `PUBLIC_URL=https://typst.example.com`,
+   - `TRUST_PROXY=1` (the default; use `2` if another proxy such as Cloudflare sits in front of Coolify's),
+   - `COOKIE_SECURE=true`,
+   - `ADMIN_USERNAME` and `ADMIN_PASSWORD` (a strong password, so the instance is never reachable with `admin`/`admin`),
+   - `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`.
+4. Leave `minio` without a domain. Persistent volumes (`app-data`, `minio-data`) are created by Coolify automatically.
+
+WebSockets (`/ws/yjs/*`, `/ws/lsp/*`) and the MCP endpoint (`/mcp`) work through Coolify's proxy without extra configuration. Run admin commands from the service's terminal (`bun run admin list-users`).
+
+### Private deployment on your tailnet (Tailscale)
+
+`docker-compose.tailscale.yml` runs the whole stack **without publishing anything**: a `tailscale` sidecar joins your tailnet and `tailscale serve` proxies `https://typst-collab.<your-tailnet>.ts.net` to the app. Only devices on your tailnet (and allowed by your ACLs) can reach it, including WebSockets (`/ws/*`) and the MCP endpoint (`/mcp`, so agents on your tailnet can connect to `https://typst-collab.<your-tailnet>.ts.net/mcp`).
+
+```bash
+TS_AUTHKEY=tskey-auth-xxxxxxxx docker compose -f docker-compose.tailscale.yml up -d --build
+```
+
+1. Create an auth key at <https://login.tailscale.com/admin/settings/keys> (reusable is convenient; if the key is tagged also set `TS_EXTRA_ARGS=--advertise-tags=tag:typst-collab`).
+2. In the Tailscale admin console enable **MagicDNS** and **HTTPS certificates** (DNS page). No certificates / no HTTPS? Use the HTTP variant: `TS_SERVE_PROTO=http` (served at `http://typst-collab.<tailnet>.ts.net`; some browser features such as the installable app and Keyboard Lock need HTTPS; keep `COOKIE_SECURE` on `auto`).
+3. Set in `.env`: `PUBLIC_URL=https://typst-collab.<your-tailnet>.ts.net` and `COOKIE_SECURE=true`, change the MinIO credentials, and consider `ADMIN_PASSWORD`.
+4. Open the node's URL from any device on your tailnet and sign in. Collaborators' presence shows their Tailscale IPs.
+
+**Accounts still apply** in this edition. `TRUST_PROXY` defaults to `1` here because the sidecar is the single proxy in front of the app, so the client address is taken from the forwarded headers it adds (`PUBLIC_URL` and `COOKIE_SECURE=true` are recommended because they make login and the cookie flags independent of which forwarding headers arrive). Tailscale's own identity headers (`Tailscale-User-Login`, ...) are **not** used for authentication. With `AUTH_MODE=none` everyone who may reach the node can edit everything, so use ACLs/tags.
+
+Variables: `TS_AUTHKEY` (required), `TS_HOSTNAME` (default `typst-collab`), `TS_EXTRA_ARGS`, `TS_SERVE_PROTO` (`https`|`http`), `TAILSCALE_IMAGE`. Node state lives in the `tailscale-state` volume, so the key is only needed on first start. The sidecar uses userspace networking (no `/dev/net/tun`, no extra capabilities), so it also runs under Coolify: use this file as the compose file and do **not** assign any domain to a service (Coolify would then publish it through its proxy). The app listens on port 3000 in this file (`APP_INTERNAL_PORT` is not used). The data volumes are the same as the plain compose file (`name: typst-collab`), so you can switch between the two.
+
+### Behind your own reverse proxy
+
+Caddy, nginx and the required headers: [`docs/OPERATIONS.md`](docs/OPERATIONS.md#reverse-proxy-and-tls).
+
+## Backup and restore
+
+All state is in two named volumes (`<project>_app-data`, `<project>_minio-data`): SQLite (accounts, projects, Yjs history, versions, audit log) in `app-data`, and the asset blobs in `minio-data`. Stop the app, tar both volumes, start the app; commands for volume snapshots, restoring and an S3 mirror are in [`docs/OPERATIONS.md`](docs/OPERATIONS.md#backup-and-restore). Individual projects can also be exported from the UI as ZIP (files and assets only) and re-imported on the home page. Backups contain hashed passwords and tokens: see [Security](#security).
+
+## Upgrading
+
+```bash
+git pull
+docker compose up -d --build        # rebuilds the image, keeps volumes
+```
+
+Data lives in volumes and survives rebuilds; schema migrations run automatically at start and are append-only. **Take a [backup](#backup-and-restore) first.** Changing `TYPST_VERSION` / `TINYMIST_VERSION` only needs a rebuild of the `app` image.
+
+**From the pre-accounts version:**
+
+- **Keep the old behaviour:** set `AUTH_MODE=none` before the first start of the new version. Nothing else changes.
+- **Use accounts (default):** the first start creates the administrator and **assigns every existing project to them**. Sign in as `admin`/`admin` (or your `ADMIN_*`), choose a password, create accounts, and use *Admin > Projects > Transfer* to give projects to their people (versions, comments and authorship stay).
+- After switching to accounts, browsers need to sign in and **MCP agents need tokens** (they get `401` until configured, see [MCP](docs/MCP.md)).
+- Switching back to `none` is safe (users, shares and tokens are hidden, not deleted). Downgrading to the old code is not supported in place: restore your pre-upgrade backup. More in [`docs/OPERATIONS.md`](docs/OPERATIONS.md#upgrading).
+
+### End-to-end tests
+
+`e2e/` holds a Playwright suite that starts its own MinIO, servers and data dir on random ports (nothing of your dev stack is touched).
+
+    bun run e2e:install   # once: dependencies + Chromium
+    bun run e2e:smoke     # fast @smoke subset (about 35 s)
+    bun run e2e           # full suite, both auth modes (about 45 s)
+    bun run e2e:ui        # Playwright UI mode
+
+Needs docker (or `E2E_S3_ENDPOINT`), `typst`/`tinymist` from `.tools` (`scripts/fetch-tools.sh`) and ideally the font pack
+(`scripts/fetch-fonts.sh`). Details, CI jobs and how to add tests: [e2e/README.md](e2e/README.md).
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Every call answers `403 setup_required` / "Choose a new password" | The default `admin`/`admin` password is still in place: sign in and change it. Forgot it already? `docker compose exec app typst-collab-admin reset-password admin` |
+| Locked out, `429 too_many_attempts` | Wait for the countdown, or reset the password with the CLI (clears the lockout). Behind a proxy set `TRUST_PROXY` so users are not counted as one address |
+| Login "works" but you are signed out immediately (cookie not set) | `Secure` cookie over plain HTTP (`COOKIE_SECURE=true` with an `http://` URL; browsers drop it). Use HTTPS or `COOKIE_SECURE=auto` |
+| `403 bad_origin` behind a proxy | Set `PUBLIC_URL` to the URL users type and `TRUST_PROXY=1`; make the proxy pass `Host` / `X-Forwarded-Host`; extra origins go in `ALLOWED_ORIGINS` |
+| `429 rate_limited`, "too many editor sessions", `503 busy` | Rate limits and caps ([Configuration](docs/CONFIGURATION.md)): wait for `Retry-After`, close editor tabs, or raise the limit (admin settings) |
+| "Storage full" / `quota_exceeded` | The owner reached 100 % of their storage: free space (delete assets and old versions) or raise the limit in *Admin > Users* |
+| Share and invite links show the wrong host | Set `PUBLIC_URL` |
+| `app` crash-loops after a config change | `docker compose logs app`: an invalid value stops the server with `Invalid <NAME>: ...` |
+| Port in use / MinIO or S3 errors / fonts / packages / preview differs from PDF | See the full table in [`docs/OPERATIONS.md`](docs/OPERATIONS.md#troubleshooting) |
+
+Logs: `docker compose logs -f app`. Health: `curl http://localhost:3000/api/health`; `GET /api/auth/config` shows the mode and whether setup is pending.
+
+## Performance
+
+- The web build ships **brotli sidecars** created at image build time: the 28 MB Typst WebAssembly is served as about 7 MB, with `ETag`, `Range` and streaming, and the server does not compress anything at start-up. Behind a CDN, cache `/assets/*` and `/typst-fonts/*` only (never `/api`, `/mcp`, `/ws` or the share/invite pages).
+- Compiles and language servers are what limit a host: every editor tab runs one `tinymist` process (about 65-95 MB). `LSP_MAX_SESSIONS` (40) caps them server-wide, `COMPILE_QUEUE_MAX` (64) and `COMPILE_QUEUE_TIMEOUT_S` (45) bound the compile queue (overflow answers `503 busy` immediately), `MAX_COMPILES_PER_USER` / `MAX_LSP_PER_USER` keep one person from taking all slots, a websocket peer that stops reading is dropped after `WS_MAX_BUFFERED_MB`, and `APP_MEM_LIMIT` bounds the container. Raise `APP_MEM_LIMIT` before `LSP_MAX_SESSIONS` for more concurrent editors. Run a single app instance (limits and lockouts are per process).
+- Details and measurements: [`docs/OPERATIONS.md`](docs/OPERATIONS.md#performance), [Load tests](#load-tests).
 
 ## Architecture
 
@@ -107,37 +356,9 @@ flowchart LR
 - **Text files** live only in the project's Yjs document (persisted in SQLite). **Assets** (images, fonts, PDFs) are content-addressed blobs in S3.
 - The server keeps an on-disk **workspace** per open project, in sync with the live document, for the `typst` CLI and tinymist.
 - The **browser compiler** decides which Typst version users see while editing; the server's `typst` CLI and `tinymist` are pinned to the same version (see [Typst version pinning](#typst-version-pinning)).
+- **Accounts** (`AUTH_MODE=accounts`): users, sessions, project members, share links, invites, token hashes, usage and the audit log live in the same SQLite database; one policy table decides every REST route, both websockets and every MCP tool. Yjs documents and the S3 layout are unchanged. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#auth-layer-appsserversrcauth) and [`docs/AUTH.md`](docs/AUTH.md).
 
-## Configuration
-
-Everything is configured through environment variables; with Docker Compose put them in `.env` (see [`.env.example`](.env.example)). All have defaults.
-
-| Variable | Default | Description |
-|---|---|---|
-| `APP_PORT` | `3000` | Host port for the web UI / API / MCP (published by `docker-compose.override.yml`, i.e. plain `docker compose up`) |
-| `APP_INTERNAL_PORT` | `3000` | Port the server listens on inside the container. Reverse proxies / Coolify route to this port |
-| `PUBLIC_URL` | _(empty)_ | Public base URL, used for the "Connect AI agent" snippets and PDF links, e.g. `http://typst.lan:3000` |
-| `APP_MEM_LIMIT` | `2g` | Memory limit of the app container |
-| `MINIO_ROOT_USER` | `typstcollab` | MinIO root user (also used as the app's S3 access key by default). **Change it.** |
-| `MINIO_ROOT_PASSWORD` | `change-me-minio-secret` | MinIO root password (min. 8 chars). **Change it before first start.** |
-| `MINIO_CONSOLE_PORT` | `9001` | Host port for the MinIO console |
-| `MINIO_API_PORT` | `9000` | Host port for the S3 API; only used if you uncomment the mapping in `docker-compose.override.yml` |
-| `MINIO_MEM_LIMIT` | `1g` | Memory limit of the MinIO container |
-| `MINIO_IMAGE` / `MC_IMAGE` | `docker.io/bitnamilegacy/minio:2025.7.23-debian-12-r5` | S3 server image, and the image providing `mc` for bucket creation (see [MinIO image](#minio-image)) |
-| `S3_ENDPOINT` | `http://minio:9000` | S3 endpoint the app talks to |
-| `S3_REGION` | `us-east-1` | S3 region |
-| `S3_BUCKET` | `typst-collab` | Bucket name (created privately by `minio-init`) |
-| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | `MINIO_ROOT_*` | S3 credentials |
-| `S3_FORCE_PATH_STYLE` | `true` | Path-style addressing (required for MinIO) |
-| `PACKAGE_CACHE_DIR` | `/data/packages` | Cache of `@preview` package archives served to browsers |
-| `TYPST_VERSION` / `TINYMIST_VERSION` | `0.14.2` / `0.14.20` | **Build-time**: toolchain versions baked into the image. Defaults live in [`scripts/versions.env`](scripts/versions.env) |
-| `FONT_PACK` | `basic` | **Build-time**: `basic` or `full`, see [Fonts](#fonts) |
-| `FONT_DIR` | `/usr/share/fonts/typst-collab` | Directory of the font pack (passed to `typst`/`tinymist` as `--font-path`, listed at `/api/fonts/default`). Set in the image; in development `<repo>/.tools/fonts` is used if it exists; empty disables the pack |
-| `EXTRA_FONT_PACKAGES` | _(empty)_ | **Build-time**: extra apt font packages installed as system fonts, e.g. `fonts-noto-cjk-extra` |
-
-Set inside the image (rarely changed): `PORT=3000`, `DATA_DIR=/data`, `WEB_DIST_DIR=/app/apps/web/dist`, `FONT_DIR`, `TYPST_BIN`, `TINYMIST_BIN`. The app image runs as a non-root user (`bun`), under `tini`, with a health check on `/api/health`.
-
-Using an external S3 (AWS S3, Cloudflare R2, Garage, SeaweedFS, ...): set all `S3_*` variables in `.env`, create the bucket yourself, and start only the app: `docker compose up -d --build --no-deps app`.
+## Toolchain, MinIO image and fonts
 
 ### Typst version pinning
 
@@ -160,7 +381,7 @@ MinIO stopped publishing community Docker images: `minio/minio` on Docker Hub an
 
 Alternatives: set `MINIO_IMAGE` to your own mirror/build (`go build` from [github.com/minio/minio](https://github.com/minio/minio) at a release tag works; the `minio` service uses `entrypoint: minio` and mounts its volume at `/bitnami/minio/data`, adapt if your image differs), or use any other S3 server as described above.
 
-## Fonts
+### Fonts
 
 The image ships a preloaded **font pack**, so documents using common families compile without `unknown font family` warnings, on the server (PDF export, MCP, language server) and in the browser preview. The fonts are fetched and checksum-verified while the image is built (they are not stored in git); licences are in [`FONTS-LICENSES.md`](FONTS-LICENSES.md) and in `/usr/share/fonts/typst-collab/licenses/`. Almost everything is SIL OFL 1.1 or the GUST Font License (Roboto: Apache 2.0).
 
@@ -173,75 +394,6 @@ Choose at build time: `FONT_PACK=full docker compose up -d --build` (or set `FON
 
 Project fonts (the `fonts/` folder of a project) take precedence over the pack when family names collide. For local development run `scripts/fetch-fonts.sh [basic|full]` (needs Docker; installs into `.tools/fonts`, picked up automatically). The pack recipe is [`scripts/font-pack.sh`](scripts/font-pack.sh); checksums of the upstream downloads are in `scripts/fonts.sha256` (a rolling upstream such as CTAN can change; review the change, then re-run with `FONTS_UPDATE_SUMS=1` to refresh them).
 
-## Connecting AI agents (MCP)
-
-The server speaks MCP over Streamable HTTP at `http://HOST:3000/mcp` (no authentication). Tools cover projects, files (read / write / search / edit), assets, compile with diagnostics, **rendering pages to PNG so the agent can see the result**, PDF export links and versions. The in-app "Connect AI agent" dialog shows ready-to-copy snippets using `PUBLIC_URL`.
-
-**Claude Code**
-
-```bash
-claude mcp add --transport http typst-collab http://HOST:3000/mcp
-```
-
-**Claude Desktop / Cursor / other clients** (JSON config; clients without native HTTP support can bridge with `mcp-remote`):
-
-```json
-{
-  "mcpServers": {
-    "typst-collab": {
-      "url": "http://HOST:3000/mcp"
-    }
-  }
-}
-```
-
-```json
-{
-  "mcpServers": {
-    "typst-collab": {
-      "command": "npx",
-      "args": ["-y", "mcp-remote", "http://HOST:3000/mcp", "--allow-http"]
-    }
-  }
-}
-```
-
-## Backup and restore
-
-All state is in two named volumes (`<project>_app-data`, `<project>_minio-data`): SQLite (projects, Yjs history, versions) and workspaces/package cache in `app-data`, and the asset blobs in `minio-data`. **Back up both consistently**: stop the app first, or accept that a live backup may be slightly inconsistent.
-
-**Volume snapshot** (simplest; replace `typst-collab` with your compose project name, see `docker volume ls`):
-
-```bash
-docker compose stop app
-docker run --rm -v typst-collab_app-data:/data -v "$PWD":/backup alpine \
-  tar czf /backup/app-data.tgz -C /data .
-docker run --rm -v typst-collab_minio-data:/data -v "$PWD":/backup alpine \
-  tar czf /backup/minio-data.tgz -C /data .
-docker compose start app
-```
-
-Restore: create the (empty) volumes, extract the archives into them with the same `tar xzf` commands, then `docker compose up -d`. To keep file ownership intact, extract as root (the default in the commands above) and avoid `--no-same-owner`.
-
-**S3 mirror** (assets only, can run while live; expose the S3 API port first by uncommenting the `9000` mapping in `docker-compose.override.yml`):
-
-```bash
-mc alias set tc http://HOST:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD"
-mc mirror --overwrite tc/typst-collab ./backup/typst-collab      # backup
-mc mirror --overwrite ./backup/typst-collab tc/typst-collab      # restore
-```
-
-Individual projects can also be exported from the UI as ZIP (`/api/projects/:id/export.zip`) and re-imported on the home page.
-
-## Upgrading
-
-```bash
-git pull
-docker compose up -d --build        # rebuilds the image, keeps volumes
-```
-
-Data lives in volumes and survives rebuilds. Before upgrading across versions, take a [backup](#backup-and-restore). Changing `TYPST_VERSION` / `TINYMIST_VERSION` only needs a rebuild of the `app` image.
-
 ## Development
 
 Requirements: [Bun](https://bun.sh) (1.3+), Docker (for MinIO).
@@ -249,6 +401,7 @@ Requirements: [Bun](https://bun.sh) (1.3+), Docker (for MinIO).
 ```bash
 bun install
 scripts/dev.sh run      # starts MinIO (docker), fetches typst + tinymist + the font pack into .tools/, runs `bun run dev`
+# the dev script runs the server with AUTH_MODE=none (no sign-in) unless you set it:  AUTH_MODE=accounts scripts/dev.sh run
 ```
 
 or step by step:
@@ -271,61 +424,22 @@ bun run dev                                     # server (watch) + web (vite)
 
 The dev stack runs as its **own compose project, `typst-collab-dev`** (`-p` in `scripts/dev.sh` and `name:` in `docker-compose.dev.yml`) with its own containers and volumes (`typst-collab-dev_minio-data`). It is independent of the production stack `typst-collab`, so running or tearing down (`down -v`) one can never touch the other's data. Note that the dev server keeps project metadata in `./data` (SQLite) and blobs in MinIO: if you delete the MinIO volume but keep `./data`, assets are reported as missing (re-upload them) until you also reset `./data`. Both stacks publish MinIO console port 9001 by default; set `MINIO_CONSOLE_PORT` in `.env` if you run them side by side.
 
-Layout: `packages/shared` (types, path rules, Yjs layout), `apps/server` (Hono server; `core`, `compile`, `mcp`, `lsp`), `apps/web` (React + Vite). Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+### Load tests
 
-## Security
-
-typst-collab has **no authentication or authorization**. Everyone with network access can read, modify and delete all projects, call the MCP tools and see collaborators' IP addresses. This is intentional for internal deployments.
-
-- Do **not** publish the ports to the internet. Bind to an internal interface if needed (e.g. `"10.0.0.5:3000:3000"` in `docker-compose.override.yml`).
-- If you need remote access, put it behind a VPN (WireGuard, Tailscale) or a reverse proxy that authenticates users (OAuth2 Proxy, Authelia, Cloudflare Access, ...). The proxy must pass WebSocket upgrades (`/ws/*`) and set `X-Forwarded-For` (used to display client IPs).
-- Change `MINIO_ROOT_PASSWORD` before first start, and do not publish the MinIO ports.
-- The image runs as a non-root user; the MinIO image is frozen (see [MinIO image](#minio-image)).
-
-## Private deployment on your tailnet (Tailscale)
-
-`docker-compose.tailscale.yml` runs the whole stack **without publishing anything**: a `tailscale` sidecar joins your tailnet and `tailscale serve` proxies `https://typst-collab.<your-tailnet>.ts.net` to the app. Only devices on your tailnet (and allowed by your ACLs) can reach it, including WebSockets (`/ws/*`) and the MCP endpoint (`/mcp`, so agents on your tailnet can connect to `https://typst-collab.<your-tailnet>.ts.net/mcp`).
+[`scripts/loadtest/`](scripts/loadtest) holds standalone load / performance scripts (static assets, Yjs editing under load, compile queue, tinymist sessions, ZIP import, stalled peers, browser timings). They are not a workspace package and not part of the Docker image. Each script starts its **own** server on port 3500 (never 3000/5173/9000) against a throw-away S3 bucket:
 
 ```bash
-TS_AUTHKEY=tskey-auth-xxxxxxxx docker compose -f docker-compose.tailscale.yml up -d --build
+(cd scripts/loadtest && bun install)                # once (yjs, y-protocols, playwright-core, fflate)
+eval "$(scripts/dev.sh env)"                        # PATH, TYPST_BIN, TINYMIST_BIN, S3_* (use a throw-away bucket: S3_BUCKET=loadtest-$RANDOM)
+export WEB_DIST_DIR=$PWD/apps/web/dist              # a built SPA (bun run build)
+bun scripts/loadtest/static-bench.ts cold           # one script per topic; see the header comment of lib.ts for the list and the env switches
+bun scripts/loadtest/compile-lsp-bench.ts --only compile,lsp
+bun scripts/loadtest/ws-slow-bench.ts               # peers that stop reading
 ```
 
-1. Create an auth key at <https://login.tailscale.com/admin/settings/keys> (reusable is convenient; if the key is tagged also set `TS_EXTRA_ARGS=--advertise-tags=tag:typst-collab`).
-2. In the Tailscale admin console enable **MagicDNS** and **HTTPS certificates** (DNS page). No certificates / no HTTPS? Use the HTTP variant: `TS_SERVE_PROTO=http` (served at `http://typst-collab.<tailnet>.ts.net`; some browser features such as the installable app and Keyboard Lock need HTTPS).
-3. Set `PUBLIC_URL=https://typst-collab.<your-tailnet>.ts.net` so the "Connect AI agent" snippets show the right address, and change the MinIO credentials (`.env`).
-4. Open the node's URL from any device on your tailnet. Collaborators' presence shows their Tailscale IPs.
+`LT_SRC=<other checkout>` runs the same script against another revision (before/after); `LT_DOCKER=1` runs the server in a Linux container. Results go to `LT_RESULTS_DIR` (default `../results` next to the repo).
 
-Variables: `TS_AUTHKEY` (required), `TS_HOSTNAME` (default `typst-collab`), `TS_EXTRA_ARGS`, `TS_SERVE_PROTO` (`https`|`http`), `TAILSCALE_IMAGE`. Node state lives in the `tailscale-state` volume, so the key is only needed on first start. The sidecar uses userspace networking (no `/dev/net/tun`, no extra capabilities), so it also runs under Coolify: use this file as the compose file and do **not** assign any domain to a service (Coolify would then publish it through its proxy). Use tailnet ACLs/tags to control who may connect: the app itself has no authentication. The data volumes are the same as the plain compose file (`name: typst-collab`), so you can switch between the two.
-
-## Deploying on Coolify (or any reverse-proxy platform)
-
-`docker-compose.yml` publishes **no host ports**, so it works as-is with Coolify, Traefik, Caddy or Portainer; the host-port mappings live in `docker-compose.override.yml`, which only plain `docker compose up` loads (Coolify runs `docker compose -f docker-compose.yml ...`, which skips it).
-
-1. In Coolify create a **Docker Compose** resource from this repository (compose file: `docker-compose.yml`).
-2. Set the domain of the **`app`** service, including the container port, e.g. `https://typst.example.com:3000`. The port after the domain is `APP_INTERNAL_PORT` (default `3000`).
-3. To use a different port, set `APP_INTERNAL_PORT` (e.g. `8080`) in the resource's environment variables and use the same number in the domain. The server (`PORT`), the health check and the exposed port all follow it.
-4. Set `PUBLIC_URL` to the public URL (e.g. `https://typst.example.com`) so the MCP snippets show the right address, and change `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`.
-5. Leave `minio` without a domain: it only needs to be reachable from `app` inside the compose network. Persistent volumes (`app-data`, `minio-data`) are created by Coolify automatically.
-
-WebSockets (`/ws/yjs/*`, `/ws/lsp/*`) and the MCP endpoint (`/mcp`) work through Coolify's proxy without extra configuration. Remember there is no authentication; protect the domain with Coolify's access controls, a VPN or an authenticating proxy if it is reachable from outside your network.
-
-## Troubleshooting
-
-- **Port already in use**: set `APP_PORT` / `MINIO_CONSOLE_PORT` in `.env`, then `docker compose up -d`.
-- **`app` stays in "waiting" / MinIO errors**: check `docker compose logs minio minio-init`. If you changed `MINIO_ROOT_USER/PASSWORD` *after* the first start, the old credentials are stored in the `minio-data` volume: either change them back, or delete the volume (`docker compose down -v`, destroys data) / change the credentials with `mc admin user`.
-- **`access denied` / signature errors from the app**: `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` must match the MinIO root credentials (they default to them). Set `S3_FORCE_PATH_STYLE=true` for MinIO.
-- **Preview and exported PDF differ / "unknown function"**: the browser and the server run different Typst versions. Check `TYPST_VERSION` against [Typst version pinning](#typst-version-pinning).
-- **`unknown font family: ...`**: the family is not in the [font pack](#fonts) (check `GET /api/fonts/default`) nor in the project's `fonts/` folder. Upload the font files into the project's `fonts/` folder (used by the preview and by the server). Traditional Chinese / Japanese / Korean fonts are in the `full` pack (`FONT_PACK=full docker compose build app`); the `basic` pack has Noto Sans CJK SC (Regular + Bold) only.
-- **`@preview` packages fail to download**: the server (and `typst` / `tinymist`) fetch packages from `https://packages.typst.org` on first use, so the app container needs outbound HTTPS (configure the proxy for the container if needed: `HTTPS_PROXY` in `docker-compose.yml`).
-- **Air-gapped installs**: pre-seed the caches on a connected machine and copy them into the `app-data` volume:
-  - browser-facing proxy cache `PACKAGE_CACHE_DIR` (`/data/packages`): files named `<name>-<version>.tar.gz` fetched from `https://packages.typst.org/preview/` plus `index.json`;
-  - server-side `typst` / `tinymist` cache `<PACKAGE_CACHE_DIR>/typst` (`/data/packages/typst`): the layout of `typst`'s own cache (`preview/<name>/<version>/...`; run `typst compile` on a connected machine and copy `~/.cache/typst/packages/`).
-
-  ```bash
-  docker run --rm -v typst-collab_app-data:/data -v "$PWD/seed":/seed alpine sh -c \
-    'mkdir -p /data/packages/typst && cp -r /seed/packages/. /data/packages/ && cp -r /seed/typst-packages/. /data/packages/typst/ && chown -R 1000:1000 /data'
-  ```
-- **Logs**: `docker compose logs -f app`. Health: `curl http://localhost:3000/api/health`.
+Layout: `packages/shared` (types, path rules, Yjs layout), `apps/server` (Hono server; `core`, `compile`, `mcp`, `lsp`), `apps/web` (React + Vite). Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Review, activity and export APIs
 

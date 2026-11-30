@@ -32,7 +32,7 @@ export function SpellMenu() {
     { heading: "Language" },
     { id: "auto", label: "Automatic", hint: "Follows #set text(lang: …), then the project and browser language", checked: auto, onSelect: () => p.set("lang", "auto") },
     ...SPELL_LANGS.map((l) => ({ id: `l-${l.code}`, label: l.label, checked: p.lang === l.code, onSelect: () => p.set("lang", l.code) })),
-    { id: "proj", label: "Use this language for the whole project", disabled: auto, onSelect: () => setProjectLanguage(session, p.lang) },
+    { id: "proj", needs: "edit", label: "Use this language for the whole project", disabled: auto, onSelect: () => setProjectLanguage(session, p.lang) },
     { separator: true },
     { id: "comments", label: "Check comments", checked: p.checkComments, onSelect: () => p.set("checkComments", !p.checkComments) },
     { id: "writing", label: "Writing checks", hint: "Repeated words and double spaces", checked: p.writingChecks, onSelect: () => p.set("writingChecks", !p.writingChecks) },
@@ -44,8 +44,8 @@ export function SpellMenu() {
 
   return (
     <>
-      <button ref={ref} type="button" className={`sb-btn${p.enabled ? "" : " sb-off"}`} aria-haspopup="menu" aria-expanded={open} aria-label={`${label}. Spelling settings`} onClick={() => setOpen((o) => !o)}>
-        <SpellCheck2 size={13} /><span className="tnum">{label}</span>
+      <button ref={ref} type="button" className={`sb-btn${p.enabled ? "" : " sb-off"}`} aria-haspopup="menu" aria-expanded={open} aria-label={`${label}${p.enabled && shown !== "auto" ? ` ${spellLangByCode(shown)?.code.toUpperCase() ?? shown.toUpperCase()}` : ""}. Spelling settings`} onClick={() => setOpen((o) => !o)}>
+        <SpellCheck2 size={13} /><span className="tnum">{label}</span>{" "}
         {p.enabled && shown !== "auto" && <span className="sb-lang"><Languages size={11} />{spellLangByCode(shown)?.code.toUpperCase() ?? shown.toUpperCase()}</span>}
       </button>
       <Menu open={open} onClose={() => setOpen(false)} anchor={ref} placement="top-start" label="Spelling" items={menu} />

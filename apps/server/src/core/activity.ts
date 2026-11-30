@@ -28,7 +28,8 @@ const toEvent = (r: Row): ActivityEvent => ({
 });
 
 /** Stable key of an actor for aggregation / agent-session lookup. */
-export const actorKey = (a: ClientIdentity | null | undefined) => (a ? `${a.kind ?? "human"}:${a.name}` : "");
+/** Who an event belongs to: the stable author id when the server stamped one (accounts mode), else the name. */
+export const actorKey = (a: ClientIdentity | null | undefined) => (a ? `${a.kind ?? "human"}:${a.authorId ?? a.name}` : "");
 
 export const editDetail = (added: number, removed: number) => `+${added} −${removed} chars`;
 

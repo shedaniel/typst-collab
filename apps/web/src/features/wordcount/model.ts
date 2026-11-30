@@ -2,7 +2,8 @@ import { create } from "zustand";
 import { getFiles, getMeta, getWordCountExclude, isTextPath } from "@typst-collab/shared";
 import type { CollabSession } from "~/features/collab/session";
 import { useUi } from "~/lib/uiStore";
-import { countSource, EMPTY, isExcluded, type CountOptions, type Counts } from "./count";
+import { countSource, EMPTY, isExcluded, sanitizeGlobs, validGlob, MAX_GLOBS, type CountOptions, type Counts } from "./count";
+import { requestIdle } from "~/lib/idle";
 
 interface WordCountState {
   perFile: Record<string, Counts>;
@@ -28,7 +29,7 @@ export function startWordCountModel(session: CollabSession): () => void {
   const dirty = new Set<string>();
   let all = true;
   let timer = 0;
-  let idle = 0;
+  let cancelIdle: () => void = () => {};
 
   const run = () => {
     const opts = countOptions();
@@ -46,13 +47,13 @@ export function startWordCountModel(session: CollabSession): () => void {
     for (const k of [...cache.keys()]) if (!files.has(k)) cache.delete(k);
     dirty.clear();
     all = false;
-    useWordCount.getState().set({ perFile: next, exclude: getWordCountExclude(session.doc) });
+    useWordCount.getState().set({ perFile: next, exclude: sanitizeGlobs(getWordCountExclude(session.doc)) });
   };
 
   const schedule = () => {
     window.clearTimeout(timer);
     timer = window.setTimeout(() => {
-      if ("requestIdleCallback" in window) { cancelIdleCallback(idle); idle = requestIdleCallback(run, { timeout: 1500 }); } else run();
+      cancelIdle(); cancelIdle = requestIdle(run, 1500);
     }, 500);
   };
 
@@ -64,7 +65,7 @@ export function startWordCountModel(session: CollabSession): () => void {
   const onSync = (synced: boolean) => { if (synced) { all = true; schedule(); } };
   session.provider.on("sync", onSync);
   schedule();
-  return () => { window.clearTimeout(timer); cancelIdleCallback(idle); files.unobserveDeep(onFiles as never); meta.unobserve(onMeta); unsubUi(); session.provider.off("sync", onSync); };
+  return () => { window.clearTimeout(timer); cancelIdle(); files.unobserveDeep(onFiles as never); meta.unobserve(onMeta); unsubUi(); session.provider.off("sync", onSync); };
 }
 
 export function totals(perFile: Record<string, Counts>, exclude: string[]): { total: Counts; included: number } {
@@ -77,6 +78,9 @@ export function totals(perFile: Record<string, Counts>, exclude: string[]): { to
   return { total, included };
 }
 
-export function setExclusions(session: CollabSession, list: string[]) {
-  getMeta(session.doc).set("wordCountExclude", [...new Set(list)]);
+/** Validate on write: only acceptable patterns (length, count) reach the shared document. Returns false when something was refused. */
+export function setExclusions(session: CollabSession, list: string[]): boolean {
+  const clean = sanitizeGlobs(list);
+  getMeta(session.doc).set("wordCountExclude", clean);
+  return clean.length === new Set(list).size && list.every(validGlob) && new Set(list).size <= MAX_GLOBS;
 }

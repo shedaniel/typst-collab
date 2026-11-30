@@ -270,7 +270,7 @@ describe.skipIf(!haveTinymist)("tinymist bridge (real tinymist)", () => {
       const answers = await Promise.all(burst);
       // without latest-wins this took 30 x the miss timeout (~27 s): past the browser client's 12 s request timeout,
       // so most answers arrived for requests the client had already dropped ("response for non-existent request")
-      expect(Date.now() - t0).toBeLessThan(4000);
+      expect(Date.now() - t0).toBeLessThan(12_000); // (it failed once at 4 s on a CPU-starved machine; the broken behaviour takes ~27 s)
       expect(answers.every((a) => Array.isArray(a.result))).toBe(true);
     } finally {
       client.close();

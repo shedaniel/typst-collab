@@ -15,6 +15,8 @@ export interface DocConn {
   close(code: number, reason: string): void;
   /** Awareness client ids this peer has announced (removed again on disconnect). */
   controlled: Set<number>;
+  /** `SHOW_IPS`: this peer may not see other people's addresses (stripped from awareness sent to it). */
+  hideIps?: boolean;
 }
 
 export type Actor = ClientIdentity | null | undefined;
@@ -28,6 +30,8 @@ export interface DocManagerOptions {
   beforeEvict?: (doc: LoadedDoc) => void;
   /** Called once a doc has been loaded from SQL (install observers here). */
   onLoad?: (doc: LoadedDoc) => void;
+  /** Called whenever the SQL mirror of a doc's metadata is refreshed (usage accounting hangs here). */
+  onMeta?: (doc: LoadedDoc) => void;
 }
 
 export class LoadedDoc {
@@ -62,10 +66,10 @@ type Timer = ReturnType<typeof setTimeout>;
 export class DocManager {
   private docs = new Map<string, LoadedDoc>();
   private stmts;
-  private opts: Required<Omit<DocManagerOptions, "beforeEvict" | "onLoad">> & Pick<DocManagerOptions, "beforeEvict" | "onLoad">;
+  private opts: Required<Omit<DocManagerOptions, "beforeEvict" | "onLoad" | "onMeta">> & Pick<DocManagerOptions, "beforeEvict" | "onLoad" | "onMeta">;
 
   constructor(private db: Database, private repo: ProjectsRepo, opts: DocManagerOptions = {}) {
-    this.opts = { evictAfterMs: opts.evictAfterMs ?? 30_000, compactAfterMs: opts.compactAfterMs ?? 10_000, beforeEvict: opts.beforeEvict, onLoad: opts.onLoad };
+    this.opts = { evictAfterMs: opts.evictAfterMs ?? 30_000, compactAfterMs: opts.compactAfterMs ?? 10_000, beforeEvict: opts.beforeEvict, onLoad: opts.onLoad, onMeta: opts.onMeta };
     this.stmts = {
       load: db.query<{ data: Uint8Array }, [string]>("SELECT data FROM yjs_updates WHERE project_id = ? ORDER BY id"),
       insert: db.query("INSERT INTO yjs_updates (project_id, data) VALUES (?, ?)"),
@@ -102,7 +106,7 @@ export class DocManager {
    * client id (outermost transaction only) so blame shows which agent wrote the text; `opts.serverClient` keeps the server's id
    * (e.g. template text of a project an agent creates).
    */
-  transact<T>(l: LoadedDoc, origin: "server" | "restore", actor: Actor, fn: () => T, opts: { serverClient?: boolean } = {}): T {
+  transact<T>(l: LoadedDoc, origin: "server" | "restore", actor: Actor, fn: (tr: Y.Transaction) => T, opts: { serverClient?: boolean } = {}): T {
     l.actor = actor ?? null;
     const doc = l.doc as Y.Doc & { _transaction: unknown };
     const agent = actor?.kind === "agent" && !opts.serverClient && doc._transaction === null ? actor : null;
@@ -112,9 +116,9 @@ export class DocManager {
         virtual = agentClientId(l.doc, l.agentClients, l.id, agent, l.serverClientId, l.awareness.getStates().keys());
         l.doc.clientID = virtual;
       }
-      return l.doc.transact(() => {
+      return l.doc.transact((tr) => {
         if (agent) registerAgentClient(l.doc, l.agentClients, virtual, agent);
-        return fn();
+        return fn(tr);
       }, origin);
     } finally {
       if (agent) l.doc.clientID = l.serverClientId;
@@ -201,6 +205,7 @@ export class DocManager {
         mainFile: getMainFile(l.doc) || DEFAULT_MAIN_FILE,
         lastEditor: l.lastEditor,
       });
+      this.opts.onMeta?.(l);
     } catch (e) {
       log.error("project meta sync failed", { project: l.id, error: e });
     }

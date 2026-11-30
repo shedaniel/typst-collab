@@ -5,6 +5,7 @@ import { WebsocketProvider } from "y-websocket";
 import { acceptSuggestion, createThread, getFiles, getThreads, setThreadResolved, type ActivityEvent, type ClientIdentity } from "@typst-collab/shared";
 import { serve } from "../src/core/app";
 import { EDIT_BURST_GAP_MS } from "../src/core/activity";
+import { observeActivity } from "../src/core/activity-observer";
 import { mountActivity } from "../src/core/activity-routes";
 import { makeCore, sleep, until, type TestCore } from "./helpers";
 
@@ -258,5 +259,50 @@ describe("SSE stream", () => {
     } finally {
       server.stop(true);
     }
+  });
+});
+
+describe("edit counting from the transaction", () => {
+  type Note = { path: string; added: number; removed: number };
+  const harness = () => {
+    const doc = new Y.Doc();
+    const notes: Note[] = [];
+    const activity = { noteEdit: (_p: string, _a: unknown, path: string, added: number, removed: number) => notes.push({ path, added, removed }), record: () => {} };
+    observeActivity({ id: "p", doc } as never, { actorOf: () => null } as never, activity as never, () => false);
+    const files = getFiles(doc);
+    files.set("a.typ", new Y.Text("hello world"));
+    files.set("b.typ", new Y.Text(""));
+    notes.length = 0;
+    return { doc, notes, files, a: files.get("a.typ")!, b: files.get("b.typ")! };
+  };
+
+  test("insert, delete and replace are counted exactly; remote updates too", () => {
+    const { doc, notes, a } = harness();
+    a.insert(5, ", big"); a.delete(0, 3); a.doc!.transact(() => { a.delete(0, 2); a.insert(0, "xyz"); });
+    expect(notes).toEqual([{ path: "a.typ", added: 5, removed: 0 }, { path: "a.typ", added: 0, removed: 3 }, { path: "a.typ", added: 3, removed: 2 }]);
+    notes.length = 0;
+    const remote = new Y.Doc(); Y.applyUpdate(remote, Y.encodeStateAsUpdate(doc));
+    const before = Y.encodeStateVector(doc);
+    getFiles(remote).get("a.typ")!.insert(0, "R"); getFiles(remote).get("a.typ")!.delete(1, 2);
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(remote, before), "remote-peer");
+    expect(notes).toEqual([{ path: "a.typ", added: 1, removed: 2 }]);
+  });
+
+  test("a transaction that also touches another file or a thread falls back to the exact delta (nothing else is counted)", () => {
+    const { doc, notes, a, b } = harness();
+    doc.transact(() => { a.insert(0, "12"); b.insert(0, "123456"); getThreads(doc).set("t1", new Y.Map()); });
+    expect(notes.sort((x, y) => x.path.localeCompare(y.path))).toEqual([{ path: "a.typ", added: 2, removed: 0 }, { path: "b.typ", added: 6, removed: 0 }]);
+    notes.length = 0;
+    doc.transact(() => { a.insert(0, "q"); getThreads(doc).set("t2", new Y.Map()); }); // one text event, but another type changed too
+    expect(notes).toEqual([{ path: "a.typ", added: 1, removed: 0 }]);
+  });
+
+  test("per-update cost stays flat on a long-lived document (was 0.1 ms -> 1.75 ms after 40k edits)", () => {
+    const { a } = harness();
+    const time = (n: number) => { const t0 = performance.now(); for (let i = 0; i < n; i++) a.insert(a.length, "x"); return (performance.now() - t0) / n; };
+    const early = time(500);
+    for (let i = 0; i < 15_000; i++) a.insert(Math.floor(a.length / 2), "y"); // scattered edits: many items
+    const late = time(500);
+    expect(late).toBeLessThan(Math.max(0.5, early * 8)); // the delta walk was ~17x slower at this size; this is flat
   });
 });

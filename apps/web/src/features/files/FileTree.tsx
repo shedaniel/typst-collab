@@ -13,6 +13,7 @@ import { useDiagnostics } from "~/features/problems/store";
 import { FileIcon } from "./fileIcons";
 import { FileCard } from "./FileCard";
 import { HoverCard } from "~/ui/HoverCard";
+import { noteReadOnly, useCan } from "~/features/auth/access";
 import { MissingMark } from "~/features/assets/MissingMark";
 import { reuploadAsset, useMissingAssets } from "~/features/assets/missing";
 import { NameInput } from "./NameInput";
@@ -35,6 +36,7 @@ interface Row { node: TreeNode; depth: number }
 const DRAG_TYPE = "application/x-typst-collab-path";
 
 export function FileTree({ projectId, entries, mainFile, collaborators, loading = false }: Props) {
+  const can = useCan();
   const { active, collapsed, open, toggleDir } = useWorkspace();
   const [editing, setEditing] = useState<Editing>(null);
   const [focused, setFocused] = useState<string | null>(null);
@@ -126,8 +128,8 @@ export function FileTree({ projectId, entries, mainFile, collaborators, loading 
         else if (cur) { e.preventDefault(); const p = dirname(cur.path); const pi = rows.findIndex((r) => r.node.path === p); if (pi >= 0) focusRow(pi); }
         break;
       case "Enter": if (cur) { e.preventDefault(); activate(cur); } break;
-      case "F2": if (cur) { e.preventDefault(); setEditing({ mode: "rename", path: cur.path }); } break;
-      case "Delete": case "Backspace": if (cur && (e.key === "Delete" || e.metaKey)) { e.preventDefault(); if (sel.size > 1 && sel.has(cur.path)) void deletePaths(projectId, [...sel]); else void deletePath(projectId, cur.path, cur.kind === "dir"); } break;
+      case "F2": if (cur && can.canEdit) { e.preventDefault(); setEditing({ mode: "rename", path: cur.path }); } break;
+      case "Delete": case "Backspace": if (cur && can.canEdit && (e.key === "Delete" || e.metaKey)) { e.preventDefault(); if (sel.size > 1 && sel.has(cur.path)) void deletePaths(projectId, [...sel]); else void deletePath(projectId, cur.path, cur.kind === "dir"); } break;
       case "Escape": if (sel.size) { setSel(new Set()); } break;
     }
   };
@@ -136,30 +138,30 @@ export function FileTree({ projectId, entries, mainFile, collaborators, loading 
     if (node && sel.size > 1 && sel.has(node.path)) {
       return [
         { heading: `${sel.size} items selected` },
-        { id: "bulk-root", label: "Move to project root", onSelect: () => { void movePaths(projectId, [...sel], ""); setSel(new Set()); } },
+        { id: "bulk-root", needs: "edit", label: "Move to project root", onSelect: () => { void movePaths(projectId, [...sel], ""); setSel(new Set()); } },
         { separator: true },
-        { id: "bulk-delete", label: `Delete ${sel.size} items…`, danger: true, onSelect: () => { void deletePaths(projectId, [...sel]); setSel(new Set()); } },
+        { id: "bulk-delete", needs: "edit", label: `Delete ${sel.size} items…`, danger: true, onSelect: () => { void deletePaths(projectId, [...sel]); setSel(new Set()); } },
         { id: "bulk-clear", label: "Clear selection", onSelect: () => setSel(new Set()) },
       ];
     }
     const dir = node ? (node.kind === "dir" ? node.path : dirname(node.path)) : "";
     const items: MenuItem[] = [
-      { id: "new-file", label: "New file", onSelect: () => startCreate("file", dir), shortcut: undefined },
-      { id: "new-folder", label: "New folder", onSelect: () => startCreate("folder", dir) },
-      { id: "upload", label: "Upload files…", onSelect: () => pickUpload(dir) },
+      { id: "new-file", needs: "edit", label: "New file", onSelect: () => startCreate("file", dir), shortcut: undefined },
+      { id: "new-folder", needs: "edit", label: "New folder", onSelect: () => startCreate("folder", dir) },
+      { id: "upload", needs: "edit", label: "Upload files…", onSelect: () => pickUpload(dir) },
     ];
     if (node) {
       items.push({ separator: true });
-      if (node.kind === "file" && isTypstPath(node.path) && node.path !== mainFile) items.push({ id: "main", label: "Set as main file", icon: <Star size={14} />, onSelect: () => void setMainFile(projectId, node.path) });
+      if (node.kind === "file" && isTypstPath(node.path) && node.path !== mainFile) items.push({ id: "main", needs: "manage", label: "Set as main file", icon: <Star size={14} />, onSelect: () => void setMainFile(projectId, node.path) });
       if (node.kind === "asset") {
         const ms = useMissingAssets.getState();
-        if (ms.compiled.has(node.path) || ms.server.has(node.path)) items.push({ id: "reupload", label: "Re-upload…", icon: <Upload size={14} />, onSelect: () => reuploadAsset(projectId, node.path) });
+        if (ms.compiled.has(node.path) || ms.server.has(node.path)) items.push({ id: "reupload", needs: "edit", label: "Re-upload…", icon: <Upload size={14} />, onSelect: () => reuploadAsset(projectId, node.path) });
       }
       if (node.kind === "asset") items.push({ id: "download", label: "Download", onSelect: () => downloadUrl(assetUrl(projectId, node.path), basename(node.path)) });
       items.push(
         { id: "copy", label: "Copy path", onSelect: () => void navigator.clipboard?.writeText(node.path) },
-        { id: "rename", label: "Rename", shortcut: "F2", onSelect: () => setEditing({ mode: "rename", path: node.path }) },
-        { id: "delete", label: "Delete…", danger: true, onSelect: () => void deletePath(projectId, node.path, node.kind === "dir") },
+        { id: "rename", needs: "edit", label: "Rename", shortcut: "F2", onSelect: () => setEditing({ mode: "rename", path: node.path }) },
+        { id: "delete", needs: "edit", label: "Delete…", danger: true, onSelect: () => void deletePath(projectId, node.path, node.kind === "dir") },
       );
     }
     return items;
@@ -182,6 +184,7 @@ export function FileTree({ projectId, entries, mainFile, collaborators, loading 
     e.preventDefault();
     e.stopPropagation();
     setDropTarget(null);
+    if (!can.canEdit) { noteReadOnly("change the files"); return; }
     const internal = e.dataTransfer.getData(DRAG_TYPE);
     if (internal) { const list = internal.startsWith("[") ? (JSON.parse(internal) as string[]) : [internal]; await movePaths(projectId, list, dir); setSel(new Set()); return; }
     if (e.dataTransfer.types.includes("Files")) await doUpload(await collectDropped(e.dataTransfer), dir);
@@ -191,6 +194,7 @@ export function FileTree({ projectId, entries, mainFile, collaborators, loading 
     if (!e.dataTransfer.types.includes("Files") && !e.dataTransfer.types.includes(DRAG_TYPE)) return;
     e.preventDefault();
     e.stopPropagation();
+    if (!can.canEdit) { e.dataTransfer.dropEffect = "none"; return; }
     e.dataTransfer.dropEffect = e.dataTransfer.types.includes(DRAG_TYPE) ? "move" : "copy";
     setDropTarget(dir);
   };
@@ -200,9 +204,9 @@ export function FileTree({ projectId, entries, mainFile, collaborators, loading 
       <div className="ftree__head">
         <h2 className="panel-title">Files</h2>
         <div className="ftree__tools">
-          <Tip label="New file"><button type="button" className="icon-btn icon-btn--sm" aria-label="New file" onClick={() => startCreate("file", "")}><FilePlus2 size={15} /></button></Tip>
-          <Tip label="New folder"><button type="button" className="icon-btn icon-btn--sm" aria-label="New folder" onClick={() => startCreate("folder", "")}><FolderPlus size={15} /></button></Tip>
-          <Tip label="Upload files"><button type="button" className="icon-btn icon-btn--sm" aria-label="Upload files" onClick={() => pickUpload("")}><Upload size={15} /></button></Tip>
+          <Tip label="New file"><button type="button" className="icon-btn icon-btn--sm" aria-label="New file" disabled={!can.canEdit} onClick={() => startCreate("file", "")}><FilePlus2 size={15} /></button></Tip>
+          <Tip label="New folder"><button type="button" className="icon-btn icon-btn--sm" aria-label="New folder" disabled={!can.canEdit} onClick={() => startCreate("folder", "")}><FolderPlus size={15} /></button></Tip>
+          <Tip label="Upload files"><button type="button" className="icon-btn icon-btn--sm" aria-label="Upload files" disabled={!can.canEdit} onClick={() => pickUpload("")}><Upload size={15} /></button></Tip>
         </div>
       </div>
       <input
@@ -232,7 +236,7 @@ export function FileTree({ projectId, entries, mainFile, collaborators, loading 
                 tabIndex={focused === node.path || (!focused && i === 0) ? 0 : -1}
                 className={`trow${isActive ? " is-active" : ""}${sel.has(node.path) ? " is-selected" : ""}${dropTarget === node.path ? " is-drop" : ""}`}
                 style={{ ["--depth" as string]: depth }}
-                draggable={!renaming}
+                draggable={!renaming && can.canEdit}
                 onDragStart={(e) => { e.dataTransfer.setData(DRAG_TYPE, sel.size > 1 && sel.has(node.path) ? JSON.stringify([...sel]) : node.path); e.dataTransfer.effectAllowed = "move"; }}
                 onDragOver={(e) => dragOver(e, isDir ? node.path : dirname(node.path))}
                 onDrop={(e) => void onDrop(e, isDir ? node.path : dirname(node.path))}

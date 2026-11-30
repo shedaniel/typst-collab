@@ -1,6 +1,7 @@
 import { memo } from "react";
 import type { ClientIdentity } from "@typst-collab/shared";
 import { AVATAR_GLYPHS } from "./avatarIcons";
+import { safeIdentity } from "~/lib/identitySafe";
 import { currentIdentity, useAuthorDirectory } from "~/features/authorship/directory";
 import "./avatar.css";
 
@@ -16,7 +17,7 @@ interface AvatarProps {
 /** Identity avatar: animal/robot glyph on a disc in the user's colour. */
 export const Avatar = memo(function Avatar({ identity: given, size = 24, ring, title, live }: AvatarProps) {
   useAuthorDirectory((s) => (live ? 0 : s.version));
-  const identity = live ? given : currentIdentity(given);
+  const identity = safeIdentity(live ? given : currentIdentity(given)); // the colour goes into inline CSS and SVG: never a raw string from the document
   const glyph = AVATAR_GLYPHS[identity.icon] ?? AVATAR_GLYPHS.otter;
   return (
     <svg

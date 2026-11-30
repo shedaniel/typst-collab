@@ -113,7 +113,7 @@ describe("y-websocket interop", () => {
     const a = client(projectId, "Alice");
     await a.synced;
     getFiles(a.doc).set("late.typ", new Y.Text("L"));
-    await sleep(50);
+    await until(async () => (await core.store.readText(projectId, "late.typ")) === "L"); // the server has it (no fixed sleep: CPU-starved machines)
     const c = client();
     await c.synced;
     expect(getFiles(c.doc).get("late.typ")?.toString()).toBe("L");
@@ -125,9 +125,9 @@ describe("y-websocket interop", () => {
     await a.synced;
     getFiles(a.doc).get("main.typ")!.insert(0, "persist me\n");
     getFiles(a.doc).set("extra.typ", new Y.Text("extra"));
-    await sleep(100);
+    await until(async () => (await core.store.readText(projectId, "extra.typ")) === "extra" && ((await core.store.readText(projectId, "main.typ")) ?? "").startsWith("persist me"));
     a.provider.destroy();
-    await sleep(200); // doc idles out: compaction + eviction
+    await until(() => !core.store.docs.peek(projectId)); // doc idles out: compaction + eviction
 
     const dir = core.dir;
     const blobs = core.blobs;

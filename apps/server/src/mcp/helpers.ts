@@ -5,31 +5,56 @@ import type { z } from "zod";
 import type { AppContext } from "../context";
 import { AppError } from "../core/errors";
 import { log } from "../core/log";
+import { toolAccess } from "./access";
 
 /** An expected failure that is reported to the agent as a tool error (isError) with this message. */
 export class ToolError extends Error {}
 
 export interface McpDeps {
+  /** `read`: a read-only API token (write tools are not offered and are refused if called). Default `write`. */
+  scope?: "read" | "write";
+  /** Name of the single project a restricted token may use (for the instructions text). */
+  restrictedProject?: string;
   ctx: AppContext;
   /** The agent on whose behalf writes are made. */
   actor: ClientIdentity;
   /** Externally reachable base URL of this server (no trailing slash). */
   publicBase: string;
+  /**
+   * accounts mode: a signed, expiring download link query for one export (`?exp=..&sig=..`), audited. An API token does not work on the REST API,
+   * so without it an agent could only be handed a URL that needs a browser session. Absent in `none` mode (plain links work there).
+   */
+  /** accounts mode: count one request against the heavy bucket (`RATE_LIMIT_HEAVY_PER_MIN`); throws a 429 when it is used up. */
+  heavyHit?: () => void;
+  signExportLink?: (projectId: string, purpose: "pdf" | "png", file: string, params: URLSearchParams) => { query: string; expiresAt: number };
 }
 
 export type ToolOutput = string | CallToolResult;
 
 const text = (t: string): CallToolResult => ({ content: [{ type: "text", text: t }] });
 
-/** Register a tool whose errors become `isError` results with a message the model can act on. */
+/** The deps of the request a server was built for (so `defineTool` can enforce the token scope centrally). */
+export const serverDeps = new WeakMap<McpServer, McpDeps>();
+
+/**
+ * Register a tool whose errors become `isError` results with a message the model can act on. Read/write classification and the
+ * read-only-token rule live HERE (from `TOOL_ACCESS`), not in the individual tools: an unclassified tool fails at registration, write
+ * tools are not offered to read-only tokens (and refused if called anyway), and `readOnlyHint` always matches the classification.
+ */
 export function defineTool<Shape extends z.ZodRawShape>(
   server: McpServer,
   name: string,
   config: { title: string; description: string; inputSchema: Shape; annotations?: ToolAnnotations },
   run: (args: z.infer<z.ZodObject<Shape>>) => Promise<ToolOutput>,
 ): void {
+  const access = toolAccess(name);
+  if (!access) throw new Error(`MCP tool "${name}" has no read/write classification: add it to TOOL_ACCESS (mcp/access.ts)`);
+  const readOnlyToken = serverDeps.get(server)?.scope === "read";
+  if (access === "write" && readOnlyToken) return;
+  config = { ...config, annotations: { ...config.annotations, readOnlyHint: access === "read" } };
   const handler = async (args: z.infer<z.ZodObject<Shape>>): Promise<CallToolResult> => {
     try {
+      if (access === "write" && serverDeps.get(server)?.scope === "read") throw new ToolError(`"${name}" changes the project, but this API token is read-only.`);
       const out = await run(args);
       return typeof out === "string" ? text(out) : out;
     } catch (e) {

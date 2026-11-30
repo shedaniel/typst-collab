@@ -2,6 +2,7 @@ import * as Y from "yjs";
 import { getAuthors, YKEY_COLLAB } from "@typst-collab/shared";
 import type { CollabSession } from "~/features/collab/session";
 import { authorId, useIdentity } from "~/lib/identity";
+import { canEditNow } from "~/features/auth/access";
 import { currentByAuthorId } from "./attribution";
 
 const ORIGIN = "authorship";
@@ -33,6 +34,7 @@ export function startAuthorRegistry(session: CollabSession): () => void {
   };
 
   const write = () => {
+    if (!canEditNow()) return; // read-only roles cannot write the document (the server would drop it)
     if (!session.isSynced) { state = "pending"; return; }
     state = "done";
     const { name, icon, color, kind } = useIdentity.getState().identity;

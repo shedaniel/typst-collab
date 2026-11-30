@@ -1,5 +1,6 @@
 import { mkdir, rename, rm, rmdir, lstat } from "node:fs/promises";
-import { rmSync, mkdirSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync } from "node:fs";
+import { createHmac, randomBytes } from "node:crypto";
 import { dirname, join, resolve, sep } from "node:path";
 import * as Y from "yjs";
 import { getAssets, getDirs, getFiles, tryNormalizePath } from "@typst-collab/shared";
@@ -37,14 +38,14 @@ class Workspace {
   private lastError: Error | null = null;
   private onUpdate = () => { this.dirty = true; this.schedule(); };
 
-  constructor(readonly id: string, private root: string, private docs: DocManager, private blobs: BlobStore, private debounceMs: number) {
-    this.dir = join(root, id);
+  constructor(readonly id: string, private root: string, private docs: DocManager, private blobs: BlobStore, private debounceMs: number, dirName: string) {
+    this.dir = join(root, dirName);
   }
 
   async start() {
     this.l = this.docs.acquire(this.id);
     this.l.doc.on("update", this.onUpdate);
-    await mkdir(this.dir, { recursive: true });
+    await mkdir(this.dir, { recursive: true, mode: 0o700 });
     this.dirty = true;
     await this.flush().catch(() => {}); // per-file failures are logged and retried on the next sync
   }
@@ -165,7 +166,7 @@ class Workspace {
     if (!dest) throw new Error(`path escapes workspace: ${rel}`);
     await this.clearBlockers(rel);
     await mkdir(dirname(dest), { recursive: true });
-    const tmp = join(this.root, ".tmp", `${this.id}-${crypto.randomUUID()}`);
+    const tmp = join(this.root, ".tmp", crypto.randomUUID());
     try {
       await w.write(tmp);
       // rename() replaces an existing file atomically, so readers (typst, tinymist) never see the file missing.
@@ -203,20 +204,34 @@ export class WorkspaceManager {
   private spaces = new Map<string, Promise<Workspace>>();
   private live = new Map<string, Workspace>();
 
+  /**
+   * `secret`: server-side key for the directory names. A project's directory is `HMAC(secret, projectId)`, not the project id: the directory of
+   * another project cannot be named (or guessed) by anyone who only knows ids, which is all a viewer or guest ever learns. Together with
+   * mode 0700 and the fact that the workspace never creates symlinks, this is the second layer behind the language-server URI checks (a
+   * tinymist document could otherwise try `#import "../<other project>/x.typ"`).
+   */
   constructor(
     private root: string,
     private docs: DocManager,
     private blobs: BlobStore,
     private opts: { debounceMs?: number; lingerMs?: number } = {},
+    private secret: Buffer = randomBytes(32),
   ) {
     rmSync(root, { recursive: true, force: true }); // stale state from a previous run
-    mkdirSync(join(root, ".tmp"), { recursive: true });
+    mkdirSync(join(root, ".tmp"), { recursive: true, mode: 0o700 });
+    chmodSync(root, 0o700);
+    chmodSync(join(root, ".tmp"), 0o700);
+  }
+
+  /** The opaque directory name of a project's workspace (stable for the life of the secret). */
+  dirNameOf(projectId: string): string {
+    return `w${createHmac("sha256", this.secret).update(`workspace:${projectId}`).digest("hex").slice(0, 32)}`;
   }
 
   async acquire(projectId: string): Promise<WorkspaceLease> {
     let p = this.spaces.get(projectId);
     if (!p) {
-      const ws = new Workspace(projectId, this.root, this.docs, this.blobs, this.opts.debounceMs ?? 100);
+      const ws = new Workspace(projectId, this.root, this.docs, this.blobs, this.opts.debounceMs ?? 100, this.dirNameOf(projectId));
       p = ws.start().then(() => { this.live.set(projectId, ws); return ws; });
       p.catch(() => { if (this.spaces.get(projectId) === p) this.spaces.delete(projectId); });
       this.spaces.set(projectId, p);

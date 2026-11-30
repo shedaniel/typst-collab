@@ -47,3 +47,5 @@
 .vdiff__host .cm-merge-a .cm-changedLine { background: color-mix(in oklch, var(--error) 9%, transparent) !important; }
 .vdiff__host .cm-merge-a .cm-changedText { background: color-mix(in oklch, var(--error) 28%, transparent) !important; }
 @media (max-width: 900px) { .vcmp__grid { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } .vcmp__files { flex-direction: row; overflow-x: auto; border-right: 0; } }
+
+.vprune { display: flex; justify-content: flex-end; margin: 6px 0 10px; }

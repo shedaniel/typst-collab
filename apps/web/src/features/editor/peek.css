@@ -4,7 +4,7 @@
 .peek__code { margin: 0; padding: 6px 0; max-height: 260px; overflow: auto; font-size: 12.5px; line-height: 1.6; }
 .peek__line { display: block; padding: 0 12px 0 0; white-space: pre; }
 .peek__line.is-target { background: var(--accent-soft); }
-.peek__ln { display: inline-block; width: 3.2em; padding-right: 10px; text-align: right; color: var(--ink-faint); user-select: none; }
+.peek__ln { display: inline-block; width: 3.2em; padding-right: 10px; text-align: right; color: var(--ink-dim); user-select: none; }
 .cm-bulb-gutter .cm-gutterElement { display: grid; place-items: center; padding: 0; }
 .cm-bulb { border: 0; background: transparent; padding: 0; width: 14px; height: 14px; color: var(--warn); cursor: pointer; display: grid; place-items: center; border-radius: 4px; }
 .cm-bulb--error { color: var(--error); }

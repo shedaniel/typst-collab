@@ -1,5 +1,6 @@
 import { basename, dirname, normalizePath, tryNormalizePath } from "@typst-collab/shared";
 import { api, errorMessage } from "~/lib/api";
+import { canEditNow, noteReadOnly, useAccess } from "~/features/auth/access";
 import { toast } from "~/lib/toasts";
 import { confirmDialog } from "~/ui/confirm";
 import { useWorkspace } from "~/features/workspace/store";
@@ -18,6 +19,7 @@ export function validateName(name: string, siblings: Set<string>, parent: string
 }
 
 export async function createFile(projectId: string, parent: string, name: string): Promise<string | null> {
+  if (!canEditNow()) { noteReadOnly("change the files"); return null; }
   const withExt = /\.[a-z0-9]+$/i.test(name) ? name : `${name}.typ`;
   const path = normalizePath(join(parent, withExt.trim()));
   try {
@@ -28,11 +30,13 @@ export async function createFile(projectId: string, parent: string, name: string
 }
 
 export async function createFolder(projectId: string, parent: string, name: string) {
+  if (!canEditNow()) { noteReadOnly("change the files"); return; }
   try { await api.mkdir(projectId, normalizePath(join(parent, name.trim()))); }
   catch (e) { toast.error("Couldn’t create the folder", errorMessage(e)); }
 }
 
 export async function renamePath(projectId: string, from: string, to: string): Promise<boolean> {
+  if (!canEditNow()) { noteReadOnly("change the files"); return false; }
   if (from === to) return true;
   try {
     await api.move(projectId, from, to);
@@ -42,12 +46,14 @@ export async function renamePath(projectId: string, from: string, to: string): P
 }
 
 export async function movePath(projectId: string, from: string, intoDir: string): Promise<void> {
+  if (!canEditNow()) { noteReadOnly("change the files"); return; }
   const to = join(intoDir, basename(from));
   if (to === from || dirname(from) === intoDir || intoDir === from || intoDir.startsWith(from + "/")) return;
   await renamePath(projectId, from, to);
 }
 
 export async function deletePath(projectId: string, path: string, isDir: boolean): Promise<void> {
+  if (!canEditNow()) { noteReadOnly("change the files"); return; }
   const ok = await confirmDialog({
     title: `Delete ${isDir ? "folder" : "file"} “${basename(path)}”?`,
     message: isDir ? "Everything inside it is removed for everyone. You can restore it from Versions." : "It is removed for everyone. You can restore it from Versions.",
@@ -61,12 +67,14 @@ export async function deletePath(projectId: string, path: string, isDir: boolean
 }
 
 export async function setMainFile(projectId: string, path: string) {
+  if (!useAccess.getState().canManage) { noteReadOnly("change the main file"); return; }
   try { await api.updateProject(projectId, { mainFile: path }); toast.success(`${basename(path)} is now the main file`); }
   catch (e) { toast.error("Couldn’t change the main file", errorMessage(e)); }
 }
 
 /** Delete several paths in one confirmation (the tree's multi-selection). */
 export async function deletePaths(projectId: string, paths: string[]): Promise<void> {
+  if (!canEditNow()) { noteReadOnly("change the files"); return; }
   if (paths.length === 1) { await deletePath(projectId, paths[0]!, false); return; }
   const ok = await confirmDialog({ title: `Delete ${paths.length} items?`, message: "They are removed for everyone, folders with everything inside. You can restore them from Versions.", confirmLabel: "Delete all", danger: true });
   if (!ok) return;
@@ -79,6 +87,7 @@ export async function deletePaths(projectId: string, paths: string[]): Promise<v
 
 /** Move several paths into a folder; items nested inside another selected item travel with it. */
 export async function movePaths(projectId: string, paths: string[], intoDir: string): Promise<void> {
+  if (!canEditNow()) { noteReadOnly("change the files"); return; }
   const top = paths.filter((p) => !paths.some((q) => q !== p && p.startsWith(q + "/")));
   for (const p of top) await movePath(projectId, p, intoDir);
 }

@@ -1,0 +1,7 @@
+{
+  "name": "typst-collab-loadtest",
+  "private": true,
+  "type": "module",
+  "description": "Standalone load/perf test scripts (not part of the workspace). Run `bun install` here once.",
+  "dependencies": { "yjs": "13.6.33", "y-protocols": "1.0.7", "lib0": "0.2.120", "playwright-core": "1.64.0", "fflate": "0.8.2" }
+}

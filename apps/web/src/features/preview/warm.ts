@@ -1,9 +1,17 @@
 import { getFontPack } from "~/features/fonts/fontPack";
+import { requestIdle } from "~/lib/idle";
 import { bootDispatch, bootLog, handleBootMessage, useBoot } from "./bootStore";
 import { fontSet } from "./sources";
+import { getCompilerModule } from "./wasmBroker";
 import type { FromWorker, ToWorker } from "./protocol";
 
-export const createCompileWorker = () => new Worker(new URL("./compile.worker.ts", import.meta.url), { type: "module" });
+/** A compile worker that gets the compiler from the page's single download (see wasmBroker.ts). */
+export function createCompileWorker(): Worker {
+  const w = new Worker(new URL("./compile.worker.ts", import.meta.url), { type: "module" });
+  w.postMessage({ t: "module-pending" } satisfies ToWorker); // first message: the worker waits for the page instead of downloading
+  getCompilerModule().then((module) => w.postMessage({ t: "module", module } satisfies ToWorker), () => w.postMessage({ t: "module-failed" } satisfies ToWorker));
+  return w;
+}
 
 let warm: Worker | null = null;
 
@@ -40,6 +48,5 @@ export function takeWarmWorker(): Worker | null {
 /** Schedules the warm-up when the browser is idle (or after a second where there is no idle callback). */
 export function warmCompilerWhenIdle() {
   const run = () => warmCompiler();
-  if ("requestIdleCallback" in window) (window as Window & { requestIdleCallback(cb: () => void, o?: { timeout: number }): number }).requestIdleCallback(run, { timeout: 2000 });
-  else setTimeout(run, 800);
+  requestIdle(run, 2000);
 }

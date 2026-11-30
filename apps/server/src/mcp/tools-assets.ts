@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { MAX_ASSET_BYTES, guessMime, isTextPath, normalizePath } from "@typst-collab/shared";
 import { z } from "zod";
+import { authOf } from "../auth";
 import { announce, defineTool, formatBytes, PATH_RULES, PROJECT_ARG, resolveProject, ToolError, type McpDeps } from "./helpers";
 import { FetchError, downloadUrl } from "./safe-fetch";
 
@@ -50,7 +51,7 @@ export function registerAssetTools(server: McpServer, deps: McpDeps): void {
     let contentType: string | null = null;
     if (url !== undefined) {
       try {
-        ({ data, contentType } = await downloadUrl(url, MAX_UPLOAD_BYTES));
+        ({ data, contentType } = await downloadUrl(url, Math.min(MAX_UPLOAD_BYTES, authOf(deps.ctx).limits.maxBytesFor(p.id, deps.actor)), { allowPrivate: deps.ctx.config.auth.allowPrivateFetch }));
       } catch (e) {
         if (e instanceof FetchError) throw new ToolError(e.message);
         throw e;

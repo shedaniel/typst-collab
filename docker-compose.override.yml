@@ -2,6 +2,10 @@
 # `docker compose up` loads this file automatically; `docker compose -f docker-compose.yml ...` (e.g. Coolify) does not.
 services:
   app:
+    environment:
+      # This file publishes the app's port directly (no reverse proxy in front): do not trust X-Forwarded-* from clients.
+      # (docker-compose.yml alone, used behind a proxy / Coolify / Tailscale, defaults to 1.)
+      TRUST_PROXY: "${TRUST_PROXY:-0}"
     ports:
       # host port : container port (APP_INTERNAL_PORT, default 3000)
       - "${APP_PORT:-3000}:${APP_INTERNAL_PORT:-3000}"

@@ -1,6 +1,6 @@
 # typst-collab — Architecture & Contract
 
-A self-hosted, project-based, real-time collaborative Typst editor. **No accounts and no authentication anywhere** — it is deployed on an internal network. Every browser session gets a random identity (name + avatar icon + color), shown in presence along with the client's IP address.
+A self-hosted, project-based, real-time collaborative Typst editor. Accounts and per-project roles are on by default (`AUTH_MODE=accounts`, **see `docs/AUTH.md`**: sessions, ownership, members, share links, quotas, MCP tokens, route policy table, read-only Yjs, hardening). With `AUTH_MODE=none` there are **no accounts and no authentication** (internal networks): every browser session gets a random identity (name + avatar icon + color), shown in presence along with the client's IP address. The sections below describe the data model and the network surface as they behave in `none` mode; `accounts` mode adds the auth layer on top without changing the data model (Y.Doc, S3, REST shapes) and adds the routes summarised under *Network surface > Accounts routes*. Operator-facing documentation: [README](../README.md), [CONFIGURATION](CONFIGURATION.md) (every environment variable), [OPERATIONS](OPERATIONS.md), [MCP](MCP.md).
 
 ## Decisions (made with the user)
 
@@ -9,31 +9,35 @@ A self-hosted, project-based, real-time collaborative Typst editor. **No account
 | Editor | CodeMirror 6 + **tinymist** LSP (server-side, over WebSocket): completion, diagnostics, hover, signature help, symbols/outline, go-to-def, rename, formatting (typstyle built into tinymist) |
 | Rendering | **In-browser WASM** (`@myriaddreamin/typst.ts`), incremental, vector live preview. Server also has the `typst` CLI for PDF export, PNG renders and MCP compile |
 | Collaboration | **Yjs CRDT**, one Y.Doc per project, y-websocket wire protocol, cursors + selections + presence |
-| Access | Open project list, anyone can open/edit anything. No auth, no tokens, no passwords. |
+| Access | `accounts` (default): sign-in, owner/editor/commenter/viewer per project, admin, share links and guests, invites, quotas; `none`: open project list, anyone can open/edit anything. See docs/AUTH.md |
 | Backend | TypeScript on **Bun** + **Hono**; **SQLite** (`bun:sqlite`) for metadata/Yjs updates/versions |
 | Assets | **MinIO** (S3) in docker compose; Bun's built-in `S3Client` |
-| MCP | Streamable-HTTP MCP server at `/mcp`: files & project CRUD, compile & diagnostics (+PNG page renders) |
+| MCP | Streamable-HTTP MCP server at `/mcp`: files & project CRUD, compile & diagnostics (+PNG page renders); open in `none` mode, personal API tokens (read/write scope, optional project) in `accounts` mode |
 | Extras | Version history & restore, `@preview` packages (server-side proxy+cache), ZIP import/export + templates, custom fonts |
 
 ## Repo layout
 
 ```
-docker-compose.yml  Dockerfile  .env.example  README.md
+docker-compose.yml  docker-compose.override.yml  docker-compose.tailscale.yml  docker-compose.dev.yml  Dockerfile  .env.example  README.md
 docs/ARCHITECTURE.md                 (this file)
-packages/shared/                     types, path rules, Yjs doc layout, identity generator   (@typst-collab/shared)
+docs/AUTH.md                         accounts, roles, sharing, quotas, MCP tokens: the contract + API appendix
+docs/CONFIGURATION.md  OPERATIONS.md  MCP.md    operator documentation (every variable, admin/backup/troubleshooting, agents)
+packages/shared/                     types (incl. auth.ts), path rules, Yjs doc layout, identity generator   (@typst-collab/shared)
 apps/server/src/
   index.ts                           composition root: builds AppContext, mounts everything, Bun.serve
   context.ts                         THE CONTRACT between server modules (interfaces)
-  core/**                            config, sqlite, s3, Yjs doc manager + ws, ProjectStore impl, REST, versions, templates, zip, packages proxy, static SPA
+  core/**                            config, sqlite, s3, Yjs doc manager + ws, ProjectStore impl, REST, versions, templates, zip, packages proxy, static SPA, runtime caps
+  auth/**                            accounts layer: config, authorize() + ROUTE_POLICY, users/sessions/shares/invites/tokens, limits & usage, rate limits, audit, admin routes
+  cli/admin.ts                       `bun run admin ...` (reset-password, create-user, list-users)
   compile/**                         CompileService impl (typst CLI) + REST compile/export routes
   mcp/**                             MCP server (/mcp)
   cite/**                            citation lookup (/api/cite/lookup): DOI/arXiv/ISBN -> BibTeX
   lsp/**                             tinymist <-> WebSocket bridge (/ws/lsp/:projectId)
-apps/web/                            React + Vite SPA (builds to apps/web/dist, served by the server)
-scripts/                             dev helpers (e.g. fetch typst/tinymist binaries into .tools/)
+apps/web/                            React + Vite SPA (builds to apps/web/dist, served by the server; features/auth/** holds the accounts UI)
+scripts/                             dev helpers (fetch typst/tinymist/fonts into .tools/, dev.sh, precompress-dist.ts, loadtest/)
 ```
 
-Module ownership (to avoid collisions while building in parallel): `core` owns `packages/shared` (additive changes OK for others) and everything in `apps/server/src` except `compile/`, `mcp/`, `lsp/`. Infra owns Docker/compose/env/README/scripts. Web owns `apps/web`.
+Module ownership (to avoid collisions while building in parallel): `core` owns `packages/shared` (additive changes OK for others) and everything in `apps/server/src` except `auth/`, `compile/`, `mcp/`, `lsp/`. Infra owns Docker/compose/env/README/scripts. Web owns `apps/web`.
 
 Each of `compile`, `mcp`, `lsp` exports `export const mount: Mount` (see `context.ts`) from `src/<module>/index.ts`; the composition root calls them. `core` provides stub versions that return 501 until replaced.
 
@@ -49,12 +53,14 @@ Each of `compile`, `mcp`, `lsp` exports `export const mount: Mount` (see `contex
 * **Web-only shared state in the Y.Doc** (the server just persists it): `meta.wordCountExclude` (string[] of paths/globs excluded from the word count), `meta.spellLang` (`"auto"` or a language code for spell checking) and a `Y.Array<string>` named `dictionary` (the project dictionary, words every collaborator has added). Also `meta.reviewedSessions` (string[] of agent-session baseline version ids marked reviewed in review mode) and `Y.Map "authors"` (String(clientID) → `{id?, name, icon, color, kind, at?}`; the server also writes entries for agents' virtual client ids, see the web collaboration layer below). Personal dictionaries and editor preferences stay in `localStorage`.
 * Y.Doc layout constants live in `packages/shared/src/ydoc.ts`. Path rules in `paths.ts` (`normalizePath` MUST be applied to every user-supplied path on the server).
 
-## Identity (no accounts)
+## Identity (`AUTH_MODE=none`)
+
+In `accounts` mode none of this applies: the identity is the account (or the guest session of a share link), stamped by the server into awareness, REST actors and thread authors; the `X-Collab-*` headers are ignored and the client address follows `TRUST_PROXY` (see *Auth layer*).
 
 * `GET /api/session` → `SessionInfo`: a fresh random identity (`randomIdentity()` from shared; server may avoid names currently connected) + the caller's IP.
 * The web app stores `{name, icon, color}` in `localStorage`, user can edit name/re-roll icon/colour in a small popover. Shows IP of every collaborator in the presence list (hover card / tooltip: name, icon, IP, which file they are in) and the user's own IP in their profile popover.
 * Awareness state = `AwarenessState` (`user: ClientIdentity`, `file`). On collision with a name already present, the client re-rolls.
-* Server derives the IP from `X-Forwarded-For` (first hop) / `X-Real-IP` / socket remote address. **`ctx.identityFromRequest(req)`** builds a `ClientIdentity` from headers `X-Collab-Name`, `X-Collab-Icon`, `X-Collab-Color` (URL-encoded) plus the IP. The web client sends these headers on every mutating REST call; versions/last-editor record them.
+* In `none` mode the server derives the IP from `X-Forwarded-For` (first hop) / `X-Real-IP` / socket remote address. **`ctx.identityFromRequest(req)`** builds a `ClientIdentity` from headers `X-Collab-Name`, `X-Collab-Icon`, `X-Collab-Color` (URL-encoded) plus the IP. The web client sends these headers on every mutating REST call; versions/last-editor record them.
 * MCP/agent writes are attributed to `{name: <MCP clientInfo.name> + " (agent)", icon: "robot", kind: "agent", ip}` and shown as a transient collaborator via `store.announcePresence` while they edit.
 
 ## Network surface
@@ -112,6 +118,24 @@ GET    /api/fonts/files/:file                        raw ttf/otf/ttc of the pack
 
 Everything else falls through to the SPA (`index.html`) when `WEB_DIST_DIR` is set.
 
+In `accounts` mode every route above additionally needs a principal with the right project role (`auth/policy.ts` `ROUTE_POLICY`: a project without access answers 404, too low a role 403, no session 401), and the responses carry `X-RateLimit-*` headers. `/api/health` and `GET /api/auth/config` are public.
+
+#### Accounts routes (summary; exact shapes in docs/AUTH.md section 17)
+
+```
+GET    /api/auth/config                              public: {mode, registration, setupRequired, guestEditLinks, guestExport, usersCanInvite, showIps, version}
+POST   /api/auth/login | logout | logout-all | change-password | register   GET/PATCH /api/auth/me   GET /api/auth/sessions  DELETE /api/auth/sessions/:id
+POST   /api/shares/resolve   POST /api/shares/:token/join       public share-link entry (guest session or membership)
+GET    /api/invites/:token   POST /api/invites/:token/register   public invite landing / account creation
+GET    /api/users/lookup?q=                          user search for the Share dialog
+GET/PUT/DELETE  /api/projects/:id/members[/:userId]   POST /api/projects/:id/transfer   POST /api/projects/:id/clone   GET /api/projects/:id/access|usage
+GET/POST/PATCH/DELETE  /api/projects/:id/shares[/:linkId]                   share links
+GET/POST  /api/projects/:id/threads ... (replies, resolve, accept, reject, message edit/delete)   comments for roles that cannot write the Y.Doc
+DELETE /api/projects/:id/versions/:vid    POST /api/projects/:id/versions/prune
+GET    /api/account/usage    GET/POST/PATCH/DELETE /api/account/tokens[/:id]  MCP API tokens
+GET/POST/PATCH/DELETE  /api/admin/users[/:id[/reset-password|sessions]]   /api/admin/invites   /api/admin/settings   /api/admin/projects   /api/admin/audit   /api/admin/tokens   POST /api/admin/usage/recompute
+```
+
 ### WebSockets
 
 ```
@@ -123,14 +147,14 @@ Everything else falls through to the SPA (`index.html`) when `WEB_DIST_DIR` is s
 
 **Source ↔ preview mapping** (bridge-local JSON-RPC requests, never forwarded to tinymist; `lsp/jump.ts`): `typstCollab/jumpFromClick {page, x, y}` (1-based page, pt from the page's top-left) → `{uri, line, character, endLine, endCharacter} | null`, and `typstCollab/jumpFromCursor {uri, line, character}` → `[{page, x, y}]` (y = baseline; every place the source renders, e.g. a heading and its TOC entry). They run Typst's own `jump_from_click` / `jump_from_cursor` through a headless tinymist preview task (`tinymist.doStartPreview`, data-plane WebSocket on 127.0.0.1, started on first use per connection, restarted when the main file changes): click → `src-point` on the data plane → tinymist's `window/showDocument` (answered by the bridge); cursor → `tinymist.scrollPreview panelScrollTo` → `jump,` data-plane message. Misses answer null/`[]` after ≤ 0.9 s. The bridge drops the preview task's `tinymist/documentOutline` notifications.
 
-### MCP (`/mcp`, Streamable HTTP, stateless, no auth)
+### MCP (`/mcp`, Streamable HTTP, stateless, token in accounts mode)
 
-Built with `@modelcontextprotocol/sdk`. Mounted on Hono at `POST/GET/DELETE /mcp`. Tools (every tool takes `project` = project id or exact name where it makes sense; tool results are compact, helpful text; errors set `isError`):
+Built with `@modelcontextprotocol/sdk`. Mounted on Hono at `POST/GET/DELETE /mcp`. `none` mode: open (the agent's name comes from `X-Collab-Name` / `clientInfo`). `accounts` mode: `Authorization: Bearer tcp_...` (API token of an account; scope read or write, optional single project); every tool runs through a principal-scoped view of the store (`auth/scoped.ts`), read/write is classified per tool in `mcp/access.ts` (`TOOL_ACCESS`, a tool cannot be registered unclassified) and `export_pdf` returns a signed 10-minute link. See docs/MCP.md. Tools (every tool takes `project` = project id or exact name where it makes sense; tool results are compact, helpful text; errors set `isError`):
 
 * Projects: `list_projects`, `create_project(name, template?)`, `get_project(project)` (name, mainFile, tree), `rename_project`, `delete_project`
 * Files: `list_files(project, path?)`, `read_file(project, path, startLine?, endLine?, lineNumbers?, startColumn?, endColumn?, maxLineLength?)` (whole lines, never shortened silently: lines > 20,000 chars / output > ~200 KB are cut with a `[cut]` note naming the parameters for the rest), `write_file(project, path, content)`, `edit_file(project, path, edits[{oldText,newText,replaceAll?}])`, `create_directory`, `move_path(from,to)`, `delete_path`, `search(project, query, regex?, caseSensitive?)`, `set_main_file`
 * Assets: `list_assets`, `upload_asset(project, path, base64? | url?)`, `read_asset(project, path)` (images returned as MCP image content)
-* Compile: `compile(project)` → ok/errors/warnings with `file:line:col` + source excerpt + hints and page count; `render_page(project, page=1, ppi=110)` → **PNG as MCP image content** so agents can *see* the document; `export_pdf(project)` → URL to download (`<publicUrl>/api/projects/<id>/export.pdf`) as text/resource_link
+* Compile: `compile(project)` → ok/errors/warnings with `file:line:col` + source excerpt + hints and page count; `render_page(project, page=1, ppi=110)` → **PNG as MCP image content** so agents can *see* the document; `export_pdf(project)` → URL to download (`<publicUrl>/api/projects/<id>/export.pdf`; in `accounts` mode with `?exp=&sig=` signed for 10 minutes; `embed: true` also returns the PDF inline when under 5 MB) as text/resource_link
 * Versions: `list_versions`, `create_version(label)`, `restore_version`
 * Line editing: `replace_lines(project, path, startLine, endLine, newText, expectedFirstLine?, expectedLastLine?)` (guards → conflict error showing the current lines), `insert_text(project, path, text, afterLine | beforeLine | atStart | atEnd | afterQuote | beforeQuote, occurrence?)`, `move_lines(project, fromPath, startLine, endLine, toPath, <position>, separate?, expectedFirstLine?)` (atomic cut+insert, target file created if missing, blank-line tidy, threads inside the block re-anchored)
 * Document: `locate(project, label? | query?)` (kind, number, caption/text, page, definition file:line, pages + source lines of `@ref`s), `document_outline(project, maxLevel?)` (headings with numbering, page, file:line)
@@ -143,7 +167,7 @@ Edits go through `ProjectStore` (live Y.Doc) so human collaborators see agent ed
 
 ## Browser app (apps/web)
 
-* React 18/19 + Vite + TypeScript. Routes: `/` (project browser), `/p/:projectId` (workspace; open file in `?file=`), 404.
+* React 18/19 + Vite + TypeScript. Routes: `/` (project browser), `/p/:projectId` (workspace; open file in `?file=`), 404; in `accounts` mode also `/login`, `/setup` (forced password change), `/register`, `/invite/:token`, `/s/:token` (share-link entry), `/account` (profile, sessions, storage, agent tokens) and `/admin/{users,invites,projects,settings,audit}`. The SPA asks `GET /api/auth/config` once at boot and adapts; in `none` mode none of those screens exist.
 * **Home**: project grid/list with search + sort, big "New project" with template picker (blank, article, report, CV/resume, letter, slides, …), import ZIP, rename/delete, relative "last edited" + last editor.
 * **Workspace**: top bar (project name inline-rename, presence avatars stack with IP hover cards, connection state, Versions, Share/Connect-AI (MCP URL + ready-to-copy config for Claude Code / Claude Desktop / Cursor / generic), Export (PDF, ZIP, PNG), Theme, Compile status), left sidebar (file tree w/ drag-drop upload, create/rename/delete/move, set-as-main, fonts & assets sections, outline panel from LSP `documentSymbol`), center CodeMirror editor with tabs, right resizable preview (continuous pages, zoom/fit-width, page indicator, click-to-jump source ↔ preview when possible, error/warning overlay + problems panel), bottom status bar.
 * **Editor** (the key feature): Typst syntax highlighting (Lezer/TextMate-grade, incl. math/markup/code modes + embedded raw-block languages), LSP-powered completion (functions, params, labels, refs, files/paths, `@preview` packages + versions, symbols/emoji in math), hover docs, signature help, diagnostics (squiggles + gutter + problems list), go-to-definition (+ cmd-click), find references, rename symbol, document symbols/outline, formatting (format on demand / on save shortcut), code actions, snippet library (`#set`, `#show`, figure, table, equation, `#let`, …), smart bracket/`$`/`*`/`_` pairing, markup shortcuts (Cmd-B bold, Cmd-I italic, Cmd-K link…, heading promote/demote, list continuation), multi-cursor, vim-mode toggle (optional), search/replace, project-wide search (Cmd-Shift-F), command palette (Cmd-K / Cmd-P file switcher), minimap-free clean UI, themes (light + dark; follow system), font ligature-friendly monospace, word-count, line wrap, remote cursors/selections with name flags (identity from above).
@@ -154,12 +178,22 @@ Edits go through `ProjectStore` (live Y.Doc) so human collaborators see agent ed
 ## Deployment
 
 * `docker-compose.yml` at repo root: services `app` (built from `Dockerfile`: bun runtime, `typst` + `tinymist` binaries pinned to versions matching the browser `typst.ts` compiler version, built SPA), `minio` (S3 + console), `minio-init` (creates bucket, one-shot), volumes for `/data` and MinIO data. `docker compose up -d --build` must be all that's needed; ports: app 3000, MinIO console 9001 (S3 API 9000 internal only unless exposed). Healthchecks + `depends_on: condition: service_healthy`. All settings via `.env` with sensible defaults (`.env.example` documents them).
-* Env vars: `PORT`, `DATA_DIR`, `PUBLIC_URL`, `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE`, `TYPST_BIN`, `TINYMIST_BIN`, `PACKAGE_CACHE_DIR`, `WEB_DIST_DIR`, `FONT_DIR`, `MINIO_ROOT_USER/PASSWORD`.
+* Compose files: `docker-compose.yml` (publishes nothing; Coolify and other proxy platforms; `TRUST_PROXY` defaults to 1), `docker-compose.override.yml` (auto-loaded by plain `docker compose up`: publishes the app and the MinIO console, `TRUST_PROXY` 0), `docker-compose.tailscale.yml` (tailscale sidecar, nothing published), `docker-compose.dev.yml` (dev MinIO under its own project name). They all pass the same variables through.
+* Env vars: the complete, verified list (auth and cookies, proxy trust, origins, registration, sharing, limits and quotas, rate limits, resource caps, S3, logging, build arguments) is `docs/CONFIGURATION.md`. Loaders: `core/config.ts` (`PORT`, `DATA_DIR`, `PUBLIC_URL`, `S3_*`, `TYPST_BIN`, `TINYMIST_BIN`, `PACKAGE_CACHE_DIR`, `WEB_DIST_DIR`, `FONT_DIR`, `MINIO_ROOT_*` fallbacks), `core/runtime-config.ts` (`MAX_ZIP_MB`, `LSP_MAX_SESSIONS`, `COMPILE_QUEUE_*`, `WS_MAX_BUFFERED_MB`, both modes), `auth/config.ts` (everything else), `core/log.ts` (`LOG_LEVEL`, `LOG_SILENT`).
 * Typst version coupling: the browser compiler (typst.ts WASM) defines the Typst language version users see in preview; pin the server `typst` CLI + `tinymist` to the closest compatible versions and document it. (Local dev machine has typst 0.15.1; tinymist not installed — `scripts/fetch-tools.sh` should download dev binaries into `.tools/`.)
+
+## Auth layer (`apps/server/src/auth/`)
+
+* **Modes.** `AUTH_MODE=accounts|none` (`auth/config.ts`). `authorize(principal, action, resource)` (`authorize.ts`) is the only decision point and the only code that knows the mode; in `none` mode it allows everything. `AppContext.auth` is the `AuthService` (hand-built test contexts without it behave as `none`).
+* **Request pipeline** (`core/app.ts`): security headers + CSP, CORS (same-origin; `ALLOWED_ORIGINS` only), request log, Origin check (mutating requests and websocket upgrades), principal resolution (session cookie, guest session, or Bearer token on `/mcp`), API rate limit, SHOW_IPS redaction, route guard. The guard enforces `policy.ts` `ROUTE_POLICY` (default-deny; `test/auth-inventory.test.ts` fails on any route missing from it). WebSockets authorise in the upgrade handler (`auth/ws.ts`) and close with 4401/4403/4404 (4429 caps, 4408 slow consumer, 1013 server busy); open connections are re-validated every few seconds and on `AuthService.onAccessChanged`. MCP runs on a principal-scoped store (`auth/scoped.ts`).
+* **Modules.** `users.ts`, `sessions.ts`, `passwords.ts` (argon2id), `roles.ts` (role resolver, ownership, members), `sharing.ts` + `shares.ts` + `invites.ts` (links, guests, invites, registration, clone; hashes only), `tokens*.ts` (API tokens for MCP), `limits.ts` + `usage-routes.ts` (quotas, accounting, caps; the store's `WriteGuard`), `limiter.ts` (login lockouts) and `ratelimit.ts` (in-memory windows), `export-links.ts` (HMAC-signed 10-minute export links), `settings.ts` (runtime-overridable settings), `audit.ts`, `admin.ts` (+ `agents.ts`, `profile.ts`), `request.ts` (client address, scheme/host, Origin rules), `cookies.ts`. Admin CLI: `cli/admin.ts`.
+* **Data.** SQLite migrations 4-7: `users`, `sessions`, `project_members`, `projects.owner_id`, `share_links`, `invites`, `api_tokens`, `settings`, `project_usage`, `audit_log`, `login_attempts` (later columns for guest sessions, token expiry and last-used address). Migrations are append-only; the first start in `accounts` mode creates the administrator and assigns ownerless projects to them (`AuthService.bootstrap`). The Y.Doc and the S3 layout are unchanged.
+* **Identity.** Principals are `user`, `guest` (a share-link session: exactly the link's role), `token` (an account's API token: the owner's current rights, capped by scope/project) or anonymous. Author ids: `u:<userId>`, guests `g:<linkId>:<name>`, agents `agent:<ownerId>:<name>`; legacy `h:<random>` ids keep rendering. `ctx.identityFromRequest` returns the account identity in accounts mode (the `X-Collab-*` headers are ignored there).
+* **Client address / proxies.** `TRUST_PROXY=<hops>` (default 0 in the server, 1 in the compose files, 0 in the published-port override): N hops = the N-th entry from the right of `X-Forwarded-For`; `X-Forwarded-Host/-Proto` are only believed when it is above 0. `none` mode keeps the legacy first-hop behaviour.
 
 ## Non-goals
 
-Accounts/auth/permissions, billing, git integration, mobile apps.
+Billing, git integration, mobile apps.
 
 ## Core implementation notes (contract additions & behaviour)
 
@@ -203,6 +237,8 @@ moveLines(projectId, { from, startLine, endLine, to, position: LinePosition, sep
 ```
 
 `CompileOptions.pdf?: PdfExportOptions`; `CompileService.exportCapabilities(): Promise<ExportCapabilities>`; `CompileService.documentIndex(projectId, main?)` → `{ok: true, index: DocumentIndex} | {ok: false, result}`.
+
+**Cleanup-pass contract changes.** `CompileOptions.signal?: AbortSignal` and `CompileService.check(projectId, main?, signal?)`: abort when the requester went away (a queued job is dropped, a running one is killed unless another caller still waits for the same coalesced run; rejects `ClientClosedError`, 499 `client_closed`). The compile limiter is bounded (`COMPILE_QUEUE_MAX` / `COMPILE_QUEUE_TIMEOUT_S`, 503 `busy`). `ProjectStore.putAsset(..., opts?: { sha256? })`: a hash the REST layer computed while reading the body (trusted, server-internal). `AppConfig.runtime` (`core/runtime-config.ts`: `lspMaxSessions`, `compileQueueMax`, `compileQueueTimeoutS`, `wsMaxBufferedMb`, `maxZipMb`) holds the process-wide limits of both auth modes. `DocManager.transact` passes the Yjs transaction to its callback. See docs/AUTH.md section 16 for behaviour.
 
 Shared (`collab.ts`) additions: `makeAnchor(text, file, from, to)`, `setThreadAnchor(doc, threadId, file, from, to)` (re-anchor, quote updated), `isAnchorLost(doc, thread)`.
 
@@ -250,4 +286,4 @@ Shared helpers (`collab.ts`): `locateHunk(text, hunk, hintLine?)`, `revertHunk(t
 * **Snippet previews**: `PreviewEngine.compileSnippet(source)` → worker message `snippet` compiles a standalone document to vector without touching the incremental preview; `math/snippetPreview.ts` renders it to SVG with the shared renderer (LRU of 120 data URLs, debounced hook). Without a mounted preview it starts one compile worker on demand (default fonts only, stopped after 60 s idle).
 * **LaTeX → Typst** (`math/latex.ts`): the one converter (lazy `tex2typst` chunk) for the paste chip, "Convert selection from LaTeX" (palette + context menu) and the equation dialog. Corpus test: 44 formulas, all compile.
 * **Smart paste** (`paste/`): rich HTML (Word/Docs/web) converts immediately with an Undo / Plain text chip; LaTeX, Markdown and spreadsheet/CSV data paste raw and a chip offers the conversion (Enter / Esc, auto-dismiss). Either way one undo step (`undoManagerOf(ytext)` from `CodeEditor.tsx`). Typst/code pastes are never altered; only `.typ` files.
-* Static files (`core/static.ts`, `core/send-file.ts`): weak ETag + 304 (list/`*`/weak aware), `Accept-Ranges`, `Vary: Accept-Encoding`, exact `Content-Length`. `Accept-Encoding: br` is preferred over gzip; variants are compressed off the event loop and cached in memory by ETag. At startup all compressible dist files are precompressed in the background (brotli q9 for everything, then q11 one file at a time; the 28 MB wasm: 10.9 MB gzip → 8.1 MB q9 → 7.1 MB q11, ~110 s total for the whole dist); until brotli is ready large files are served gzip, small ones wait milliseconds for br. A `Range` request is always answered with identity bytes. Cache-Control: `/assets/*` immutable (hashed, incl. wasm and `.dic`/`.aff`), `/typst-fonts/*` one week, `index.html` no-cache. `/api/fonts/files/:file` uses the same path (immutable, weak ETag).
+* Static files (`core/static.ts`, `core/send-file.ts`): weak ETag + 304 (list/`*`/weak aware), `Accept-Ranges`, `Vary: Accept-Encoding`, exact `Content-Length`. `scripts/precompress-dist.ts` (run by the Dockerfile `web-build` stage) writes `<file>.br` (brotli q11) next to every compressible dist file; `Accept-Encoding: br` is answered from that sidecar (the 28 MB wasm: 7.1 MB) as long as it is not older than its source, otherwise (development, or no sidecar) variants are compressed off the event loop with a capped job count and cached in memory by ETag, gzip first for big files. Range responses and big bodies are streamed in 128 KiB slices (no whole-file buffers). A `Range` request is always answered with identity bytes. Cache-Control: `/assets/*` immutable (hashed, incl. wasm and `.dic`/`.aff`), `/typst-fonts/*` one week, `index.html` no-cache. `/api/fonts/files/:file` uses the same path (immutable, weak ETag).

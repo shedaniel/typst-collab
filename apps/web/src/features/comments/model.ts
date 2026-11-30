@@ -1,3 +1,4 @@
+import { safeIdentity } from "~/lib/identitySafe";
 import * as Y from "yjs";
 import { getFiles, getThreads, listThreads, resolveAnchor, type CommentThread, type ThreadKind } from "@typst-collab/shared";
 
@@ -28,6 +29,12 @@ export const isOpen = (t: CommentThread) => !t.resolved && (t.kind !== "suggesti
  * Live, cached view of every thread with its resolved place. Thread changes rebuild the list; text edits only re-resolve the threads
  * of the edited file (resolution walks the Y.Text, so it is batched per animation frame).
  */
+/** Authors of threads and messages are written into the shared document by whoever commented: only safe name, icon and colour tokens go on. */
+function saneThread(t: CommentThread): CommentThread {
+  const id = <T extends { name?: unknown; icon?: unknown; color?: unknown }>(a: T | undefined) => (a ? safeIdentity(a) : a);
+  return { ...t, author: id(t.author) as CommentThread["author"], resolvedBy: id(t.resolvedBy) as CommentThread["resolvedBy"], messages: Array.isArray(t.messages) ? t.messages.map((m) => ({ ...m, author: id(m.author) as CommentThread["author"] })) : [] };
+}
+
 export class ThreadIndex {
   private entries: ThreadEntry[] = [];
   private listeners = new Set<() => void>();
@@ -62,7 +69,7 @@ export class ThreadIndex {
   flush() {
     this.frame = 0;
     if (this.dirtyAll) {
-      this.entries = listThreads(this.doc).filter((t) => t.anchor && typeof t.anchor.file === "string").map((t) => ({ ...t, place: placeOf(this.doc, t) }));
+      this.entries = listThreads(this.doc).filter((t) => t.anchor && typeof t.anchor.file === "string").map((t) => ({ ...saneThread(t), place: placeOf(this.doc, t) }));
     } else if (this.dirtyFiles.size) {
       let changed = false;
       this.entries = this.entries.map((e) => {
@@ -99,11 +106,12 @@ export type StatusFilter = "open" | "resolved" | "all";
 export type KindFilter = "all" | ThreadKind;
 export interface ThreadFilter { status: StatusFilter; kind: KindFilter; mine: boolean; query: string }
 
-export function matchesFilter(e: ThreadEntry, f: ThreadFilter, me: string): boolean {
+/** `mineOf` decides "written by me" (accounts mode compares author ids); without it the display name is compared. */
+export function matchesFilter(e: ThreadEntry, f: ThreadFilter, me: string, mineOf: (a: ThreadEntry["author"] | undefined) => boolean = (a) => a?.name === me): boolean {
   if (f.status === "open" && !isOpen(e)) return false;
   if (f.status === "resolved" && isOpen(e)) return false;
   if (f.kind !== "all" && e.kind !== f.kind) return false;
-  if (f.mine && e.author?.name !== me && !e.messages.some((m) => m.author?.name === me)) return false;
+  if (f.mine && !mineOf(e.author) && !e.messages.some((m) => mineOf(m.author))) return false;
   const q = f.query.trim().toLowerCase();
   if (q) {
     const hay = [e.anchor.quote, e.anchor.file, e.author?.name ?? "", e.suggestion?.replacement ?? "", ...e.messages.map((m) => `${m.author?.name ?? ""} ${m.text}`)].join("\n").toLowerCase();

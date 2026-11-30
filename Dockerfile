@@ -75,7 +75,9 @@ RUN --mount=type=cache,target=/root/.bun/install/cache \
 COPY tsconfig.base.json ./
 COPY packages/shared packages/shared
 COPY apps/web apps/web
-RUN bun run build
+COPY scripts/precompress-dist.ts scripts/precompress-dist.ts
+RUN bun run build \
+ && bun scripts/precompress-dist.ts apps/web/dist
 
 # ---------------------------------------------------------------------------
 # Stage 4: production dependencies of the server (+ shared) only
@@ -122,7 +124,8 @@ COPY --chown=bun:bun packages/shared packages/shared
 COPY --chown=bun:bun apps/server apps/server
 COPY --from=web-build --chown=bun:bun /app/apps/web/dist apps/web/dist
 
-RUN mkdir -p /data && chown bun:bun /data
+RUN mkdir -p /data && chown bun:bun /data \
+ && printf '#!/bin/sh\nexec bun /app/apps/server/src/cli/admin.ts "$@"\n' > /usr/local/bin/typst-collab-admin && chmod 0755 /usr/local/bin/typst-collab-admin
 VOLUME ["/data"]
 USER bun
 EXPOSE 3000

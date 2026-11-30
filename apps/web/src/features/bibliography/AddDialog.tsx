@@ -1,3 +1,4 @@
+import { checkAuthResponse } from "~/lib/api";
 import { useMemo, useRef, useState } from "react";
 import { Search, TriangleAlert } from "lucide-react";
 import type { CiteLookupResult } from "@typst-collab/shared";
@@ -91,6 +92,7 @@ function Lookup({ initial }: { initial: string }) {
       if (keys.size) params.set("keys", [...keys].slice(0, 400).join(","));
       const res = await fetch(`/api/cite/lookup?${params}`, { signal: c.signal });
       if (!res.ok) {
+        await checkAuthResponse(res);
         let message = "";
         try { message = ((await res.json()) as { error?: { message?: string } }).error?.message ?? ""; } catch { /* not JSON */ }
         const err = res.status === 400 ? { title: "That doesn’t look like a DOI, arXiv ID or ISBN", detail: message || "Try e.g. 10.1145/3292500, 1706.03762 or 978-0-262-03384-8." }

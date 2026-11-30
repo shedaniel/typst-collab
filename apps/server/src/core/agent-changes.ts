@@ -3,6 +3,7 @@
  * before vs. right after that single synchronous operation, so concurrent human edits can never be attributed to the agent).
  * Table `agent_changes`; rows live as long as their session's baseline version (`kind: "agent"`) exists.
  */
+import { actorKey } from "./activity";
 import type { Database } from "bun:sqlite";
 import type { AgentChange, AgentHunk, AgentSessionSummary, AssetMeta, ClientIdentity } from "@typst-collab/shared";
 import { lcsPairs } from "./diff";
@@ -143,7 +144,7 @@ export class AgentChangesRepo {
     this.db.transaction(() => {
       for (const d of drafts) {
         const hashes = [d.data.assetHash, d.data.previousAssetHash].filter(Boolean);
-        const r = this.q.insert.run(projectId, sessionId, at, JSON.stringify(actor), `${actor.kind ?? "human"}:${actor.name}`, d.kind, d.path, d.fromPath ?? null,
+        const r = this.q.insert.run(projectId, sessionId, at, JSON.stringify(actor), actorKey(actor), d.kind, d.path, d.fromPath ?? null,
           JSON.stringify(d.data), d.added, d.removed, hashes.length ? JSON.stringify(hashes) : null);
         out.push(toChange({ id: Number(r.lastInsertRowid), project_id: projectId, session_id: sessionId, at, actor: JSON.stringify(actor), kind: d.kind, path: d.path, from_path: d.fromPath ?? null, data: JSON.stringify(d.data), added: d.added, removed: d.removed }));
       }

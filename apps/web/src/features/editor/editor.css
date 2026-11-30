@@ -7,11 +7,12 @@
 .tabs { display: flex; align-items: stretch; height: 36px; flex: none; background: var(--surface); border-bottom: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
 .tabs--empty { border-bottom-color: var(--line-soft); }
-.tab { position: relative; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; max-width: 220px; flex: none; color: var(--ink-3); cursor: default; user-select: none; border-right: 1px solid var(--line-soft); transition: background var(--t-fast), color var(--t-fast); }
+.tab { position: relative; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 0; max-width: 220px; flex: none; color: var(--ink-3); cursor: default; user-select: none; border-right: 1px solid var(--line-soft); transition: background var(--t-fast), color var(--t-fast); }
 .tab:hover { background: var(--surface-2); color: var(--ink); }
 .tab.is-active { background: var(--paper); color: var(--ink); }
 .tab.is-active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent); }
-.tab:focus-visible { outline-offset: -2px; }
+.tab__btn { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; align-self: stretch; padding-left: 12px; }
+.tab__btn:focus-visible { outline-offset: -2px; }
 .tab__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .tab__dir { color: var(--ink-faint); font-size: 11.5px; }
 .tab__main { width: 5px; height: 5px; border-radius: 50%; background: var(--warn); flex: none; }

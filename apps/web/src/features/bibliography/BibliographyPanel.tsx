@@ -1,3 +1,5 @@
+import { useCan } from "~/features/auth/access";
+import { VIEW_ONLY_HINT } from "~/features/auth/menuGate";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { BookMarked, ChevronRight, Copy, FileCode2, MoreHorizontal, Pencil, Plus, Quote, Search, Trash2, TriangleAlert, X } from "lucide-react";
 import { useSession } from "~/features/collab/hooks";
@@ -41,6 +43,7 @@ export function BibliographyPanel() {
   const reveal = useBibUi((s) => s.reveal);
   const setUi = useBibUi((s) => s.set);
   const add = useMenu();
+  const { canEdit } = useCan();
   const listRef = useRef<HTMLUListElement>(null);
 
   useEffect(() => { try { localStorage.setItem(PREFS_KEY, JSON.stringify({ sort, filter })); } catch { /* private mode */ } }, [sort, filter]);
@@ -82,9 +85,9 @@ export function BibliographyPanel() {
   const dupes = useMemo(() => [...snap.byKey].filter(([, l]) => l.length > 1).map(([k]) => k), [snap]);
   const target = snap.bibliographyPaths[0] ?? snap.bibFiles[0] ?? "refs.bib";
   const addItems: MenuItem[] = [
-    { id: "lookup", label: "Look up DOI, arXiv or ISBN…", icon: <Search size={14} />, onSelect: () => setUi({ dialog: { kind: "add", tab: "lookup" } }) },
-    { id: "paste", label: "Paste BibTeX…", icon: <FileCode2 size={14} />, onSelect: () => setUi({ dialog: { kind: "add", tab: "paste" } }) },
-    { id: "new", label: "New entry…", icon: <Pencil size={14} />, onSelect: () => setUi({ dialog: { kind: "new" } }) },
+    { id: "lookup", needs: "edit", label: "Look up DOI, arXiv or ISBN…", icon: <Search size={14} />, onSelect: () => setUi({ dialog: { kind: "add", tab: "lookup" } }) },
+    { id: "paste", needs: "edit", label: "Paste BibTeX…", icon: <FileCode2 size={14} />, onSelect: () => setUi({ dialog: { kind: "add", tab: "paste" } }) },
+    { id: "new", needs: "edit", label: "New entry…", icon: <Pencil size={14} />, onSelect: () => setUi({ dialog: { kind: "new" } }) },
   ];
 
   const onListKey = (e: React.KeyboardEvent) => {
@@ -103,8 +106,8 @@ export function BibliographyPanel() {
         <h2 className="panel-title">Bibliography</h2>
         {snap.items.length > 0 && <span className="bib__count tnum">{snap.items.length}</span>}
         <span className="bib__spacer" />
-        <Tip label="Add references" desc="Look up a DOI, arXiv ID or ISBN, paste BibTeX, or type an entry">
-          <button ref={add.ref} type="button" className="icon-btn icon-btn--sm" aria-label="Add references" aria-haspopup="menu" aria-expanded={add.open} onClick={add.toggle}><Plus size={15} /></button>
+        <Tip label="Add references" desc={canEdit ? "Look up a DOI, arXiv ID or ISBN, paste BibTeX, or type an entry" : VIEW_ONLY_HINT}>
+          <button ref={add.ref} type="button" className="icon-btn icon-btn--sm" aria-label="Add references" disabled={!canEdit} aria-haspopup="menu" aria-expanded={add.open} onClick={add.toggle}><Plus size={15} /></button>
         </Tip>
         <Menu open={add.open} onClose={add.close} anchor={add.ref} placement="bottom-end" items={addItems} label="Add references" />
       </div>
@@ -179,6 +182,7 @@ function Row({ it, uses, open, onToggle, snap, session, multiFile }: { it: RefIt
   const setUi = useBibUi((s) => s.set);
   const parts = referenceParts(it);
   const editable = it.format === "bibtex";
+  const { canEdit } = useCan();
   const useList = snap.usesByKey.get(it.key) ?? [];
   const files = new Set(useList.map((u) => u.path));
 
@@ -196,10 +200,10 @@ function Row({ it, uses, open, onToggle, snap, session, multiFile }: { it: RefIt
   };
 
   const items: MenuItem[] = [
-    { id: "cite", label: "Insert as #cite(…)", icon: <Quote size={14} />, onSelect: () => insertCitation(it.key, "cite") },
+    { id: "cite", needs: "edit", label: "Insert as #cite(…)", icon: <Quote size={14} />, onSelect: () => insertCitation(it.key, "cite") },
     { id: "copy", label: "Copy key", icon: <Copy size={14} />, onSelect: () => { void navigator.clipboard?.writeText(it.key); toast.success("Copied", it.key); } },
     { id: "src", label: `Show in ${it.path.split("/").pop()}`, icon: <FileCode2 size={14} />, onSelect: () => jumpTo(it.path, it.line) },
-    ...(editable ? [{ separator: true } as const, { id: "del", label: "Delete entry…", icon: <Trash2 size={14} />, danger: true, onSelect: () => void remove() }] : []),
+    ...(editable ? [{ separator: true } as const, { id: "del", needs: "edit" as const, label: "Delete entry…", icon: <Trash2 size={14} />, danger: true, onSelect: () => void remove() }] : []),
   ];
 
   return (
@@ -248,8 +252,8 @@ function Row({ it, uses, open, onToggle, snap, session, multiFile }: { it: RefIt
             </div>
           )}
           <div className="bib-item__actions">
-            <button type="button" className="btn btn--sm" onClick={() => insertCitation(it.key)}><Quote size={13} /> Cite</button>
-            {editable
+            <button type="button" className="btn btn--sm" disabled={!canEdit} title={canEdit ? undefined : VIEW_ONLY_HINT} onClick={() => insertCitation(it.key)}><Quote size={13} /> Cite</button>
+            {editable && canEdit
               ? <button type="button" className="btn btn--sm" onClick={() => setUi({ dialog: { kind: "edit", key: it.key, path: it.path } })}><Pencil size={13} /> Edit</button>
               : <button type="button" className="btn btn--sm" onClick={() => jumpTo(it.path, it.line)}><FileCode2 size={13} /> Source</button>}
             <Tip label="More actions">

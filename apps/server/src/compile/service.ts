@@ -3,11 +3,12 @@ import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { normalizePath, type CompileResult, type Diagnostic } from "@typst-collab/shared";
 import type { AppContext, CompileOptions, CompileOutput, CompileService, WorkspaceLease } from "../context";
-import { NotFoundError, ValidationError } from "../core/errors";
+import { AppError, ClientClosedError, NotFoundError, ValidationError } from "../core/errors";
 import { exportCapabilities, pdfArgs } from "./capabilities";
 import { parseDiagnostics } from "./diagnostics";
 import { assembleIndex, buildProbe, PROBE_LABEL, probeLabels, scanSources } from "./locate";
 import { exec } from "./exec";
+import { childEnv } from "./child-env";
 import { Coalescer, Semaphore } from "./sync";
 
 export const COMPILE_TIMEOUT_MS = 30_000;
@@ -22,9 +23,9 @@ const versions = new Map<string, Promise<string | null>>();
 export function typstVersion(bin = "typst"): Promise<string | null> {
   let v = versions.get(bin);
   if (!v) {
-    v = exec(bin, ["--version"], { cwd: tmpdir(), timeoutMs: 5000, maxBytes: 4096 }).then(
-      (r) => (r.code === 0 ? (/(\d+\.\d+\.\d+\S*)/.exec(r.stdout.toString("utf8"))?.[1] ?? null) : null),
-      () => null,
+    v = exec(bin, ["--version"], { cwd: tmpdir(), timeoutMs: 20_000, maxBytes: 4096 }).then(
+      (r) => { if (r.code === 0) return /(\d+\.\d+\.\d+\S*)/.exec(r.stdout.toString("utf8"))?.[1] ?? null; versions.delete(bin); return null; }, // failures are not cached
+      () => { versions.delete(bin); return null; },
     );
     versions.set(bin, v);
   }
@@ -70,9 +71,19 @@ export function withMissingAssetHints(diagnostics: Diagnostic[], missing: string
   return out;
 }
 
+/** `Retry-After` of the 503 `busy` answer. */
+export const BUSY_RETRY_AFTER_S = 5;
+
 export function createCompileService(ctx: Pick<AppContext, "config" | "store">): CompileService {
   const { config, store } = ctx;
-  const limiter = new Semaphore(Math.max(2, Math.min(4, availableParallelism())));
+  // Bounded queue (COMPILE_QUEUE_MAX waiting / COMPILE_QUEUE_TIMEOUT_S in the queue): past either the request fails fast with 503 `busy`
+  // instead of piling up minutes of work nobody waits for. Requests whose client left are dropped from the queue (see `signal`).
+  const rt = config.runtime;
+  const limiter = new Semaphore(Math.max(2, Math.min(4, availableParallelism())), {
+    maxQueue: rt.compileQueueMax,
+    maxWaitMs: rt.compileQueueTimeoutS * 1000,
+    overloaded: () => new AppError(503, "busy", "The compiler is busy; try again in a few seconds", { retryAfterSec: BUSY_RETRY_AFTER_S }),
+  });
   const coalescer = new Coalescer<CompileOutput>();
   type IndexResult = Awaited<ReturnType<CompileService["documentIndex"]>>;
   const indexCoalescer = new Coalescer<IndexResult>();
@@ -80,7 +91,7 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
   const indexCache = new Map<string, { key: string; value: IndexResult }>();
   const packageDir = join(config.packageCacheDir, "typst");
 
-  async function runTypst(lease: WorkspaceLease, main: string, opts: CompileOptions | null, extra: string[], missing: string[]): Promise<CompileOutput> {
+  async function runTypst(projectId: string, lease: WorkspaceLease, main: string, opts: CompileOptions | null, extra: string[], missing: string[], signal?: AbortSignal): Promise<CompileOutput> {
     const out = await mkdtemp(join(tmpdir(), "typst-collab-"));
     const started = performance.now();
     try {
@@ -98,19 +109,19 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
       const run = await exec(config.typstBin, args, {
         cwd: lease.dir,
         timeoutMs: COMPILE_TIMEOUT_MS,
-        env: {
-          ...process.env,
-          NO_COLOR: "1",
-          TYPST_PACKAGE_CACHE_PATH: packageDir,
-          TYPST_PACKAGE_PATH: packageDir,
-        },
+        signal,
+        memory: { limitMb: rt.maxCompileMemMb, kind: "compile", projectId },
+        env: childEnv({ NO_COLOR: "1", TYPST_PACKAGE_CACHE_PATH: packageDir, TYPST_PACKAGE_PATH: packageDir }),
       });
+      if (signal?.aborted) throw new ClientClosedError(); // every caller left while it ran: the process was killed, nothing to report
 
       const diagnostics = withMissingAssetHints(parseDiagnostics(run.stderr).slice(0, MAX_DIAGNOSTICS), missing);
       const scrub = (d: Diagnostic): Diagnostic => ({ ...d, message: d.message.replaceAll(`${lease.dir}/`, "") });
       const hasError = diagnostics.some((d) => d.severity === "error");
       const failed = run.code !== 0;
-      if (run.timedOut) {
+      if (run.memoryKilled !== undefined) {
+        diagnostics.unshift({ file: null, line: 1, column: 1, severity: "error", message: `Compilation exceeded the memory limit (${rt.maxCompileMemMb} MB) and was stopped. Look for a huge range, array or repeated content, or ask the administrator to raise MAX_COMPILE_MEM_MB.` });
+      } else if (run.timedOut) {
         diagnostics.unshift({ file: null, line: 1, column: 1, severity: "error", message: `Compilation timed out after ${COMPILE_TIMEOUT_MS / 1000}s` });
       } else if (failed && !hasError) {
         diagnostics.unshift({ file: null, line: 1, column: 1, severity: "error", message: run.stderr.trim().slice(0, 2000) || `typst exited with code ${run.code}` });
@@ -143,18 +154,18 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
     }
   }
 
-  function job(projectId: string, main: string, opts: CompileOptions | null, extra: string[] = []): Promise<CompileOutput> {
+  function job(projectId: string, main: string, opts: CompileOptions | null, extra: string[] = [], caller?: AbortSignal): Promise<CompileOutput> {
     const key = `${projectId}\0${main}\0${opts ? JSON.stringify([opts.format, opts.pages, opts.ppi, extra]) : "check"}`;
-    return coalescer.run(key, async () => {
+    return coalescer.run(key, async (signal) => {
       const lease = await store.acquireWorkspace(projectId);
       try {
         await lease.flush();
         const missing = (await store.missingAssets?.(projectId).catch(() => [])) ?? [];
-        return await limiter.run(() => runTypst(lease, main, opts, extra, missing));
+        return await limiter.run(() => runTypst(projectId, lease, main, opts, extra, missing, signal), signal);
       } finally {
         lease.release();
       }
-    });
+    }, caller);
   }
 
   return {
@@ -163,7 +174,7 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
       const extra = opts.format === "pdf" && opts.pdf
         ? pdfArgs(opts.pdf, await exportCapabilities(config.typstBin), await typstVersion(config.typstBin))
         : [];
-      return job(projectId, main, opts, extra);
+      return job(projectId, main, opts, extra, opts.signal);
     },
     exportCapabilities: () => exportCapabilities(config.typstBin),
     async documentIndex(projectId, main) {
@@ -185,12 +196,14 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
             await mkdir(packageDir, { recursive: true });
             const run = await exec(config.typstBin, args, {
               cwd: lease.dir, timeoutMs: COMPILE_TIMEOUT_MS, input: buildProbe(entry, probeLabels(scan)),
-              env: { ...process.env, NO_COLOR: "1", TYPST_PACKAGE_CACHE_PATH: packageDir, TYPST_PACKAGE_PATH: packageDir },
+              memory: { limitMb: rt.maxCompileMemMb, kind: "compile", projectId },
+              env: childEnv({ NO_COLOR: "1", TYPST_PACKAGE_CACHE_PATH: packageDir, TYPST_PACKAGE_PATH: packageDir }),
             });
             const diagnostics = parseDiagnostics(run.stderr).slice(0, MAX_DIAGNOSTICS).map((d) => ({ ...d, message: d.message.replaceAll(`${lease.dir}/`, "") }));
             const durationMs = Math.round(performance.now() - started);
             if (run.code !== 0 || run.timedOut) {
-              if (!diagnostics.some((d) => d.severity === "error")) {
+              if (run.memoryKilled !== undefined) diagnostics.unshift({ file: null, line: 1, column: 1, severity: "error", message: `Compilation exceeded the memory limit (${rt.maxCompileMemMb} MB) and was stopped.` });
+              else if (!diagnostics.some((d) => d.severity === "error")) {
                 diagnostics.unshift({ file: null, line: 1, column: 1, severity: "error", message: run.timedOut ? "Compilation timed out" : run.stderr.trim().slice(0, 2000) || `typst exited with code ${run.code}` });
               }
               return { ok: false as const, result: { ok: false, diagnostics, durationMs } };
@@ -208,8 +221,8 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
       }
       return value;
     },
-    async check(projectId, main) {
-      return (await job(projectId, await resolveMain(projectId, main), null)).result;
+    async check(projectId, main, signal) {
+      return (await job(projectId, await resolveMain(projectId, main), null, [], signal)).result;
     },
   };
 }

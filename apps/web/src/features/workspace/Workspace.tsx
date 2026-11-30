@@ -11,6 +11,13 @@ import { useCollaborators } from "~/features/collab/hooks";
 import { LspConnection } from "~/features/editor/lsp/connection";
 import { useProblems } from "~/features/problems/store";
 import { watchSession } from "~/features/version/watch";
+import { DowngradeBanner, useWorkspaceAccess } from "~/features/auth/WorkspaceAccess";
+import { useAccess } from "~/features/auth/access";
+import { AccessEnded } from "~/features/auth/AccessScreens";
+import { useAuth } from "~/lib/auth";
+import { AdminViewBanner } from "~/features/auth/AdminViewBanner";
+import { StorageBanner, useProjectStorage } from "~/features/auth/StorageBanner";
+import { watchTyping } from "~/features/auth/typedStash";
 import { startSharesModel } from "~/features/wordcount/sharesModel";
 import { refreshMissingFromServer, useMissingAssets } from "~/features/assets/missing";
 import { startWordCountModel } from "~/features/wordcount/model";
@@ -99,15 +106,20 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
   const lspRefs = useLsp((s) => s.references);
 
   usePresenceSync(session);
+  useWorkspaceAccess(session);
+  useProjectStorage(project.id);
+  const lost = useAccess((s) => s.lost);
+  const endedGuest = useAuth((s) => s.ended);
   useEffect(() => { if (narrow) setDrawer(false); }, [active, narrow]); // opening a file closes the drawer
   useEffect(() => startWordCountModel(session), [session]);
+  useEffect(() => watchTyping(session.doc), [session]);
   useEffect(() => startSharesModel(session), [session]);
   // Everything autosaves through Yjs, so the only thing worth a warning is edits that never reached the server.
   useEffect(() => {
     let unsynced = false;
     const onUpdate = (_u: Uint8Array, origin: unknown) => { if (origin !== session.provider && session.connection !== "connected") unsynced = true; };
     const onSync = (synced: boolean) => { if (synced) unsynced = false; };
-    const onUnload = (e: BeforeUnloadEvent) => { if (unsynced && session.connection !== "connected") { e.preventDefault(); e.returnValue = ""; } };
+    const onUnload = (e: BeforeUnloadEvent) => { if ((unsynced && session.connection !== "connected")) { e.preventDefault(); e.returnValue = ""; } };
     session.doc.on("update", onUpdate);
     session.provider.on("sync", onSync);
     window.addEventListener("beforeunload", onUnload);
@@ -165,6 +177,7 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
   };
 
   const showSidebar = narrow ? drawer : ui.sidebarOpen;
+  if (lost || endedGuest) return <AccessEnded code={lost ?? 4401} />;
   return (
     <div className="ws">
       <TopBar project={project} session={session} narrow={narrow} pane={pane} onPane={setPane} onProjectRenamed={onRenamed} sidebarOpen={showSidebar} onSidebar={() => (narrow ? setDrawer((d) => !d) : ui.set("sidebarOpen", !ui.sidebarOpen))} />
@@ -177,7 +190,7 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
             </div>
             {!narrow && (
               <Resizer
-                orientation="vertical" label="Resize sidebar"
+                orientation="vertical" label="Resize sidebar" value={ui.sidebarWidth} min={200} max={520}
                 onStart={() => { dragStart.current.width = ui.sidebarWidth; }}
                 onDrag={(d) => ui.set("sidebarWidth", Math.max(200, Math.min(520, dragStart.current.width + d)))}
                 onNudge={(d) => ui.set("sidebarWidth", Math.max(200, Math.min(520, ui.sidebarWidth + d)))}
@@ -189,6 +202,9 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
           {(!narrow || pane === "editor") && (
             <div className="ws__editor">
               <ConnectionBanner session={session} />
+              <DowngradeBanner />
+              <AdminViewBanner projectId={project.id} projectName={project.name} onShare={() => useWorkspace.getState().setShareOpen(true)} />
+              <StorageBanner projectId={project.id} projectName={project.name} />
               <FollowBanner people={people} />
               <div className="ws__editor-main">
                 <ErrorBoundary scope="The editor">
@@ -200,7 +216,7 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
               {ui.panelOpen && (
                 <>
                   <Resizer
-                    orientation="horizontal" label="Resize panel"
+                    orientation="horizontal" label="Resize panel" value={ui.panelHeight} min={90} max={520}
                     onStart={() => { dragStart.current.width = ui.panelHeight; }}
                     onDrag={(d) => ui.set("panelHeight", Math.max(90, Math.min(520, dragStart.current.width - d)))}
                     onNudge={(d) => ui.set("panelHeight", Math.max(90, Math.min(520, ui.panelHeight - d)))}
@@ -212,7 +228,7 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
           )}
           {!narrow && (
             <Resizer
-              orientation="vertical" label="Resize preview"
+              orientation="vertical" label="Resize preview" value={ui.previewShare * 100} min={20} max={75} unit="%"
               onStart={() => { dragStart.current = { share: ui.previewShare, width: centerRef.current?.clientWidth ?? 1 }; }}
               onDrag={onPreviewResize}
               onNudge={(d) => ui.set("previewShare", Math.max(0.2, Math.min(0.75, ui.previewShare - d / (centerRef.current?.clientWidth ?? 1))))}

@@ -1,3 +1,4 @@
+import { checkAuthResponse } from "~/lib/api";
 import { DEFAULT_FONT_FILES } from "./bundledFonts";
 
 /** One file of the server-side default font pack (GET /api/fonts/default). */
@@ -39,7 +40,7 @@ export function getFontPack(timeoutMs = 4000): Promise<FontPackResult> {
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
     try {
       const res = await fetch("/api/fonts/default", { signal: ctl.signal });
-      if (!res.ok) return bundledPack(`/api/fonts/default answered HTTP ${res.status}`);
+      if (!res.ok) { await checkAuthResponse(res); return bundledPack(`/api/fonts/default answered HTTP ${res.status}`); }
       const list = (await res.json()) as Omit<PackFont, "url">[];
       if (Array.isArray(list) && list.length) {
         const fonts: PackFont[] = list.map((f) => ({ ...f, url: `${location.origin}/api/fonts/files/${encodeURIComponent(f.file)}` }));

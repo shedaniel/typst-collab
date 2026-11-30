@@ -41,8 +41,8 @@ export function EditorTabs({ mainFile }: { mainFile: string }) {
         const s = sev.get(path);
         return (
           <Tip key={path} label={path} desc={tabDesc(path, path === mainFile, path === previewTab, sev.get(path))}>
+          {/* the tab and its close button are SIBLINGS: interactive controls are never nested (the wrapper only carries the look and the drag) */}
           <div
-            role="tab" aria-selected={isActive} tabIndex={isActive ? 0 : -1}
             className={`tab${isActive ? " is-active" : ""}${path === previewTab ? " is-preview" : ""}${over === path && dragging !== path ? " is-over" : ""}`}
             draggable
             onDragStart={(e) => { setDragging(path); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", path); }}
@@ -50,17 +50,23 @@ export function EditorTabs({ mainFile }: { mainFile: string }) {
             onDragLeave={() => setOver((o) => (o === path ? null : o))}
             onDrop={(e) => { e.preventDefault(); if (dragging) moveTab(dragging, path); setDragging(null); setOver(null); }}
             onDragEnd={() => { setDragging(null); setOver(null); }}
-            onClick={() => open(path, { pin: path === previewTab ? false : true })}
-            onDoubleClick={() => open(path, { pin: true })}
             onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); close(path); } }}
             onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, path }); }}
             ref={(el) => { if (isActive && el) el.scrollIntoView({ block: "nearest", inline: "nearest" }); }}
           >
-            <FileIcon path={path} />
-            <span className="tab__name">{basename(path)}{dupes.has(basename(path)) && dirname(path) && <span className="tab__dir"> {dirname(path)}</span>}</span>
-            {path === mainFile && <span className="tab__main" title="Main file" aria-label="Main file" />}
-            {s && <span className={`trow__diag trow__diag--${s}`} role="img" aria-label={s === "error" ? "Has errors" : "Has warnings"} />}
-            <button type="button" className="tab__close" aria-label={`Close ${basename(path)}`} tabIndex={-1} onClick={(e) => { e.stopPropagation(); close(path); }}><X size={13} /></button>
+            <div
+              role="tab" aria-selected={isActive} aria-keyshortcuts="Delete" tabIndex={isActive ? 0 : -1} className="tab__btn"
+              onClick={() => open(path, { pin: path === previewTab ? false : true })}
+              onDoubleClick={() => open(path, { pin: true })}
+              onKeyDown={(e) => { if (e.key === "Delete") { e.preventDefault(); close(path); } }}
+            >
+              <FileIcon path={path} />
+              <span className="tab__name">{basename(path)}{dupes.has(basename(path)) && dirname(path) && <span className="tab__dir"> {dirname(path)}</span>}</span>
+              {path === mainFile && <span className="tab__main" title="Main file" aria-label="Main file" />}
+              {s && <span className={`trow__diag trow__diag--${s}`} role="img" aria-label={s === "error" ? "Has errors" : "Has warnings"} />}
+            </div>
+            {/* a mouse affordance: a tablist may only contain tabs, so assistive technology closes a tab with Delete (aria-keyshortcuts below) or the context menu */}
+            <button type="button" className="tab__close" aria-hidden="true" tabIndex={-1} title={`Close ${basename(path)}`} onClick={() => close(path)}><X size={13} /></button>
           </div>
           </Tip>
         );
