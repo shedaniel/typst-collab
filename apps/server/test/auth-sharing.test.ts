@@ -855,3 +855,21 @@ describe("transfer", () => {
     expect((await core.as("eve", `/api/projects/${id}`, { method: "PATCH", json: { name: "x" } })).status).toBe(200);
   });
 });
+
+describe("admins and memberships", () => {
+  test("an admin who is added to a project as a member keeps full admin rights on it", async () => {
+    const { core, f } = await setup();
+    // the owner adds the admin as a mere viewer
+    const put = await core.as("alice", `/api/projects/${f.pid}/members`, { method: "PUT", json: { username: "admin", role: "viewer" } });
+    expect(put.status).toBe(200);
+    const access = await (await core.as("admin", `/api/projects/${f.pid}/access`)).json();
+    expect(access).toMatchObject({ role: "owner", canEdit: true, canManage: true });
+    // still able to manage sharing, edit, and see it in the list as an admin
+    expect((await createLink(core, f.pid, { role: "viewer" }, "admin")).status).toBe(201);
+    const list = await (await core.as("admin", "/api/projects")).json();
+    expect(list.find((p: { id: string }) => p.id === f.pid)).toMatchObject({ role: "owner" });
+    // a plain user added as a viewer is still only a viewer
+    await core.as("alice", `/api/projects/${f.pid}/members`, { method: "PUT", json: { username: "eve", role: "viewer" } });
+    expect((await (await core.as("eve", `/api/projects/${f.pid}/access`)).json()).role).toBe("viewer");
+  });
+});

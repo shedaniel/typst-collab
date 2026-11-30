@@ -48,9 +48,10 @@ export class ProjectAccessRepo {
     const owner = this.ownerOf(projectId);
     if (owner === undefined) return isAdmin ? { role: "owner", viaAdmin: true } : null;
     if (owner === userId) return { role: "owner", viaAdmin: false };
+    // an admin keeps full rights on every project, also when someone adds them as a member (a membership never lowers an admin)
+    if (isAdmin) return { role: "owner", viaAdmin: true };
     const m = this.memberRole(projectId, userId);
-    if (m) return { role: m, viaAdmin: false };
-    return isAdmin ? { role: "owner", viaAdmin: true } : null;
+    return m ? { role: m, viaAdmin: false } : null;
   }
 
   /** Roles on every project the user can see (admins: all, as owner-equivalent). */
@@ -66,8 +67,8 @@ export class ProjectAccessRepo {
       if (p.kind === "token" && p.tokenProjectId && p.tokenProjectId !== r.id) continue;
       const cap = (role: ProjectRole): ProjectRole => (p.kind === "token" && p.tokenScope === "read" ? "viewer" : role);
       if (r.owner_id === p.userId) out.set(r.id, { role: cap("owner"), viaAdmin: false, ownerId: r.owner_id });
+      else if (p.isAdmin) out.set(r.id, { role: "owner", viaAdmin: true, ownerId: r.owner_id }); // a membership never lowers an admin
       else if (members.has(r.id)) out.set(r.id, { role: cap(members.get(r.id)!), viaAdmin: false, ownerId: r.owner_id });
-      else if (p.isAdmin) out.set(r.id, { role: "owner", viaAdmin: true, ownerId: r.owner_id });
     }
     return out;
   }
