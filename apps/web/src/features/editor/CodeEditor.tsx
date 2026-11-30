@@ -11,7 +11,9 @@ import { flashRange } from "./extensions/flash";
 import { guidesCompartment, guidesExtension, rainbowCompartment, rainbowExtension, whitespaceCompartment, whitespaceExtension } from "./extensions/decorations";
 import { editorBridge } from "./bridge";
 import { useLsp } from "./lsp/store";
-import { refreshOutline } from "./lsp/features";
+import { refreshOutlineFor } from "~/features/notes/outline";
+import { fileKind } from "~/features/notes/kind";
+import { loadFileLanguage } from "~/features/notes/language";
 import { useEditorStatus } from "./status";
 import { useKeymap } from "~/lib/keymap";
 import { ySyncAnnotation } from "y-codemirror.next";
@@ -78,6 +80,7 @@ export function CodeEditor({ session, path, ytext, projectId }: Props) {
   const rainbow = useUi((s) => s.rainbow);
   const guides = useUi((s) => s.guides);
   const whitespace = useUi((s) => s.whitespace);
+  const typst = fileKind(path) === "typst";
   const lspStatus = useLsp((s) => s.status);
   const lspClient = useLsp((s) => s.client);
   const jump = useWorkspace((s) => s.jump);
@@ -87,14 +90,16 @@ export function CodeEditor({ session, path, ytext, projectId }: Props) {
   useLayoutEffect(() => {
     const prefs = useUi.getState();
     const lsp = useLsp.getState();
+    const kind = fileKind(path);
+    const typst = kind === "typst";
     const outlineTimer = { id: 0 };
     const onDoc = EditorView.updateListener.of((u) => {
       if (u.selectionSet) remember();
-      if ((u.selectionSet || u.docChanged) && u.transactions.some((tr) => !tr.annotation(ySyncAnnotation))) emitSourceCursor(u.view);
+      if (typst && (u.selectionSet || u.docChanged) && u.transactions.some((tr) => !tr.annotation(ySyncAnnotation))) emitSourceCursor(u.view); // only Typst has a rendered counterpart to follow
       if (!u.docChanged) return;
       if (u.transactions.some((t) => t.isUserEvent("input") || t.isUserEvent("delete"))) { useWorkspace.getState().pin(path); if (useWorkspace.getState().following != null) useWorkspace.getState().follow(null); }
       window.clearTimeout(outlineTimer.id);
-      outlineTimer.id = window.setTimeout(() => void refreshOutline(u.view), 700);
+      outlineTimer.id = window.setTimeout(() => void refreshOutlineFor(u.view, path), kind === "typst" ? 700 : 250);
     });
     const saved = editorPositions.get(projectId, path);
     const where = saved ? resolveEditorPos(saved, ytext) : null;
@@ -141,10 +146,13 @@ export function CodeEditor({ session, path, ytext, projectId }: Props) {
     });
     editorBridge.attach(view, path);
     session.setFile(path);
-    void refreshOutline(view);
+    void refreshOutlineFor(view, path);
+    let alive = true;
+    if (kind === "code") void loadFileLanguage(view, path, () => alive); // the grammar arrives in the background
     if (!jumpPending(path) && useWorkspace.getState().following == null) view.focus();
 
     return () => {
+      alive = false;
       window.clearTimeout(outlineTimer.id);
       const wasRestoring = !!restoring?.pending();
       restoring?.cancel();
@@ -169,15 +177,15 @@ export function CodeEditor({ session, path, ytext, projectId }: Props) {
   }, [wrap, path, ytext]);
 
   useEffect(() => {
-    viewRef.current?.dispatch({ effects: [rainbowCompartment.reconfigure(rainbowExtension(rainbow)), guidesCompartment.reconfigure(guidesExtension(guides)), whitespaceCompartment.reconfigure(whitespaceExtension(whitespace))] });
-  }, [rainbow, guides, whitespace, path, ytext]);
+    viewRef.current?.dispatch({ effects: [rainbowCompartment.reconfigure(rainbowExtension(rainbow && typst)), guidesCompartment.reconfigure(guidesExtension(guides)), whitespaceCompartment.reconfigure(whitespaceExtension(whitespace))] });
+  }, [rainbow, guides, whitespace, path, ytext, typst]);
 
   useEffect(() => {
     const view = viewRef.current;
-    if (!view) return;
+    if (!view || !typst) return; // the language server only knows Typst: notes and data files keep their own completion
     view.dispatch({ effects: [completionCompartment.reconfigure(completionExtension(lspStatus === "ready")), lspUiCompartment.reconfigure(lspUiExtension(lspStatus === "ready"))] });
-    if (lspStatus === "ready") void refreshOutline(view);
-  }, [lspStatus, path, ytext, lspClient]);
+    if (lspStatus === "ready") void refreshOutlineFor(view, path);
+  }, [lspStatus, path, ytext, lspClient, typst]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -209,7 +217,7 @@ export function CodeEditor({ session, path, ytext, projectId }: Props) {
     let to = from;
     if (jump.endLine) to = Math.min(doc.length, doc.line(Math.max(1, Math.min(doc.lines, jump.endLine))).from + Math.max(0, (jump.endColumn ?? 1) - 1));
     view.dispatch({ selection: { anchor: from }, effects: EditorView.scrollIntoView(from, { y: "center" }) });
-    if (jump.silent) emitSourceCursor(view);
+    if (jump.silent && fileKind(path) === "typst") emitSourceCursor(view);
     if (!jump.silent) { view.focus(); flashRange(view, from, to > from ? to : line.to); }
   }, [jump, path, ytext]);
 

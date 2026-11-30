@@ -29,6 +29,13 @@ export async function createFile(projectId: string, parent: string, name: string
   } catch (e) { toast.error("Couldn’t create the file", errorMessage(e)); return null; }
 }
 
+/** A new Markdown note in `parent`: `notes.md`, or the first free `notes-2.md`, `notes-3.md` …. `taken` is every path in the project. */
+export async function createNote(projectId: string, parent: string, taken: Set<string>): Promise<string | null> {
+  let name = "notes.md";
+  for (let i = 2; taken.has(join(parent, name)); i++) name = `notes-${i}.md`;
+  return createFile(projectId, parent, name);
+}
+
 export async function createFolder(projectId: string, parent: string, name: string) {
   if (!canEditNow()) { noteReadOnly("change the files"); return; }
   try { await api.mkdir(projectId, normalizePath(join(parent, name.trim()))); }

@@ -101,6 +101,12 @@ const style = HighlightStyle.define([
   { tag: [t.operator, t.operatorKeyword], color: "var(--syn-operator)" },
   { tag: [t.punctuation, t.paren, t.brace, t.squareBracket, t.separator, t.bracket], color: "var(--ink-3)" },
   { tag: t.labelName, color: "var(--syn-label)" },
+  // Markdown (lezer-markdown tags): marks recede, structure reads at a glance
+  { tag: t.processingInstruction, color: "var(--ink-dim)" },
+  { tag: t.quote, color: "var(--ink-2)" }, // lezer-markdown tags the whole block quote, so it is a tone, not a mark
+  { tag: t.url, color: "var(--ink-3)" },
+  { tag: t.strikethrough, textDecoration: "line-through", color: "var(--ink-3)" },
+  { tag: t.contentSeparator, color: "var(--ink-dim)", fontWeight: "700" },
   { tag: typstTags.listMarker, color: "var(--accent)", fontWeight: "700" },
   { tag: typstTags.mathDelimiter, color: "var(--syn-math)", fontWeight: "700" },
   { tag: typstTags.interpolated, color: "var(--syn-keyword)" },
@@ -108,3 +114,5 @@ const style = HighlightStyle.define([
 ]);
 
 export const typstHighlighting = syntaxHighlighting(style);
+/** The same palette for every other language and for Markdown. */
+export const generalHighlighting = typstHighlighting;

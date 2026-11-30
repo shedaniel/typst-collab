@@ -6,6 +6,9 @@ import { useStructure } from "./editorStructure";
 import { OutlineTree } from "./OutlineTree";
 import { FiguresList, LabelsList, TodosList } from "./ProjectLists";
 import { useProjectScan } from "./useProjectScan";
+import { NotesOutline } from "~/features/notes/NotesOutline";
+import { fileKind } from "~/features/notes/kind";
+import { useWorkspace } from "~/features/workspace/store";
 import "./structure.css";
 
 type Tab = "outline" | "labels" | "figures" | "tables" | "todos";
@@ -28,6 +31,8 @@ function loadTab(): Tab {
 export function StructurePanel() {
   const session = useSession();
   const scan = useProjectScan(session);
+  const active = useWorkspace((s) => s.active);
+  const typstActive = !active || fileKind(active) === "typst";
   const headings = useStructure((s) => s.headings.length);
   const [tab, setTabState] = useState<Tab>(loadTab);
   const [filter, setFilter] = useState("");
@@ -35,7 +40,7 @@ export function StructurePanel() {
   const setTab = (t: Tab) => { setTabState(t); try { localStorage.setItem(TAB_KEY, t); } catch { /* ignore */ } };
 
   const counts: Record<Tab, number> = {
-    outline: headings,
+    outline: typstActive ? headings : 0,
     labels: scan.labels.length,
     figures: scan.figures.filter((f) => !f.bare).length,
     tables: scan.figures.filter((f) => f.kind === "table").length,
@@ -76,7 +81,7 @@ export function StructurePanel() {
         {filter && <button type="button" className="icon-btn icon-btn--sm" aria-label="Clear filter" onClick={() => { setFilter(""); input.current?.focus(); }}><X size={13} /></button>}
       </div>
       <div className="st-body" role="tabpanel" aria-label={TABS.find((t) => t.id === tab)!.label}>
-        {tab === "outline" && <OutlineTree filter={filter} />}
+        {tab === "outline" && (typstActive ? <OutlineTree filter={filter} /> : <NotesOutline filter={filter} />)}
         {tab === "labels" && <LabelsList labels={scan.labels} filter={filter} />}
         {tab === "figures" && <FiguresList figures={scan.figures} filter={filter} />}
         {tab === "tables" && <FiguresList figures={scan.figures} filter={filter} tables />}

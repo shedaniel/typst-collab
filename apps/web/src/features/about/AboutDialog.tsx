@@ -8,7 +8,7 @@ import { BADGES, GROUPS, type ArtKey } from "./features";
 import "./about.css";
 
 const ARTS: Record<ArtKey, ReactNode> = {
-  completion: <Art.CompletionArt />, toolbar: <Art.ToolbarArt />, math: <Art.MathArt />, paste: <Art.PasteArt />, bib: <Art.BibArt />,
+  notes: <Art.NotesArt />, completion: <Art.CompletionArt />, toolbar: <Art.ToolbarArt />, math: <Art.MathArt />, paste: <Art.PasteArt />, bib: <Art.BibArt />,
   structure: <Art.StructureArt />, writing: <Art.WritingArt />, find: <Art.FindArt />,
   coedit: <Art.CoEditArt />, presence: <Art.PresenceArt />, follow: <Art.FollowArt />, comments: <Art.CommentsArt />, authorship: <Art.AuthorshipArt />,
   activity: <Art.ActivityArt />, versions: <Art.VersionsDiffArt />,

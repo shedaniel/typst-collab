@@ -19,6 +19,8 @@ import type { Command } from "@codemirror/view";
 import { commentCommand, pinCommand, suggestCommand } from "~/features/comments/extension";
 import { convertLatexCommand } from "~/features/math/commands";
 import { openMathPalette } from "~/features/math/MathPalette";
+import { fileKind } from "~/features/notes/kind";
+import { mdBold, mdCode, mdItalic, mdLink } from "~/features/notes/commands";
 
 const useMenu = create<{ at: { x: number; y: number } | null; spell: { hit: SpellHit; suggestions: string[] } | null }>(() => ({ at: null, spell: null }));
 
@@ -35,6 +37,7 @@ async function openAt(view: EditorView, x: number, y: number, pos: number) {
 export const spellOrQuickFix: Command = (view) => {
   const pos = view.state.selection.main.head;
   if (spellHitAt(view, pos)) { const c = view.coordsAtPos(pos); void openAt(view, c?.left ?? 200, (c?.bottom ?? 200) + 4, pos); return true; }
+  if (fileKind(editorBridge.path ?? "") !== "typst") return false; // quick fixes come from the Typst language server
   return whenEditable(quickFixCommand)(view);
 };
 
@@ -56,6 +59,8 @@ export function EditorContextMenu() {
   const at = useMenu((s) => s.at);
   const spell = useMenu((s) => s.spell);
   const lsp = useLsp((s) => s.status === "ready");
+  const kind = fileKind(useWorkspace((s) => s.active) ?? "");
+  const typst = kind === "typst", md = kind === "markdown";
   const close = () => { useMenu.setState({ at: null, spell: null }); requestAnimationFrame(() => editorBridge.focus()); };
   const view = () => editorBridge.view;
   const run = (cmd: (v: EditorView) => boolean) => () => { const v = view(); if (v) cmd(v); };
@@ -100,11 +105,13 @@ export function EditorContextMenu() {
       point={at} onClose={close}
       items={at ? [
         ...spellItems(),
-        { id: "def", label: "Go to definition", shortcut: "F12", onSelect: run(goToDefinition) },
-        { id: "refs", label: "Find references", shortcut: "Shift-F12", onSelect: run(findReferencesCommand) },
-        { id: "rename", needs: "edit", label: "Rename symbol", shortcut: "F2", disabled: !lsp, onSelect: run(renameCommand) },
-        { id: "fix", needs: "edit", label: "Quick fix", shortcut: "Mod-.", disabled: !lsp, onSelect: run(quickFixCommand) },
-        { separator: true },
+        ...(typst ? [
+          { id: "def", label: "Go to definition", shortcut: "F12", onSelect: run(goToDefinition) },
+          { id: "refs", label: "Find references", shortcut: "Shift-F12", onSelect: run(findReferencesCommand) },
+          { id: "rename", needs: "edit" as const, label: "Rename symbol", shortcut: "F2", disabled: !lsp, onSelect: run(renameCommand) },
+          { id: "fix", needs: "edit" as const, label: "Quick fix", shortcut: "Mod-.", disabled: !lsp, onSelect: run(quickFixCommand) },
+          { separator: true as const },
+        ] : []),
         // after the menu has handed focus back to the editor, so the composer keeps it
         { id: "thread", needs: "comment", label: "Comment", shortcut: "Alt-m", onSelect: () => afterFocus(run(commentCommand)) },
         { id: "suggest", needs: "comment", label: "Suggest edit", shortcut: "Alt-Shift-s", onSelect: () => afterFocus(run(suggestCommand)) },
@@ -113,15 +120,20 @@ export function EditorContextMenu() {
         { id: "cut", needs: "edit", label: "Cut", shortcut: "Mod-x", disabled: !hasSel, onSelect: () => void copy(true) },
         { id: "copy", label: "Copy", shortcut: "Mod-c", disabled: !hasSel, onSelect: () => void copy(false) },
         { id: "paste", needs: "edit", label: "Paste", shortcut: "Mod-v", onSelect: () => void paste() },
-        { separator: true },
-        { id: "bold", needs: "edit", label: "Bold", shortcut: "Mod-b", onSelect: run(bold) },
-        { id: "italic", needs: "edit", label: "Italic", shortcut: "Mod-i", onSelect: run(italic) },
-        { id: "link", needs: "edit", label: "Link", shortcut: "Mod-Shift-k", onSelect: run(insertLink) },
-        { id: "comment", needs: "edit", label: "Toggle comment", shortcut: "Mod-/", onSelect: run(toggleComment) },
-        { id: "symbols", needs: "edit", label: "Insert symbol…", shortcut: "Mod-Alt-s", onSelect: () => requestAnimationFrame(() => openMathPalette(null)) },
-        { id: "fromlatex", needs: "edit", label: "Convert selection from LaTeX", disabled: !hasSel, onSelect: run(convertLatexCommand) },
-        { separator: true },
-        { id: "format", needs: "edit", label: "Format document", shortcut: "Shift-Alt-f", disabled: !lsp, onSelect: run(formatDocument) },
+        ...(typst || md ? [
+          { separator: true as const },
+          { id: "bold", needs: "edit" as const, label: "Bold", shortcut: "Mod-b", onSelect: run(md ? mdBold : bold) },
+          { id: "italic", needs: "edit" as const, label: "Italic", shortcut: "Mod-i", onSelect: run(md ? mdItalic : italic) },
+          ...(md ? [{ id: "code", needs: "edit" as const, label: "Inline code", shortcut: "Mod-e", onSelect: run(mdCode) }] : []),
+          { id: "link", needs: "edit" as const, label: "Link", shortcut: "Mod-Shift-k", onSelect: run(md ? mdLink : insertLink) },
+          { id: "comment", needs: "edit" as const, label: "Toggle comment", shortcut: "Mod-/", onSelect: run(toggleComment) },
+        ] : []),
+        ...(typst ? [
+          { id: "symbols", needs: "edit" as const, label: "Insert symbol…", shortcut: "Mod-Alt-s", onSelect: () => requestAnimationFrame(() => openMathPalette(null)) },
+          { id: "fromlatex", needs: "edit" as const, label: "Convert selection from LaTeX", disabled: !hasSel, onSelect: run(convertLatexCommand) },
+          { separator: true as const },
+          { id: "format", needs: "edit" as const, label: "Format document", shortcut: "Shift-Alt-f", disabled: !lsp, onSelect: run(formatDocument) },
+        ] : []),
       ] : []}
     />
   );

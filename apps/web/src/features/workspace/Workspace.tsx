@@ -50,12 +50,14 @@ import { ToolDialogs } from "~/features/editor/toolbar/ToolDialogs";
 import { MathPalette } from "~/features/math/MathPalette";
 import { CollabLayer } from "~/features/comments/CollabLayer";
 import { useLsp } from "~/features/editor/lsp/store";
+import { isMarkdownPath } from "~/features/notes/kind";
 import "./workspace.css";
 import "~/features/files/files.css";
 import "~/features/editor/editor.css";
 
 const EditorPane = lazy(() => import("~/features/editor/EditorPane").then((m) => ({ default: m.EditorPane })));
 const PreviewPane = lazy(() => import("~/features/preview/PreviewPane").then((m) => ({ default: m.PreviewPane })));
+const NotesPreview = lazy(() => import("~/features/notes/NotesPreview").then((m) => ({ default: m.NotesPreview })));
 
 export function Workspace({ project: initial }: { project: ProjectSummary }) {
   const [project, setProject] = useState(initial);
@@ -184,6 +186,8 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
     ui.set("previewShare", Math.max(0.2, Math.min(0.75, share)));
   };
 
+  // a Markdown note on screen: its rendered text takes the preview pane; the Typst preview stays mounted underneath (engine, scroll and zoom intact)
+  const notesPreview = !!active && isMarkdownPath(active);
   const showSidebar = phone ? false : narrow ? drawer : ui.sidebarOpen;
   if (lost || endedGuest) return <AccessEnded code={lost ?? 4401} />;
   return (
@@ -245,11 +249,22 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
           )}
           {(!narrow || paneNow === "preview") && (
             <div className="ws__preview" style={narrow ? undefined : { flexBasis: `${ui.previewShare * 100}%` }}>
-              <ErrorBoundary scope="The preview">
-                <Suspense fallback={<div className="ws__loading"><span className="spinner" /></div>}>
-                  <PreviewPane session={session} projectId={project.id} />
-                </Suspense>
-              </ErrorBoundary>
+              <div className={`ws__pvslot${notesPreview ? " is-covered" : ""}`} inert={notesPreview}>
+                <ErrorBoundary scope="The preview">
+                  <Suspense fallback={<div className="ws__loading"><span className="spinner" /></div>}>
+                    <PreviewPane session={session} projectId={project.id} />
+                  </Suspense>
+                </ErrorBoundary>
+              </div>
+              {notesPreview && (
+                <div className="ws__pvslot ws__pvslot--notes">
+                  <ErrorBoundary scope="The notes preview" key={project.id}>
+                    <Suspense fallback={<div className="ws__loading"><span className="spinner" /></div>}>
+                      <NotesPreview session={session} projectId={project.id} path={active} />
+                    </Suspense>
+                  </ErrorBoundary>
+                </div>
+              )}
             </div>
           )}
         </div>

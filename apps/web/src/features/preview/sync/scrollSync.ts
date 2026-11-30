@@ -6,6 +6,7 @@ import { caretInText } from "../sourceCursor";
 import { pointsFor, sourceAt } from "../mapping/lspJump";
 import { pickTarget } from "../mapping/regions";
 import { regionContext } from "../mapping/follow";
+import { fileKind } from "~/features/notes/kind";
 
 const THROTTLE_MS = 120;
 /** After one side scrolled the other, ignore that other side's scroll events for this long (no feedback loops). */
@@ -61,7 +62,7 @@ export class ScrollSync {
 
   private async editorToPreview() {
     const view = editorBridge.view, path = editorBridge.path;
-    if (!view || !path) return;
+    if (!view || !path || fileKind(path) !== "typst") return; // notes and data files have no place in the Typst document
     const top = view.scrollDOM.scrollTop, height = view.scrollDOM.clientHeight;
     const first = view.lineBlockAtHeight(top - view.documentPadding.top);
     const doc = view.state.doc;
@@ -87,7 +88,7 @@ export class ScrollSync {
 
   private async previewToEditor() {
     const view = editorBridge.view, path = editorBridge.path;
-    if (!view || !path) return;
+    if (!view || !path || fileKind(path) !== "typst") return;
     const anchor = this.pv.topAnchor();
     const hit = anchor ? await sourceAt(anchor.at) : undefined;
     if (hit && anchor) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countRun, countSource, DEFAULT_COUNT_OPTIONS, globMatch, isExcluded, sanitizeGlobs, MAX_GLOBS, MAX_GLOB_LENGTH } from "./count";
+import { countRun, countSource, DEFAULT_COUNT_OPTIONS, globMatch, isExcluded, markdownProse, sanitizeGlobs, wordSpans, MAX_GLOBS, MAX_GLOB_LENGTH } from "./count";
 
 const opts = DEFAULT_COUNT_OPTIONS;
 
@@ -80,5 +80,29 @@ describe("exclusion globs run in linear time, whatever the document holds", () =
   it("an invalid stored value is harmless to every tab", () => {
     expect(isExcluded("main.typ", ["(", "[", "\\", "*[", "(?<=a+)+"] as string[])).toBe(false);
     expect(() => isExcluded("main.typ", [{} as never, 5 as never, null as never])).not.toThrow();
+  });
+});
+
+describe("notes in the word count", () => {
+  const md = "---\ntitle: hidden words\n---\n# Heading words\n\nSome *emphasis* and `inline code` plus [a link](https://example.com/some/path) and https://bare.example.org/x.\n\n```js\nconst notCounted = 1;\n```\n\n<div class=\"x\">html tag</div> <!-- comment words -->\n\n    indented code\n\n- list item\n\n[ref]: https://example.com\n";
+  it("counts the prose of a Markdown note, not its code, targets, tags or front matter", () => {
+    expect(markdownProse(md)).toHaveLength(md.length); // offsets stay put
+    expect(countSource(md, "n.md", opts).words).toBe(["Heading", "words", "Some", "emphasis", "and", "plus", "a", "link", "and", "html", "tag", "list", "item"].length);
+  });
+  it("author shares use the same spans as the count", () => {
+    expect(wordSpans(md, "n.md", opts).length).toBe(countSource(md, "n.md", opts).words);
+    expect(wordSpans("plain words here", "n.txt", opts).length).toBe(3);
+  });
+  it("plain text counts everything", () => { expect(countSource("see https://x.org now", "n.txt", opts).words).toBeGreaterThanOrEqual(3); });
+  it("notes are left out of the project total unless a + pattern brings them in", () => {
+    expect(isExcluded("notes.md", [])).toBe(true);
+    expect(isExcluded("dir/todo.txt", [])).toBe(true);
+    expect(isExcluded("main.typ", [])).toBe(false);
+    expect(isExcluded("refs.csv", [])).toBe(false);
+    expect(isExcluded("notes.md", ["+notes.md"])).toBe(false);
+    expect(isExcluded("dir/a.md", ["+*.md"])).toBe(false);
+    expect(isExcluded("dir/a.md", ["+*.md", "dir/**"])).toBe(true); // an exclusion still wins
+    expect(isExcluded("a.typ", ["+a.typ"])).toBe(false);
+    expect(isExcluded("b.md", ["+a.md"])).toBe(true);
   });
 });

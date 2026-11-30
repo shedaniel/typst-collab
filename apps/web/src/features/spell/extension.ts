@@ -5,6 +5,7 @@ import { currentSession } from "~/features/collab/current";
 import { checkWords } from "./client";
 import { browserDictionary, dictionaryFor } from "./languages";
 import { scanProse, type Token } from "./scan";
+import { fileKind } from "~/features/notes/kind";
 import { useSpellPrefs, useSpellRuntime, type Misspelling } from "./store";
 
 interface Mark { from: number; to: number; word: string; lang: string; kind: "spelling" | "repeat" | "space" }
@@ -70,7 +71,7 @@ export function spellExtension(path: string): Extension {
       if (!prefs.enabled) { view.dispatch({ effects: setMarks.of([]) }); rt.set({ items: [], status: "off", langs: [] }); return; }
       const mine = ++this.run;
       const state = view.state;
-      const tokens = scanProse(state, { defaultLang: effectiveDefaultLang(), comments: prefs.checkComments, writing: prefs.writingChecks, ignoreCaps: prefs.ignoreCaps, ignoreCamel: prefs.ignoreCamel });
+      const tokens = scanProse(state, { defaultLang: effectiveDefaultLang(), comments: prefs.checkComments, writing: prefs.writingChecks, ignoreCaps: prefs.ignoreCaps, ignoreCamel: prefs.ignoreCamel, kind: fileKind(path) });
       const dict = dictionaryWords();
       const ignoreFile = new Set((useSpellRuntime.getState().ignoredInFile[path] ?? []).map((w) => w.toLowerCase()));
       const words = tokens.filter((t) => t.kind === "word" && t.lang);

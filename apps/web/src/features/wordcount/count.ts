@@ -1,5 +1,6 @@
 import { typstParser } from "codemirror-lang-typst/lezer";
 import { extname, isTypstPath } from "@typst-collab/shared";
+import { fileKind, isNotePath } from "~/features/notes/kind";
 
 export interface CountOptions {
   /** Count words inside // and block comments. */
@@ -35,6 +36,37 @@ export function countRun(text: string, cjk: boolean): Counts {
 
 export interface Span { from: number; to: number }
 
+/**
+ * The prose of a Markdown note with everything that is not prose replaced by spaces (so offsets stay put): fenced and indented code,
+ * inline code, link and image targets, bare URLs, HTML tags and comments, reference definitions and front matter. Line based and
+ * linear: no pattern here can backtrack badly on hostile input.
+ */
+export function markdownProse(text: string): string {
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let fence: string | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const blank = () => " ".repeat(line.length);
+    if (i === 0 && line.trim() === "---") { // YAML front matter
+      let end = -1;
+      for (let j = 1; j < lines.length && j < 200; j++) if (lines[j]!.trim() === "---" || lines[j]!.trim() === "...") { end = j; break; }
+      if (end > 0) { for (let j = 0; j <= end; j++) out.push(" ".repeat(lines[j]!.length)); i = end; continue; }
+    }
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) { out.push(blank()); if (f && f[1]![0] === fence[0] && f[1]!.length >= fence.length && line.trim() === f[1]) fence = null; continue; }
+    if (f) { fence = f[1]!; out.push(blank()); continue; }
+    if (/^( {4}|\t)\S/.test(line) && (out.length === 0 || /^\s*$/.test(out[out.length - 1]!))) { out.push(blank()); continue; } // indented code after a blank line
+    if (/^ {0,3}\[[^\]]{1,200}\]:\s/.test(line)) { out.push(blank()); continue; } // [ref]: https://…
+    out.push(line
+      .replace(/`+[^`]*`+/g, (m) => " ".repeat(m.length))
+      .replace(/\]\([^)]{0,2000}\)/g, (m) => " ".repeat(m.length))
+      .replace(/<!--.*?-->|<\/?[A-Za-z][^>]{0,500}>/g, (m) => " ".repeat(m.length))
+      .replace(/(?:https?|ftp):\/\/[^\s<>)]+|www\.[^\s<>)]+/g, (m) => " ".repeat(m.length)));
+  }
+  return out.join("\n");
+}
+
 /** Spans of the words of one prose run, offset by `base`: one per CJK character (when `cjk`), one per other word. Same rules as `countRun`. */
 function runSpans(text: string, base: number, cjk: boolean, out: Span[]) {
   if (cjk) {
@@ -54,7 +86,7 @@ export function wordSpans(text: string, path: string, opts: CountOptions): Span[
   if (!isTypstPath(path)) {
     const ext = extname(path);
     if (ext === "bib" || ext === "json" || ext === "yml" || ext === "yaml" || ext === "toml" || ext === "csv" || ext === "tsv") return out;
-    runSpans(text, 0, opts.cjk, out);
+    runSpans(fileKind(path) === "markdown" ? markdownProse(text) : text, 0, opts.cjk, out);
     return out.sort((a, b) => a.from - b.from);
   }
   typstParser.parse(text).iterate({
@@ -86,7 +118,7 @@ export function countSource(text: string, path: string, opts: CountOptions): Cou
   if (!isTypstPath(path)) {
     const ext = extname(path);
     if (ext === "bib" || ext === "json" || ext === "yml" || ext === "yaml" || ext === "toml" || ext === "csv" || ext === "tsv") return EMPTY;
-    return countRun(text, opts.cjk);
+    return countRun(fileKind(path) === "markdown" ? markdownProse(text) : text, opts.cjk);
   }
   const tree = typstParser.parse(text);
   let total = EMPTY;
@@ -170,4 +202,16 @@ export function globMatch(glob: string, path: string): boolean {
   return false;
 }
 
-export const isExcluded = (path: string, patterns: string[]) => sanitizeGlobs(patterns).some((p) => globMatch(p, path));
+/**
+ * Is `path` left out of the project total? A pattern excludes what it matches; a pattern starting with `+` brings a file back in.
+ * Notes (`.md`, `.txt`) are not part of the document: they are out of the total unless a `+` pattern (the checkbox in the word-count
+ * panel writes `+path`) includes them. The per-file counts and the author shares of a note work either way.
+ */
+export function isExcluded(path: string, patterns: string[]): boolean {
+  let off = false, on = false;
+  for (const p of sanitizeGlobs(patterns)) {
+    if (p.startsWith("+")) { if (!on && globMatch(p.slice(1), path)) on = true; }
+    else if (!off && globMatch(p, path)) off = true;
+  }
+  return off || (isNotePath(path) && !on);
+}

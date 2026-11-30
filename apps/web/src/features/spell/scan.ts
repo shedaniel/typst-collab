@@ -1,9 +1,10 @@
 import { syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import { dictionaryFor } from "./languages";
+import type { FileKind } from "~/features/notes/kind";
 
 export interface Token { from: number; to: number; word: string; lang: string | null; kind: "word" | "repeat" | "space" }
-export interface ScanOptions { defaultLang: string; comments: boolean; writing: boolean; ignoreCaps: boolean; ignoreCamel: boolean }
+export interface ScanOptions { defaultLang: string; comments: boolean; writing: boolean; ignoreCaps: boolean; ignoreCamel: boolean; kind?: FileKind }
 
 interface Region { from: number; to: number; lang: string | null }
 
@@ -43,12 +44,32 @@ function regions(state: EditorState): Region[] {
   return out.sort((a, b) => a.from - b.from);
 }
 
-/** Prose tokens of a Typst document: only visible text, never code, math, raw, strings, labels, refs or links. */
+/** Markdown nodes that are not prose: code, URLs, raw HTML, link and image targets. Their text is never spell checked. */
+const MD_SKIP = new Set(["FencedCode", "CodeBlock", "InlineCode", "CodeText", "CodeInfo", "URL", "Autolink", "HTMLBlock", "HTMLTag", "Comment", "CommentBlock", "ProcessingInstruction", "ProcessingInstructionBlock", "LinkReference", "LinkTitle", "Escape", "Entity", "TableDelimiter"]);
+
+/**
+ * Prose tokens of a document: Typst (only visible text, never code, math, raw, strings, labels, refs or links), Markdown (everything
+ * except code spans and blocks, URLs, raw HTML and link targets) or plain text (all of it). Other kinds (`.json`, `.bib`, …) have none.
+ */
 export function scanProse(state: EditorState, opts: ScanOptions): Token[] {
+  const kind = opts.kind ?? "typst";
+  if (kind === "code") return [];
   const doc = state.doc;
   const text = doc.toString();
   const mask = new Uint8Array(text.length);
-  syntaxTree(state).iterate({
+  if (kind === "text") {
+    mask.fill(1);
+    for (const m of text.matchAll(/(?:https?|ftp):\/\/[^\s<>)]+|www\.[^\s<>)]+|[\w.+-]+@[\w-]+\.[\w.-]+/g)) mask.fill(0, m.index!, m.index! + m[0].length);
+  }
+  else if (kind === "markdown") {
+    mask.fill(1);
+    syntaxTree(state).iterate({
+      enter(n) {
+        if (MD_SKIP.has(n.name)) { mask.fill(0, n.from, n.to); return false; }
+        return undefined;
+      },
+    });
+  } else syntaxTree(state).iterate({
     enter(n) {
       if (n.name === "Text") { mask.fill(1, n.from, n.to); return false; }
       if (opts.comments && (n.name === "LineComment" || n.name === "BlockComment")) {
@@ -66,7 +87,7 @@ export function scanProse(state: EditorState, opts: ScanOptions): Token[] {
     if ((c === "'" || c === "’") && mask[i - 1] && mask[i + 1] && isLetter(text[i - 1]!) && isLetter(text[i + 1]!)) mask[i] = 1;
   }
 
-  const regs = regions(state);
+  const regs = kind === "typst" ? regions(state) : [];
   const langAt = (pos: number): string | null => {
     let found: string | null | undefined;
     for (const r of regs) { if (r.from > pos) break; if (pos < r.to) found = r.lang; }

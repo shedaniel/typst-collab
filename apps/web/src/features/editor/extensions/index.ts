@@ -19,7 +19,7 @@ import { createFindPanel, findPanelKeymap, openFind } from "./findPanel";
 import { typstServerCompletion } from "../lsp/completion";
 import { snippetSource } from "./snippets";
 import { diagnosticsMirror } from "./diagnosticsMirror";
-import { statusPlugin } from "./statusPlugin";
+import { statusPluginFor } from "./statusPlugin";
 import { mediaDrop } from "./mediaDrop";
 import { flashExtension } from "./flash";
 import { decorationsTheme, guidesCompartment, guidesExtension, rainbowCompartment, rainbowExtension, surroundHash, whitespaceCompartment, whitespaceExtension } from "./decorations";
@@ -41,6 +41,10 @@ import { editorContextMenu } from "../EditorContextMenu";
 import { findReferencesCommand, quickFixCommand, renameCommand } from "../lsp/features";
 import type { LSPClient } from "@codemirror/lsp-client";
 import { pathToUri } from "../lsp/uri";
+import { fileKind } from "~/features/notes/kind";
+import { watchedFileNudge } from "~/features/notes/watched";
+import { initialLanguage } from "~/features/notes/language";
+import { mdBold, mdDeeper, mdCode, mdItalic, mdLink, mdSetHeading, mdShallower, mdTab } from "~/features/notes/commands";
 
 export const wrapCompartment = new Compartment();
 export const completionCompartment = new Compartment();
@@ -81,7 +85,10 @@ export interface EditorBuild {
   whitespace: boolean;
 }
 
+/** What a file kind gets. Typst: everything (language server, structure, Typst shortcuts, smart paste …). Markdown: its language, list continuation and Markdown shortcuts. Others: their own language when the language data has one. All kinds: collaboration, find, comments, authorship, spelling (prose kinds), the read-only guard. */
 export function buildExtensions(b: EditorBuild): Extension[] {
+  const kind = fileKind(b.path);
+  const typst = kind === "typst", md = kind === "markdown";
   return [
     // vim must precede the default keymaps so its bindings win in normal mode
     vimCompartment.of(b.vim ?? []),
@@ -103,45 +110,54 @@ export function buildExtensions(b: EditorBuild): Extension[] {
     search({ top: true, createPanel: createFindPanel }),
     readOnlyCompartment.of(readOnlyExtension(!canEditNow())),
     readOnlyGuard,
-    completionCompartment.of(completionExtension(b.lspReady)),
-    lspUiCompartment.of(lspUiExtension(b.lspReady)),
+    completionCompartment.of(typst ? completionExtension(b.lspReady) : kind === "code" ? autocompletion({ icons: true }) : []),
+    lspUiCompartment.of(typst ? lspUiExtension(b.lspReady) : []),
     wrapCompartment.of(b.wrap ? EditorView.lineWrapping : []),
-    typstLanguage,
+    typst ? typstLanguage : initialLanguage(b.path),
     editorTheme,
     yCollab(b.ytext, b.awareness, { undoManager: b.undoManager }),
-    b.lsp ? b.lsp.plugin(pathToUri(b.path), "typst") : [],
+    typst && b.lsp ? b.lsp.plugin(pathToUri(b.path), "typst") : [],
+    // compile errors that point into a data file a document reads (`#json("x.json")`) still show there
     diagnosticsMirror(b.path),
-    statusPlugin,
-    smartPaste,
-    mediaDrop,
+    statusPluginFor(kind),
+    typst ? smartPaste : [],
+    kind === "code" ? watchedFileNudge(b.path) : [],
+    mediaDrop(b.path),
     flashExtension,
     EditorView.scrollMargins.of(() => ({ top: useEditorStatus.getState().stickyHeight })),
-    modLinks(b.path),
-    structureExtension(b.path),
+    typst ? [modLinks(b.path), structureExtension(b.path), surroundHash, citationHover, lightbulb] : [],
     decorationsTheme,
-    surroundHash,
-    rainbowCompartment.of(rainbowExtension(b.rainbow)),
+    rainbowCompartment.of(rainbowExtension(typst && b.rainbow)),
     guidesCompartment.of(guidesExtension(b.guides)),
     whitespaceCompartment.of(whitespaceExtension(b.whitespace)),
     editorContextMenu,
     spellExtension(b.path),
-    citationHover,
     commentsExtension({ path: b.path, ytext: b.ytext, undoManager: b.undoManager }),
     authorshipExtension(b.ytext),
-    lightbulb,
     EditorView.contentAttributes.of({ "aria-label": `Editor: ${b.path}`, spellcheck: "false", autocorrect: "off", autocapitalize: "off" }),
     keymap.of([
-      { key: keyOf("write.bold"), run: bold, preventDefault: true },
-      { key: keyOf("write.italic"), run: italic, preventDefault: true },
-      { key: keyOf("write.raw"), run: inlineRaw, preventDefault: true },
-      { key: keyOf("write.math"), run: inlineMath, preventDefault: true },
-      { key: keyOf("write.link"), run: insertLink, preventDefault: true },
-      { key: keyOf("write.deeper"), run: demoteHeading, preventDefault: true },
-      { key: keyOf("write.shallower"), run: promoteHeading, preventDefault: true },
-      ...[1, 2, 3, 4, 5, 6].map((n) => ({ key: `Mod-Alt-${n}`, run: setHeadingLevel(n), preventDefault: true })),
-      { key: "Mod-Alt-0", run: setHeadingLevel(0), preventDefault: true },
+      ...(typst ? [
+        { key: keyOf("write.bold"), run: bold, preventDefault: true },
+        { key: keyOf("write.italic"), run: italic, preventDefault: true },
+        { key: keyOf("write.raw"), run: inlineRaw, preventDefault: true },
+        { key: keyOf("write.math"), run: inlineMath, preventDefault: true },
+        { key: keyOf("write.link"), run: insertLink, preventDefault: true },
+        { key: keyOf("write.deeper"), run: demoteHeading, preventDefault: true },
+        { key: keyOf("write.shallower"), run: promoteHeading, preventDefault: true },
+        ...[1, 2, 3, 4, 5, 6].map((n) => ({ key: `Mod-Alt-${n}`, run: setHeadingLevel(n), preventDefault: true })),
+        { key: "Mod-Alt-0", run: setHeadingLevel(0), preventDefault: true },
+      ] : md ? [
+        { key: keyOf("write.bold"), run: whenEditable(mdBold), preventDefault: true },
+        { key: keyOf("write.italic"), run: whenEditable(mdItalic), preventDefault: true },
+        { key: keyOf("write.raw"), run: whenEditable(mdCode), preventDefault: true },
+        { key: keyOf("write.link"), run: whenEditable(mdLink), preventDefault: true },
+        { key: keyOf("write.deeper"), run: whenEditable(mdDeeper), preventDefault: true },
+        { key: keyOf("write.shallower"), run: whenEditable(mdShallower), preventDefault: true },
+        ...[1, 2, 3, 4, 5, 6].map((n) => ({ key: `Mod-Alt-${n}`, run: whenEditable(mdSetHeading(n)), preventDefault: true })),
+        { key: "Mod-Alt-0", run: whenEditable(mdSetHeading(0)), preventDefault: true },
+      ] : []),
       { key: keyOf("write.comment"), run: whenEditable(toggleComment), preventDefault: true },
-      { key: keyOf("write.symbols"), run: openMathPaletteCommand, preventDefault: true },
+      ...(typst ? [{ key: keyOf("write.symbols"), run: openMathPaletteCommand, preventDefault: true }] : []),
       { key: keyOf("edit.duplicate"), run: copyLineDown, preventDefault: true },
       { key: "Alt-ArrowUp", run: moveLineUp },
       { key: "Alt-ArrowDown", run: moveLineDown },
@@ -151,15 +167,19 @@ export function buildExtensions(b: EditorBuild): Extension[] {
       ...findPanelKeymap,
       { key: "Shift-Alt-ArrowRight", run: selectParentSyntax, preventDefault: true },
       { key: "Shift-Alt-ArrowLeft", run: simplifySelection, preventDefault: true },
-      { key: keyOf("edit.format"), run: whenEditable(formatDocument), preventDefault: true },
-      { key: keyOf("nav.definition"), run: goToDefinition, preventDefault: true },
-      { key: keyOf("nav.peek"), run: peekDefinition, preventDefault: true },
-      { key: keyOf("nav.references"), run: findReferencesCommand, preventDefault: true },
-      { key: keyOf("edit.rename"), run: whenEditable(renameCommand), preventDefault: true },
+      ...(typst ? [
+        { key: keyOf("edit.format"), run: whenEditable(formatDocument), preventDefault: true },
+        { key: keyOf("nav.definition"), run: goToDefinition, preventDefault: true },
+        { key: keyOf("nav.peek"), run: peekDefinition, preventDefault: true },
+        { key: keyOf("nav.references"), run: findReferencesCommand, preventDefault: true },
+        { key: keyOf("edit.rename"), run: whenEditable(renameCommand), preventDefault: true },
+      ] : []),
       { key: keyOf("edit.quickfix"), run: spellOrQuickFix, preventDefault: true },
-      { key: "Mod-Shift-Space", run: showSignatureHelp },
-      { key: "Alt-]", run: nextSignature }, { key: "Alt-[", run: prevSignature },
-      { key: "Tab", run: tabIndent }, { key: "Shift-Tab", run: indentLess },
+      ...(typst ? [
+        { key: "Mod-Shift-Space", run: showSignatureHelp },
+        { key: "Alt-]", run: nextSignature }, { key: "Alt-[", run: prevSignature },
+      ] : []),
+      { key: "Tab", run: md ? mdTab : tabIndent }, { key: "Shift-Tab", run: indentLess },
     ]),
     keymap.of([...yUndoManagerKeymap, ...closeBracketsKeymap, ...completionKeymap, ...searchKeymap, ...foldKeymap, ...lintKeymap, ...defaultKeymap]),
   ];

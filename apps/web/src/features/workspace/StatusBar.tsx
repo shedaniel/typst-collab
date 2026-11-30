@@ -10,6 +10,8 @@ import { WordCounter } from "~/features/wordcount/WordCounter";
 import { AuthorshipToggle } from "~/features/authorship/AuthorshipToggle";
 import { SpellMenu } from "~/features/spell/SpellMenu";
 import { useSession } from "~/features/collab/hooks";
+import { useWorkspace } from "./store";
+import { fileKind } from "~/features/notes/kind";
 
 const LSP_LABEL: Record<LspStatus, string> = {
   idle: "Language server off", connecting: "Language server starting", ready: "Language server ready",
@@ -27,6 +29,8 @@ export function StatusBar() {
   const warnings = diagnostics.length - errors;
   const { panelOpen, wrap, vim, set } = useUi();
   const session = useSession();
+  const active = useWorkspace((s) => s.active);
+  const typst = !active || fileKind(active) === "typst"; // the language server only serves Typst
 
   return (
     <footer className="statusbar">
@@ -38,13 +42,13 @@ export function StatusBar() {
         </button>
         </Tip>
         <SpellMenu />
-        <Tip label={busy ? "Too many editor language sessions on this server, try again shortly" : capped ? "Too many editor sessions: close a tab" : LSP_LABEL[lsp]} desc={busy ? "Editing continues in basic mode. It retries on its own, or press Retry." : capped ? "Your account has as many language-server sessions as the server allows. Editing continues in basic mode; it retries on its own." : undefined} side="top">
+        {typst && <Tip label={busy ? "Too many editor language sessions on this server, try again shortly" : capped ? "Too many editor sessions: close a tab" : LSP_LABEL[lsp]} desc={busy ? "Editing continues in basic mode. It retries on its own, or press Retry." : capped ? "Your account has as many language-server sessions as the server allows. Editing continues in basic mode; it retries on its own." : undefined} side="top">
           <span className={`sb-lsp sb-lsp--${lsp}`} role="status" aria-label={busy ? "Too many editor language sessions on this server, try again shortly" : capped ? "Too many editor sessions: close a tab" : LSP_LABEL[lsp]}>
             <span className="sb-lsp__dot" />
             <span className="sb-lsp__text">{busy ? "server busy" : capped ? "too many tabs" : lsp === "ready" ? "tinymist" : lsp === "unavailable" || lsp === "idle" ? "basic mode" : "tinymist…"}</span>
           </span>
-        </Tip>
-        {busy && retry && <button type="button" className="sb-btn" onClick={retry}>Retry</button>}
+        </Tip>}
+        {typst && busy && retry && <button type="button" className="sb-btn" onClick={retry}>Retry</button>}
       </div>
       <div className="statusbar__group">
         <SaveIndicator session={session} />

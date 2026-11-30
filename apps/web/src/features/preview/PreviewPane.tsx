@@ -30,6 +30,7 @@ import { previewProjectPositions, previewTabPositions, type PreviewPos } from ".
 import { collectDiagnostics, useBoot, useBootClock } from "./bootStore";
 import { summarize } from "./bootProgress";
 import { resetFontPack } from "~/features/fonts/fontPack";
+import { fileKind } from "~/features/notes/kind";
 import "./preview.css";
 
 /** Starts presentation mode; not a browser-reserved combo on any platform. */
@@ -119,8 +120,9 @@ export function PreviewPane({ session, projectId }: { session: CollabSession; pr
     const unsubTabs = useWorkspace.subscribe((s, prev) => {
       if (s.projectId !== projectId || s.active === prev.active || !armed) return;
       const here = pv.viewport();
-      if (prev.active && here) previewTabPositions.set(projectId, prev.active, here); // the position this tab leaves behind
-      const next = s.active ? previewTabPositions.peek(projectId, s.active) : undefined;
+      // a Markdown note covers this pane (it stays mounted underneath): nothing to remember for it, and nothing to restore while it is on screen
+      if (prev.active && here && fileKind(prev.active) !== "markdown") previewTabPositions.set(projectId, prev.active, here); // the position this tab leaves behind
+      const next = s.active && fileKind(s.active) !== "markdown" ? previewTabPositions.peek(projectId, s.active) : undefined;
       if (next && pv.pageCount) restore(next); // a tab never visited leaves the preview where it is
     });
     previewHandle.renderPng = (p) => pv.renderPng(p);
@@ -181,7 +183,7 @@ export function PreviewPane({ session, projectId }: { session: CollabSession; pr
   // presentation shortcut (also while the editor has focus)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === "KeyP" && e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && usePreview.getState().hasDocument) { e.preventDefault(); setPresenting(usePreview.getState().page); }
+      if (e.code === "KeyP" && e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey && usePreview.getState().hasDocument && fileKind(useWorkspace.getState().active ?? "") !== "markdown") { e.preventDefault(); setPresenting(usePreview.getState().page); } // (not while a Markdown note covers the pane)
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);

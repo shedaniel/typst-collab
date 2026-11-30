@@ -12,6 +12,8 @@ import { useCan } from "~/features/auth/access";
 import { Breadcrumbs } from "./Breadcrumbs";
 import { StickyHeadings } from "./StickyHeadings";
 import { useUi } from "~/lib/uiStore";
+import { fileKind } from "~/features/notes/kind";
+import { MarkdownToolbar } from "~/features/notes/MarkdownToolbar";
 
 export function EditorPane({ session, projectId }: { session: CollabSession; projectId: string }) {
   const active = useWorkspace((s) => s.active);
@@ -21,6 +23,7 @@ export function EditorPane({ session, projectId }: { session: CollabSession; pro
   const { synced } = useConnection(session);
   const ytext = useYText(session, active);
   const showToolbar = useUi((s) => s.toolbar);
+  const kind = active ? fileKind(active) : null;
   const entry = useMemo(() => entries.find((e) => e.path === active), [entries, active]);
 
   let body: React.ReactNode;
@@ -35,7 +38,8 @@ export function EditorPane({ session, projectId }: { session: CollabSession; pro
   return (
     <section className="editor" aria-label="Editor">
       <EditorTabs mainFile={mainFile} />
-      {showToolbar && ytext && canEdit && <FormatToolbar />}
+      {showToolbar && ytext && canEdit && kind === "typst" && <FormatToolbar />}
+      {showToolbar && ytext && canEdit && kind === "markdown" && <MarkdownToolbar />}
       {ytext && <Breadcrumbs />}
       <div className="editor__body">{body}{ytext && <StickyHeadings />}</div>
     </section>

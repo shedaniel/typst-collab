@@ -19,7 +19,7 @@ import { MissingMark } from "~/features/assets/MissingMark";
 import { reuploadAsset, useMissingAssets } from "~/features/assets/missing";
 import { NameInput } from "./NameInput";
 import { collectDropped } from "./dropFiles";
-import { createFile, createFolder, deletePath, deletePaths, movePath, movePaths, renamePath, setMainFile, validateName } from "./fileOps";
+import { createFile, createFolder, createNote, deletePath, deletePaths, movePath, movePaths, renamePath, setMainFile, validateName } from "./fileOps";
 import { uploadFiles } from "./uploads";
 
 interface Props {
@@ -151,6 +151,7 @@ export function FileTree({ projectId, entries, mainFile, collaborators, loading 
     const dir = node ? (node.kind === "dir" ? node.path : dirname(node.path)) : "";
     const items: MenuItem[] = [
       { id: "new-file", needs: "edit", label: "New file", onSelect: () => startCreate("file", dir), shortcut: undefined },
+      { id: "new-note", needs: "edit", label: "New note", hint: "notes.md", onSelect: () => void createNote(projectId, dir, allPaths) },
       { id: "new-folder", needs: "edit", label: "New folder", onSelect: () => startCreate("folder", dir) },
       { id: "upload", needs: "edit", label: "Upload files…", onSelect: () => pickUpload(dir) },
     ];
@@ -176,7 +177,7 @@ export function FileTree({ projectId, entries, mainFile, collaborators, loading 
       <span className="trow__chev" />
       {mode === "folder" ? <FolderPlus size={15} className="ficon" /> : <FilePlus2 size={15} className="ficon" />}
       <NameInput
-        initial="" placeholder={mode === "file" ? "name.typ" : "folder name"}
+        initial="" placeholder={mode === "file" ? "name.typ, notes.md, todo.txt" : "folder name"}
         validate={(n) => validateName(n, siblingsOf(), parent)}
         onCommit={(n) => { setEditing(null); void (mode === "file" ? createFile(projectId, parent, n) : createFolder(projectId, parent, n)); }}
         onCancel={() => setEditing(null)}

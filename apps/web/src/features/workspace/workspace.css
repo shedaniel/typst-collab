@@ -12,7 +12,13 @@
 .ws__editor-main { min-width: 0; }
 .ws__panel { flex: none; min-height: 0; }
 .ws__preview { flex: 0 1 50%; min-width: 280px; max-width: calc(100% - 300px); min-height: 0; display: flex; border-left: 1px solid var(--line); overflow: hidden; }
+.ws__preview { position: relative; }
 .ws__preview > * { flex: 1; min-width: 0; }
+/* the Typst preview and the Markdown preview share the pane: Markdown covers Typst, which stays laid out (hidden, not removed) so its engine, scroll and zoom survive */
+.ws__pvslot { display: flex; min-width: 0; min-height: 0; }
+.ws__pvslot > * { flex: 1; min-width: 0; min-height: 0; }
+.ws__pvslot.is-covered { visibility: hidden; }
+.ws__pvslot--notes { position: absolute; inset: 0; z-index: 2; background: var(--paper); }
 /* narrow screens show one pane at a time: the preview takes the whole width */
 @media (max-width: 900px) { .ws__preview { flex: 1 1 auto; max-width: none; border-left: 0; } }
 .ws__loading { flex: 1; display: grid; place-items: center; }

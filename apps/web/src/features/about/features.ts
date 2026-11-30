@@ -1,6 +1,6 @@
 /** What the About dialog showcases. Add an entry here; only list what exists in the app. */
 export type ArtKey =
-  | "completion" | "toolbar" | "math" | "paste" | "bib" | "structure" | "writing" | "find"
+  | "notes" | "completion" | "toolbar" | "math" | "paste" | "bib" | "structure" | "writing" | "find"
   | "coedit" | "presence" | "follow" | "comments" | "authorship" | "activity" | "versions"
   | "stale" | "source" | "ptools" | "export" | "assets" | "templates"
   | "tools" | "connect" | "snapshots" | "review" | "agentAuthors"
@@ -20,6 +20,7 @@ export const GROUPS: FeatureGroup[] = [
     { art: "bib", title: "Bibliography manager", text: "Add references by DOI, arXiv id or ISBN, edit entries in a form, see where each one is cited, and keep .bib or Hayagriva files tidy." },
     { art: "structure", title: "Navigate by structure", text: "An outline of headings, labels and figures. Drag a section to move it with its children. Scroll and cursor come back per tab, in the editor and the preview." },
     { art: "writing", title: "Spelling and word count", text: "Prose-aware spell check in eight languages with a shared project dictionary. The word counter splits words by author, per file or for the whole project." },
+    { art: "notes", title: "Notes beside your document", text: "Keep Markdown and plain-text notes in the project. A .md file gets its own toolbar, shortcuts, list continuation and spell check, and the preview pane shows it rendered as you type: tables, task lists, code, project images and links to your other files. Data files like .json or .yml get their own highlighting." },
     { art: "find", title: "Find, palette, shortcuts", text: "Find and replace with a match count and regexp. A command palette, a file and symbol switcher, and shortcuts you can rebind, with conflict warnings." },
   ] },
   { id: "collaborate", title: "Collaborate", items: [

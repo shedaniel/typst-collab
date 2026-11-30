@@ -34,6 +34,7 @@
 .ficon { flex: none; color: var(--ink-3); }
 .ficon--typ { color: var(--accent); }
 .ficon--bib { color: var(--syn-label); }
+.ficon--note { color: var(--syn-function); }
 .ficon--data { color: var(--syn-number); }
 .ficon--img { color: var(--syn-string); }
 .ficon--font { color: var(--syn-keyword); }

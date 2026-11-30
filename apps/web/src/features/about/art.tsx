@@ -256,6 +256,21 @@ export function PasteArt() {
   );
 }
 
+export function NotesArt() {
+  return (
+    <div className="art art--notes" aria-hidden="true">
+      <div className="art__codebox"><code>## Field notes</code><code>- [x] sample soil</code><code>- [ ] check **logger**</code><code>| site | pH |</code></div>
+      <span className="art__arrow">→</span>
+      <div className="art__page art__page--notes">
+        <b className="art__note-h">Field notes</b>
+        <span className="art__task is-done"><i />sample soil</span>
+        <span className="art__task"><i />check <b>logger</b></span>
+        <span className="art__tbl"><u>site</u><u>pH</u><i>A</i><i>6.8</i></span>
+      </div>
+    </div>
+  );
+}
+
 export function BibArt() {
   return (
     <div className="art art--bib" aria-hidden="true">

@@ -9,6 +9,7 @@ import { useLsp } from "~/features/editor/lsp/store";
 import { actionFor } from "~/lib/keymap";
 import { useExportDialog } from "~/features/export/store";
 import { exportAllowedNow } from "~/features/export/allowed";
+import { fileKind } from "~/features/notes/kind";
 
 /** Workspace-level keys. Captured early so the browser's own Cmd-P / Cmd-S / Cmd-Shift-F never win. */
 export function useWorkspaceShortcuts() {
@@ -37,7 +38,7 @@ export function useWorkspaceShortcuts() {
             case "ws.save": {
               e.preventDefault();
               const view = editorBridge.view;
-              if (ui0.formatOnSave && view && canEditNow() && useLsp.getState().status === "ready") { formatDocument(view); toast.success("Formatted", "Changes are saved as you type."); }
+              if (ui0.formatOnSave && view && canEditNow() && useLsp.getState().status === "ready" && fileKind(editorBridge.path ?? "") === "typst") { formatDocument(view); toast.success("Formatted", "Changes are saved as you type."); }
               else toast.info("Saved", "Changes are saved automatically as you type.");
               return true;
             }

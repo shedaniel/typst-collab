@@ -35,8 +35,12 @@ export function formatAt(state: EditorState, pos: number): FormatState {
 }
 
 import { countRun } from "~/features/wordcount/count";
+import { markdownFormatAt } from "~/features/notes/commands";
+import type { FileKind } from "~/features/notes/kind";
 
-export const statusPlugin = ViewPlugin.fromClass(class {
+/** Caret position, selection and word count for every file; `formatAt` (toolbar state) understands Typst, Markdown or nothing (other kinds). */
+export const statusPluginFor = (kind: FileKind) => makeStatusPlugin(kind === "typst" ? formatAt : kind === "markdown" ? markdownFormatAt : () => NO_FORMAT);
+const makeStatusPlugin = (format: (state: EditorState, pos: number) => FormatState) => ViewPlugin.fromClass(class {
   raf = 0;
   timer = 0;
   constructor(readonly view: EditorView) { this.report(); }
@@ -51,7 +55,7 @@ export const statusPlugin = ViewPlugin.fromClass(class {
     const sel = state.selection.main;
     const line = state.doc.lineAt(sel.head);
     const selected = Math.abs(sel.to - sel.from);
-    useEditorStatus.getState().set({ format: formatAt(state, sel.head), line: line.number, column: sel.head - line.from + 1, selected, selectedWords: selected && selected < 200_000 ? countRun(state.sliceDoc(sel.from, sel.to), true).words : 0 });
+    useEditorStatus.getState().set({ format: format(state, sel.head), line: line.number, column: sel.head - line.from + 1, selected, selectedWords: selected && selected < 200_000 ? countRun(state.sliceDoc(sel.from, sel.to), true).words : 0 });
   }
   destroy() { cancelAnimationFrame(this.raf); window.clearTimeout(this.timer); }
 });

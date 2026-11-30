@@ -11,6 +11,8 @@ import { absoluteTime } from "~/lib/time";
 import { FileIcon } from "~/features/files/fileIcons";
 import { editorTheme } from "~/features/editor/extensions/theme";
 import { typstLanguage } from "~/features/editor/extensions/language";
+import { fileKind } from "~/features/notes/kind";
+import { staticLanguage } from "~/features/notes/language";
 import type { CollabSession } from "~/features/collab/session";
 import { Tip } from "~/ui/Tooltip";
 import { PagesView } from "./pagediff/PagesView";
@@ -113,7 +115,7 @@ export default function VersionCompare({ session, projectId, version, onBack, on
 function DiffPane({ change, leftLabel }: { change: FileChange; leftLabel: string }) {
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const ext = [lineNumbers(), editorTheme, typstLanguage, EditorView.lineWrapping, EditorState.readOnly.of(true), EditorView.editable.of(false)];
+    const ext = [lineNumbers(), editorTheme, fileKind(change.path) === "typst" ? typstLanguage : staticLanguage(change.path), EditorView.lineWrapping, EditorState.readOnly.of(true), EditorView.editable.of(false)];
     const mv = new MergeView({
       a: { doc: change.before, extensions: ext },
       b: { doc: change.after, extensions: ext },

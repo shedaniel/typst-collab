@@ -22,7 +22,7 @@ export function FileCard({ projectId, entry, isMain, viewers }: Props) {
     return () => { live = false; };
   }, [font, family, projectId, entry.path]);
 
-  const kind = entry.type === "asset" ? (extname(entry.path).toUpperCase() || "Binary") + " asset" : extname(entry.path) === "typ" ? "Typst source" : "Text file";
+  const kind = entry.type === "asset" ? (extname(entry.path).toUpperCase() || "Binary") + " asset" : extname(entry.path) === "typ" ? "Typst source" : extname(entry.path) === "md" ? "Markdown note" : extname(entry.path) === "txt" ? "Text note" : "Text file";
   return (
     <div className="hcard__body">
       <div className="hcard__title">{basename(entry.path)}</div>

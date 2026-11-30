@@ -21,7 +21,10 @@ import { useUi } from "~/lib/uiStore";
 import { toast } from "~/lib/toasts";
 import { canEditNow } from "~/features/auth/access";
 import { exportAllowedNow } from "~/features/export/allowed";
-import { isTypstPath } from "@typst-collab/shared";
+import { getAssets, getDirs, getFiles, isTypstPath } from "@typst-collab/shared";
+import { fileKind } from "~/features/notes/kind";
+import { mdBold, mdCode, mdDeeper, mdItalic, mdLink, mdSetHeading, mdShallower } from "~/features/notes/commands";
+import { createNote } from "~/features/files/fileOps";
 
 export interface PaletteCommand {
   id: string;
@@ -48,6 +51,8 @@ export function buildCommands(ctx: { projectId: string; projectName: string; ses
   const ui = useUi.getState();
   const nextTheme = { system: "light", light: "dark", dark: "system" } as const;
   const active = ws.active;
+  const kind = active ? fileKind(active) : "typst";
+  const typst = kind === "typst", md = kind === "markdown";
 
   const list: PaletteCommand[] = [
     { id: "file.open", label: "Go to file…", group: "Navigate", shortcut: "Mod-p", run: () => ws.setQuickOpen("files") },
@@ -70,16 +75,16 @@ export function buildCommands(ctx: { projectId: string; projectName: string; ses
     { id: "ed.foldall", label: "Fold all", group: "Edit", run: onView(foldAll) },
     { id: "ed.unfoldall", label: "Unfold all", group: "Edit", run: onView(unfoldAll) },
 
-    { id: "ins.bold", label: "Bold", group: "Format", shortcut: "Mod-b", run: onView(bold) },
-    { id: "ins.italic", label: "Italic", group: "Format", shortcut: "Mod-i", run: onView(italic) },
-    { id: "ins.raw", label: "Inline code", group: "Format", shortcut: "Mod-e", run: onView(inlineRaw) },
+    { id: "ins.bold", label: "Bold", group: "Format", shortcut: "Mod-b", run: onView(md ? mdBold : bold) },
+    { id: "ins.italic", label: "Italic", group: "Format", shortcut: "Mod-i", run: onView(md ? mdItalic : italic) },
+    { id: "ins.raw", label: "Inline code", group: "Format", shortcut: "Mod-e", run: onView(md ? mdCode : inlineRaw) },
     { id: "ins.math", label: "Inline math", group: "Format", shortcut: "Mod-Shift-m", run: onView(inlineMath) },
     { id: "ins.symbols", label: "Insert symbol or math structure…", group: "Format", shortcut: "Mod-Alt-s", keywords: "palette greek arrow emoji matrix cases sym", run: () => { editorBridge.view?.focus(); requestAnimationFrame(() => openMathPalette(null)); } },
     { id: "ins.fromlatex", label: "Convert selection from LaTeX", group: "Format", keywords: "tex2typst latex math", run: onView(convertLatexCommand) },
-    { id: "ins.link", label: "Link", group: "Format", shortcut: "Mod-Shift-k", run: onView(insertLink) },
-    { id: "ins.promote", label: "Promote heading", group: "Format", shortcut: "Mod-[", run: onView(promoteHeading) },
-    { id: "ins.demote", label: "Demote heading", group: "Format", shortcut: "Mod-]", run: onView(demoteHeading) },
-    ...[1, 2, 3].map((n) => ({ id: `ins.h${n}`, label: `Heading ${n}`, group: "Format", shortcut: `Mod-Alt-${n}`, run: onView(setHeadingLevel(n)) })),
+    { id: "ins.link", label: "Link", group: "Format", shortcut: "Mod-Shift-k", run: onView(md ? mdLink : insertLink) },
+    { id: "ins.promote", label: "Promote heading", group: "Format", shortcut: "Mod-[", run: onView(md ? mdShallower : promoteHeading) },
+    { id: "ins.demote", label: "Demote heading", group: "Format", shortcut: "Mod-]", run: onView(md ? mdDeeper : demoteHeading) },
+    ...[1, 2, 3].map((n) => ({ id: `ins.h${n}`, label: `Heading ${n}`, group: "Format", shortcut: `Mod-Alt-${n}`, run: onView(md ? mdSetHeading(n) : setHeadingLevel(n)) })),
 
     ...SNIPPETS.map((s) => ({
       id: `snip.${s.label}`, label: `Insert ${s.label}`, group: "Snippets", keywords: s.detail,
@@ -107,6 +112,9 @@ export function buildCommands(ctx: { projectId: string; projectName: string; ses
     { id: "proj.agent", label: "Connect an AI agent (MCP)", group: "Project", keywords: "mcp claude cursor", run: () => ws.setConnectOpen(true) },
     ...(active && isTypstPath(active) && active !== ctx.mainFile ? [{ id: "proj.main", label: `Set ${active} as main file`, group: "Project", run: () => void setMainFile(ctx.projectId, active) }] : []),
 
+    { id: "proj.newnote", label: "New note (Markdown)", group: "Project", keywords: "notes markdown md text file create", run: () => { const taken = new Set([...getFiles(ctx.session.doc).keys(), ...getAssets(ctx.session.doc).keys(), ...getDirs(ctx.session.doc).keys()]); void createNote(ctx.projectId, "", taken); } },
+    ...(md ? [{ id: "pv.follow", label: ui.followCursor ? "Preview: stop following the cursor" : "Preview: follow the cursor", group: "Preview", run: () => ui.set("followCursor", !ui.followCursor) }] : []),
+
     { id: "ui.theme", label: `Theme: switch to ${nextTheme[ui.theme]}`, group: "Interface", run: () => ui.setTheme(nextTheme[ui.theme]) },
     { id: "ui.toolbar", label: ui.toolbar ? "Hide formatting toolbar" : "Show formatting toolbar", group: "Interface", run: () => ui.set("toolbar", !ui.toolbar) },
     ...("keyboard" in navigator && "lock" in (navigator as unknown as { keyboard: object }).keyboard
@@ -118,8 +126,18 @@ export function buildCommands(ctx: { projectId: string; projectName: string; ses
     { id: "ui.fontup", label: "Editor font: larger", group: "Interface", run: () => ui.set("fontSize", Math.min(24, ui.fontSize + 1)) },
     { id: "ui.fontdown", label: "Editor font: smaller", group: "Interface", run: () => ui.set("fontSize", Math.max(10, ui.fontSize - 1)) },
   ];
+  // what only makes sense for Typst sources (language server, structure, Typst syntax, the Typst preview) is not offered for notes and data files
+  const typstOnly = new Set(["ed.sectionUp", "ed.sectionDown", "nav.def", "nav.refs", "ed.format", "ed.rename", "ed.fix", "ins.math", "ins.symbols", "ins.fromlatex", "snip.lorem"]);
+  const proseKinds = typst || md;
+  const scoped = typst ? list : list.filter((c) => {
+    if (typstOnly.has(c.id) || c.group === "Snippets") return false;
+    if (md && c.group === "Preview") return c.id === "pv.follow"; // the Typst preview is covered by the rendered note
+    if (!proseKinds && c.group === "Format") return false;
+    if (!md && (c.id === "ins.promote" || c.id === "ins.demote")) return false;
+    return true;
+  });
   // not offered at all: exports when a guest may not export, and, without edit rights, the commands that change the project
-  const base = exportAllowedNow() ? list : list.filter((c) => c.group !== "Export");
+  const base = exportAllowedNow() ? scoped : scoped.filter((c) => c.group !== "Export");
   if (canEditNow()) return base;
   const edits = new Set(["ed.format", "ed.rename", "ed.fix", "ed.sectionUp", "ed.sectionDown", "proj.main"]);
   return base.filter((c) => !edits.has(c.id) && !["Format", "Snippets", "Insert"].includes(c.group));

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { typst_lezer } from "codemirror-lang-typst/lezer";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { ensureSyntaxTree } from "@codemirror/language";
 import { scanProse, type ScanOptions } from "./scan";
 import { dictionaryFor } from "./languages";
 
@@ -56,5 +58,23 @@ describe("dictionaryFor", () => {
     expect(dictionaryFor("en")).toBe("en");
     expect(dictionaryFor("de-AT")).toBe("de");
     expect(dictionaryFor("ja")).toBeNull();
+  });
+});
+
+describe("scanProse in notes", () => {
+  const md = (doc: string, kind: ScanOptions["kind"] = "markdown") => {
+    const state = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage })] });
+    ensureSyntaxTree(state, doc.length, 1000);
+    return scanProse(state, { ...base, kind }).filter((t) => t.kind === "word").map((t) => t.word);
+  };
+  it("checks Markdown prose and skips code, URLs, link targets and HTML", () => {
+    const doc = "# Titel words\n\nSome `codee spans` and [a label](https://exampel.com/pathh \"a titel\") plus <https://autolinkk.org> and <span class=\"clasz\">tagged</span>.\n\n```js\nconst fencedd = 1;\n```\n\n    indentedd code\n\n[ref]: https://refdeff.example\n";
+    expect(md(doc)).toEqual(["Titel", "words", "Some", "and", "label", "plus", "and", "tagged"]);
+  });
+  it("checks every word of plain text", () => {
+    expect(md("Plain text with https://x.org and more.", "text")).toEqual(["Plain", "text", "with", "and", "more"]);
+  });
+  it("checks nothing in data and code files", () => {
+    expect(md('{"keyy": "valuee"}', "code")).toEqual([]);
   });
 });
