@@ -1,9 +1,9 @@
 import type { Database } from "bun:sqlite";
-import type { MemberRole, ShareLinkInfo, SharePreset } from "@typst-collab/shared";
+import type { LinkRole, ShareLinkInfo, SharePreset } from "@typst-collab/shared";
 import { hashToken, newId, newToken } from "./tokens";
 
 export interface ShareRow {
-  id: string; project_id: string; token_hash: string; role: MemberRole; label: string | null; require_account: number; allow_clone: number;
+  id: string; project_id: string; token_hash: string; role: LinkRole; label: string | null; require_account: number; allow_clone: number;
   expires_at: number | null; revoked_at: number | null; max_uses: number | null; use_count: number; created_by: string | null; created_at: number; last_used_at: number | null;
 }
 
@@ -21,7 +21,7 @@ export function linkStatus(r: ShareRow, now: number): LinkStatus {
 export class SharesRepo {
   constructor(private db: Database, private now: () => number) {}
 
-  create(input: { projectId: string; role: MemberRole; label?: string | null; requireAccount: boolean; allowClone: boolean; expiresAt: number | null; maxUses: number | null; createdBy: string | null }): { row: ShareRow; token: string } {
+  create(input: { projectId: string; role: LinkRole; label?: string | null; requireAccount: boolean; allowClone: boolean; expiresAt: number | null; maxUses: number | null; createdBy: string | null }): { row: ShareRow; token: string } {
     const token = newToken();
     const id = newId();
     this.db.query("INSERT INTO share_links (id, project_id, token_hash, role, label, require_account, allow_clone, expires_at, max_uses, use_count, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)")
@@ -40,7 +40,7 @@ export class SharesRepo {
     return this.db.query<{ n: number }, [string, number]>("SELECT COUNT(*) AS n FROM sessions WHERE guest_link_id = ? AND expires_at > ?").get(linkId, this.now())!.n;
   }
 
-  update(id: string, f: { label?: string | null; role?: MemberRole; requireAccount?: boolean; allowClone?: boolean; expiresAt?: number | null; maxUses?: number | null; revoked?: true }) {
+  update(id: string, f: { label?: string | null; role?: LinkRole; requireAccount?: boolean; allowClone?: boolean; expiresAt?: number | null; maxUses?: number | null; revoked?: true }) {
     const sets: string[] = [], args: (string | number | null)[] = [];
     const set = (col: string, v: string | number | null) => { sets.push(`${col} = ?`); args.push(v); };
     if (f.label !== undefined) set("label", f.label);

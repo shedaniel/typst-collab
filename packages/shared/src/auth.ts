@@ -8,10 +8,22 @@ export type RegistrationMode = "closed" | "invite" | "open";
 export type ShowIps = "everyone" | "admins" | "none";
 /** Instance-wide role of an account. */
 export type InstanceRole = "admin" | "user";
-/** Role on one project (strongest of: ownership, membership). `owner` also covers an admin acting on someone else's project. */
-export type ProjectRole = "owner" | "editor" | "commenter" | "viewer";
+/**
+ * Role on one project (strongest of: ownership, membership). `owner` also covers an admin acting on someone else's project.
+ * `manager` (shown as "Admin" in the project's People list) = everything an editor can, plus managing sharing and the project's settings.
+ */
+export type ProjectRole = "owner" | "manager" | "editor" | "commenter" | "viewer";
 /** Roles a member (not the owner) can hold. */
-export type MemberRole = "editor" | "commenter" | "viewer";
+export type MemberRole = "manager" | "editor" | "commenter" | "viewer";
+/** Roles a share link (and so a guest session) can grant: never `manager`. */
+export type LinkRole = "editor" | "commenter" | "viewer";
+
+/** Strength of a role (higher = more rights): viewer < commenter < editor < manager < owner. */
+export const PROJECT_ROLE_RANK: Readonly<Record<ProjectRole, number>> = { viewer: 1, commenter: 2, editor: 3, manager: 4, owner: 5 };
+/** Is `role` at least as strong as `min`? */
+export const roleAtLeast = (role: ProjectRole | null | undefined, min: ProjectRole): boolean => !!role && PROJECT_ROLE_RANK[role] >= PROJECT_ROLE_RANK[min];
+/** What the People list calls each role. */
+export const PROJECT_ROLE_LABEL: Readonly<Record<ProjectRole, string>> = { viewer: "Viewer", commenter: "Commenter", editor: "Editor", manager: "Admin", owner: "Owner" };
 
 /** `GET /api/auth/config` (public). */
 export interface AuthConfigInfo {
@@ -149,7 +161,7 @@ export interface AdminUser extends AuthUser {
 export interface GuestMe {
   kind: "guest";
   project: { id: string; name: string };
-  role: MemberRole;
+  role: LinkRole;
   linkId: string;
   /** Display name, icon and colour of this guest (stable for the session). */
   name: string;
@@ -169,7 +181,7 @@ export type SharePreset = "1h" | "1d" | "7d" | "30d" | "never";
 export interface ShareLinkInfo {
   id: string;
   label: string | null;
-  role: MemberRole;
+  role: LinkRole;
   requireAccount: boolean;
   allowClone: boolean;
   createdAt: number;
@@ -187,7 +199,7 @@ export interface ShareLinkInfo {
 /** `POST /api/shares/resolve` response. */
 export interface ShareResolveInfo {
   project: { id: string; name: string; mainFile: string; fileCount: number; updatedAt: number };
-  role: MemberRole;
+  role: LinkRole;
   requireAccount: boolean;
   allowClone: boolean;
   label: string | null;
@@ -272,8 +284,12 @@ export interface ProjectAccess {
   role: ProjectRole;
   canEdit: boolean;
   canComment: boolean;
-  /** rename, main file, members, delete, transfer */
+  /** Sharing (members, share links, invites), rename, main file, deleting versions: owners, admins and managers. */
   canManage: boolean;
+  /** Delete the project: owners and instance admins only. */
+  canDelete: boolean;
+  /** Transfer ownership: owners and instance admins only. */
+  canTransfer: boolean;
   /** "Copy to my account" is allowed: always for owners/admins, for members by their `allowClone` flag, for guests by the link's `allow_clone` (they still need an account to do it). */
   canClone: boolean;
   /** The caller is an instance admin looking at a project they neither own nor are a member of. */
@@ -296,12 +312,18 @@ export interface ProjectMember extends UserRef {
   allowClone: boolean;
   addedBy: string | null;
   createdAt: number;
+  /** `GET .../members` only: may the caller change this member's role / clone flag (never their own, never above their own level)? */
+  canChange?: boolean;
+  /** `GET .../members` only: may the caller remove this member? */
+  canRemove?: boolean;
 }
 
-/** `GET /api/projects/:id/members` (owner/admin only). */
+/** `GET /api/projects/:id/members` (owners, admins and managers). */
 export interface ProjectMembers {
   owner: UserRef | null;
   members: ProjectMember[];
+  /** May the caller add members and change roles (the rules per row are `canChange` / `canRemove`)? */
+  canManageMembers?: boolean;
 }
 
 /**

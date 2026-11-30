@@ -7,7 +7,8 @@ export type WsAccess =
   | { ok: true; principal: Principal; role: ProjectRole; canWrite: boolean }
   | { ok: false; code: number; reason: string };
 
-export const canWriteRole = (role: ProjectRole) => role === "owner" || role === "editor";
+/** Managers write like editors (the Yjs socket treats them identically); commenters and viewers are read-only. */
+export const canWriteRole = (role: ProjectRole) => role === "owner" || role === "manager" || role === "editor";
 
 /** Decide a websocket connection's rights from a (fresh or re-validated) principal. Used at upgrade and again on revalidation. */
 export function wsAccessFor(auth: AuthService, principal: Principal, projectId: string, action: ProjectAction = "project:read"): WsAccess {

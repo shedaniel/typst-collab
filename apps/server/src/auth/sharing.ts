@@ -1,6 +1,7 @@
+import { PROJECT_ROLE_RANK, roleAtLeast } from "@typst-collab/shared";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import { AVATAR_ICONS, IDENTITY_COLORS, randomIdentity, type AuthMe, type GuestMe, type InviteInfo, type InviteLookup, type MemberRole, type ShareLinkInfo, type ShareResolveInfo } from "@typst-collab/shared";
+import { AVATAR_ICONS, IDENTITY_COLORS, randomIdentity, type AuthMe, type GuestMe, type InviteInfo, type InviteLookup, type LinkRole, type MemberRole, type ShareLinkInfo, type ShareResolveInfo } from "@typst-collab/shared";
 import type { ProjectStore } from "../context";
 import { AppError, NotFoundError, ValidationError } from "../core/errors";
 import { json, serverOf } from "../core/http";
@@ -19,7 +20,7 @@ import type { Principal } from "./types";
 
 const HOUR = 3600_000;
 const TEN_YEARS = 10 * 365 * 86_400_000;
-const RANK: Record<string, number> = { viewer: 1, commenter: 2, editor: 3, owner: 4 };
+const RANK = PROJECT_ROLE_RANK as Record<string, number>;
 
 const expirySchema = { expires: z.enum(["1h", "1d", "7d", "30d", "never"]).optional(), expiresAt: z.number().int().nullable().optional() };
 
@@ -41,6 +42,8 @@ export function mountSharingRoutes(app: Hono, auth: AuthService, store: ProjectS
   const accountsOnly = () => { if (auth.mode !== "accounts") throw new AppError(404, "auth_disabled", "Accounts are disabled on this server (AUTH_MODE=none)."); };
   const ip = (c: Context) => auth.clientIp(c.req.raw, serverOf(c));
   const principalOf = (c: Context): Principal => c.get("principal");
+  /** The caller's role on the project, for the audit trail ("a manager created this link"). */
+  const actorRole = (c: Context, projectId: string) => auth.roleOf(principalOf(c), projectId)?.role ?? null;
   const baseUrl = (c: Context) => auth.publicUrl ?? requestOrigin(c.req.raw, auth.config.trustProxy);
   const limit = (c: Context, bucket: string, max: number, windowMs: number, key = ip(c) ?? "unknown") => {
     if (max <= 0) return; // 0 = unlimited (RATE_LIMIT_*)
@@ -71,7 +74,7 @@ export function mountSharingRoutes(app: Hono, auth: AuthService, store: ProjectS
     if (!link || link.project_id !== projectId) throw new NotFoundError("Share link not found"); // also: a link of another project
     return link;
   };
-  const checkRole = (role: MemberRole, requireAccount: boolean) => {
+  const checkRole = (role: LinkRole, requireAccount: boolean) => {
     if (role === "editor" && !requireAccount && !auth.guestEditLinks()) throw new AppError(403, "guest_edit_disabled", "Edit links for guests are disabled on this server. Require an account or choose another role.");
   };
 
@@ -94,7 +97,7 @@ export function mountSharingRoutes(app: Hono, auth: AuthService, store: ProjectS
     if (auth.shares.activeCount(projectId) >= auth.maxLinksPerProject()) throw new AppError(409, "too_many_links", `A project can have at most ${auth.maxLinksPerProject()} active share links. Revoke one first.`);
     const expiresAt = resolveExpiry(auth, b) ?? (b.expires === undefined && b.expiresAt === undefined ? auth.now() + PRESET_MS["7d"] : null);
     const { row, token } = auth.shares.create({ projectId, role: b.role, label: b.label?.trim() || null, requireAccount: !!b.requireAccount, allowClone: !!b.allowClone, expiresAt, maxUses: b.maxUses ?? null, createdBy: principalOf(c).userId ?? null });
-    auth.audit.log({ kind: "share_create", actorUserId: principalOf(c).userId, ip: ip(c), target: projectId, detail: { linkId: row.id, role: row.role, requireAccount: !!b.requireAccount, allowClone: !!b.allowClone, expiresAt } });
+    auth.audit.log({ kind: "share_create", actorUserId: principalOf(c).userId, ip: ip(c), target: projectId, detail: { linkId: row.id, role: row.role, requireAccount: !!b.requireAccount, allowClone: !!b.allowClone, expiresAt, actorRole: actorRole(c, projectId) } });
     return c.json({ link: view(row), token, url: `${baseUrl(c)}/s/${token}` }, 201);
   });
 
@@ -112,7 +115,7 @@ export function mountSharingRoutes(app: Hono, auth: AuthService, store: ProjectS
     auth.shares.update(link.id, { label: b.label === undefined ? undefined : b.label?.trim() || null, role: b.role, requireAccount: b.requireAccount, allowClone: b.allowClone, maxUses: b.maxUses, expiresAt, revoked: b.revoked });
     let ended = 0;
     if (b.revoked || (b.requireAccount && link.require_account === 0)) ended = auth.shares.endGuests(link.id); // revoked (or now account-only): guests are signed out at once
-    auth.audit.log({ kind: b.revoked ? "share_revoke" : "share_update", actorUserId: principalOf(c).userId, ip: ip(c), target: link.project_id, detail: { linkId: link.id, ...b, endedGuests: ended } });
+    auth.audit.log({ kind: b.revoked ? "share_revoke" : "share_update", actorUserId: principalOf(c).userId, ip: ip(c), target: link.project_id, detail: { linkId: link.id, ...b, endedGuests: ended, actorRole: actorRole(c, link.project_id) } });
     auth.notifyAccessChanged();
     return c.json(view(auth.shares.byId(link.id)!));
   });
@@ -121,7 +124,7 @@ export function mountSharingRoutes(app: Hono, auth: AuthService, store: ProjectS
     const link = await mine(c);
     const ended = auth.shares.guestCount(link.id);
     auth.shares.delete(link.id);
-    auth.audit.log({ kind: "share_delete", actorUserId: principalOf(c).userId, ip: ip(c), target: link.project_id, detail: { linkId: link.id, endedGuests: ended } });
+    auth.audit.log({ kind: "share_delete", actorUserId: principalOf(c).userId, ip: ip(c), target: link.project_id, detail: { linkId: link.id, endedGuests: ended, actorRole: actorRole(c, link.project_id) } });
     auth.notifyAccessChanged();
     return c.json({ ok: true, endedGuests: ended });
   });
@@ -235,18 +238,18 @@ export function mountSharingRoutes(app: Hono, auth: AuthService, store: ProjectS
     const p = principalOf(c);
     mayInvite(p);
     const b = await json(c, z.object({
-      kind: z.enum(["user", "admin"]).optional(), projectId: z.string().optional(), projectRole: z.enum(["viewer", "commenter", "editor"]).optional(), note: z.string().max(200).optional(),
+      kind: z.enum(["user", "admin"]).optional(), projectId: z.string().optional(), projectRole: z.enum(["viewer", "commenter", "editor", "manager"]).optional(), note: z.string().max(200).optional(),
       expires: z.enum(["1h", "1d", "7d", "30d"]).optional(), expiresAt: z.number().int().optional(),
     }));
     if (b.kind === "admin" && !p.isAdmin) throw new AppError(403, "forbidden", "Only administrators can create admin invites.");
     if (b.projectId) {
       if (!(await store.getProject(b.projectId))) throw new NotFoundError("Project not found");
-      if (!p.isAdmin) auth.require(p, "project:manage", b.projectId);
+      if (!p.isAdmin) auth.require(p, "project:manage", b.projectId); // owners and managers (a manager may hand out `manager` invites too, never above their own level)
     } else if (b.projectRole) throw new ValidationError("projectRole needs a projectId");
     const expiresAt = resolveExpiry(auth, b, 90 * 86_400_000) ?? auth.now() + PRESET_MS["7d"];
     if (expiresAt === null) throw new ValidationError("Invites must expire");
     const { row, token } = auth.invites.create({ kind: b.kind ?? "user", createdBy: p.userId ?? null, expiresAt, note: b.note?.trim() || null, projectId: b.projectId ?? null, projectRole: b.projectId ? (b.projectRole ?? "viewer") : null });
-    auth.audit.log({ kind: "invite_create", actorUserId: p.userId, ip: ip(c), target: b.projectId ?? null, detail: { inviteId: row.id, kind: row.kind, expiresAt, projectRole: row.project_role } });
+    auth.audit.log({ kind: "invite_create", actorUserId: p.userId, ip: ip(c), target: b.projectId ?? null, detail: { inviteId: row.id, kind: row.kind, expiresAt, projectRole: row.project_role, ...(b.projectId ? { actorRole: actorRole(c, b.projectId) } : {}) } });
     return c.json({ invite: await inviteView(row), token, url: `${baseUrl(c)}/invite/${token}` }, 201);
   });
 
@@ -277,7 +280,7 @@ export function mountSharingRoutes(app: Hono, auth: AuthService, store: ProjectS
     if (u.role !== "admin" && !auth.usersCanInvite()) return false;
     if (inv.project_id && u.role !== "admin") {
       const p = { kind: "user", userId: u.id, role: u.role, isAdmin: false, name: u.display_name, identity: { name: u.display_name, icon: u.icon, color: u.color } } as Principal;
-      if (auth.roleOf(p, inv.project_id)?.role !== "owner") return false;
+      if (!roleAtLeast(auth.roleOf(p, inv.project_id)?.role, "manager")) return false; // the issuer must still be able to manage the project
     }
     return true;
   };

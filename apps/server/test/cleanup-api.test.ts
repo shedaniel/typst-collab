@@ -43,7 +43,7 @@ describe("quotaLevel on /access", () => {
     const none = await makeCore({ env: { AUTH_MODE: "none" } });
     cleanups.push(() => none.cleanup());
     const p = await none.store.createProject({ name: "n" });
-    expect(await json(await none.app.request(`/api/projects/${p.id}/access`))).toEqual({ role: "owner", canEdit: true, canComment: true, canManage: true, canClone: true });
+    expect(await json(await none.app.request(`/api/projects/${p.id}/access`))).toEqual({ role: "owner", canEdit: true, canComment: true, canManage: true, canDelete: true, canTransfer: true, canClone: true });
   });
 });
 

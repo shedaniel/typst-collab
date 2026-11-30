@@ -1,6 +1,6 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import { MAX_TEXT_BYTES, randomIdentity, type ProjectSummary, type SessionInfo } from "@typst-collab/shared";
+import { MAX_TEXT_BYTES, randomIdentity, roleAtLeast, type ProjectSummary, type SessionInfo } from "@typst-collab/shared";
 import { authOf } from "../auth";
 import { assertCanCreateProject } from "../auth/limits";
 import type { AppContext } from "../context";
@@ -204,7 +204,7 @@ export function mountRest(app: Hono, ctx: AppContext, core: ProjectStoreImpl) {
     if (!source) throw new NotFoundError("Project not found");
     if (accounts) {
       if (p.kind !== "user") throw new AppError(403, "account_required", "Sign in or register to copy this project to your account.");
-      const allowed = auth.roleOf(p, id)?.role === "owner" || auth.access.memberAllowClone(id, p.userId!);
+      const allowed = roleAtLeast(auth.roleOf(p, id)?.role, "manager") || auth.access.memberAllowClone(id, p.userId!); // owners, admins and managers always
       if (!allowed) throw new AppError(403, "clone_not_allowed", "The owner has not allowed copying this project.");
     }
     const raw = await c.req.json().catch(() => ({}));

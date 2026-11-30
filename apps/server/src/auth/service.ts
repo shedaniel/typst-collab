@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { AVATAR_ICONS, IDENTITY_COLORS, type AdminSettings, type AdminSettingsInfo, type AuthConfigInfo, type AuthMe, type ClientIdentity, type MemberRole, type ProjectAuthFields, type ProjectSummary, type RegistrationMode } from "@typst-collab/shared";
+import { AVATAR_ICONS, IDENTITY_COLORS, type AdminSettings, type AdminSettingsInfo, type AuthConfigInfo, type AuthMe, type ClientIdentity, type LinkRole, type ProjectAuthFields, type ProjectSummary, type RegistrationMode } from "@typst-collab/shared";
 import { AppError, ValidationError } from "../core/errors";
 import { identityFromRequest as legacyIdentity } from "../core/identity";
 import { log } from "../core/log";
@@ -267,7 +267,7 @@ export class AuthService {
     const link = this.shares.byId(g.linkId);
     if (!link) return null;
     // with guest edit links switched off, existing editor guests are capped at commenting
-    const role: MemberRole = link.role === "editor" && !this.guestEditLinks() ? "commenter" : link.role;
+    const role: LinkRole = link.role === "editor" && !this.guestEditLinks() ? "commenter" : link.role;
     const identity: ClientIdentity = { name: g.name, icon: g.icon, color: g.color, kind: "human", guest: true, authorId: `g:${link.id}:${g.name}`, sessionId: shortId(sessionKey), ...(this.ipForIdentity(ip) ? { ip: this.ipForIdentity(ip) } : {}) };
     return {
       kind: "guest", role: null, isAdmin: false, name: g.name, ip, identity, sessionKey, linkId: link.id, linkProjectId: link.project_id, linkRole: role, allowClone: link.allow_clone === 1,

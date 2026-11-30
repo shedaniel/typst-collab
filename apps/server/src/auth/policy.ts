@@ -30,7 +30,7 @@ const proj = (action: ProjectAction, note?: string): RoutePolicy => ({ kind: "pr
 const compileRoute: RoutePolicy = { kind: "project", action: "project:read", export: true, heavy: "compile" };
 const exportRoute: RoutePolicy = { kind: "project", action: "project:read", export: true, heavy: "export" };
 const heavyRead: RoutePolicy = { kind: "project", action: "project:read", heavy: "compile" };
-const read = proj("project:read"), comment = proj("project:comment"), edit = proj("project:edit"), manage = proj("project:manage");
+const read = proj("project:read"), comment = proj("project:comment"), edit = proj("project:edit"), manage = proj("project:manage"), own = proj("project:own");
 
 const P = "/api/projects/:id";
 
@@ -92,15 +92,15 @@ export const ROUTE_POLICY: Record<string, RoutePolicy> = {
   "POST /api/projects/import": authed("creates a project owned by the caller"),
   [`GET ${P}`]: read,
   [`PATCH ${P}`]: manage,
-  [`DELETE ${P}`]: proj("project:delete"),
+  [`DELETE ${P}`]: own,
   [`GET ${P}/access`]: read,
-  [`POST ${P}/transfer`]: proj("project:transfer"),
-  [`POST ${P}/clone`]: proj("project:read", "'Copy to my account': owner/admin, or a member whose grant/link allows cloning (checked in the handler); guests need an account"),
+  [`POST ${P}/transfer`]: own,
+  [`POST ${P}/clone`]: proj("project:read", "'Copy to my account': owner/admin/manager, or a member whose grant/link allows cloning (checked in the handler); guests need an account"),
   [`GET ${P}/shares`]: manage,
   [`POST ${P}/shares`]: manage,
   [`PATCH ${P}/shares/:linkId`]: manage,
   [`DELETE ${P}/shares/:linkId`]: manage,
-  [`GET ${P}/usage`]: manage,
+  [`GET ${P}/usage`]: own,
   [`GET ${P}/members`]: manage,
   [`PUT ${P}/members`]: manage,
   [`DELETE ${P}/members/:userId`]: manage,

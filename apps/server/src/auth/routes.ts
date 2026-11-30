@@ -1,6 +1,6 @@
 import type { Context, Hono } from "hono";
 import { z } from "zod";
-import type { ProjectAccess, ProjectMembers } from "@typst-collab/shared";
+import { roleAtLeast, type MemberRole, type ProjectAccess, type ProjectMembers } from "@typst-collab/shared";
 import type { ProjectStore } from "../context";
 import { AppError, NotFoundError, ValidationError } from "../core/errors";
 import { json, serverOf } from "../core/http";
@@ -106,7 +106,7 @@ export function mountAuthRoutes(app: Hono, auth: AuthService, store: ProjectStor
   app.get("/api/projects/:id/access", async (c) => {
     const id = c.req.param("id");
     if (!(await store.getProject(id))) throw new NotFoundError("Project not found");
-    if (auth.mode === "none") return c.json({ role: "owner", canEdit: true, canComment: true, canManage: true, canClone: true } satisfies ProjectAccess);
+    if (auth.mode === "none") return c.json({ role: "owner", canEdit: true, canComment: true, canManage: true, canDelete: true, canTransfer: true, canClone: true } satisfies ProjectAccess);
     const p = c.get("principal");
     const info = auth.roleOf(p, id);
     if (!info) throw new NotFoundError("Project not found");
@@ -115,7 +115,9 @@ export function mountAuthRoutes(app: Hono, auth: AuthService, store: ProjectStor
       canEdit: canDo(info.role, "project:edit"),
       canComment: canDo(info.role, "project:comment"),
       canManage: canDo(info.role, "project:manage"),
-      canClone: info.role === "owner" || (p.kind === "guest" ? !!p.allowClone : !!p.userId && auth.access.memberAllowClone(id, p.userId)),
+      canDelete: canDo(info.role, "project:own"),
+      canTransfer: canDo(info.role, "project:own"),
+      canClone: roleAtLeast(info.role, "manager") || (p.kind === "guest" ? !!p.allowClone : !!p.userId && auth.access.memberAllowClone(id, p.userId)),
       ...(info.viaAdmin ? { viaAdmin: true } : {}),
       ...(() => { const q = auth.limits.quotaLevelFor(id, p); return q ? { quotaLevel: q } : {}; })(),
     } satisfies ProjectAccess);
@@ -128,25 +130,43 @@ export function mountAuthRoutes(app: Hono, auth: AuthService, store: ProjectStor
     return u;
   };
 
+  /** The caller's role on a project, for the audit trail. */
+  const actorRole = (c: Context, id: string) => auth.roleOf(c.get("principal"), id)?.role ?? null;
+
+  /** Members with the caller's rights per row, so the UI does not re-derive the rules (never your own row, never the owner: the owner is not a member). */
+  const membersView = (c: Context, id: string): ProjectMembers => {
+    const p = c.get("principal");
+    const can = roleAtLeast(auth.roleOf(p, id)?.role, "manager");
+    const base = auth.access.members(id);
+    return { ...base, canManageMembers: can, members: base.members.map((m) => ({ ...m, canChange: can && m.id !== p.userId, canRemove: can && m.id !== p.userId })) };
+  };
+  /** A manager cannot touch their own membership (not their role, not leave through this call); owners and admins have no membership that matters. */
+  const notSelf = (c: Context, id: string, userId: string) => {
+    const p = c.get("principal");
+    if (p.userId === userId && auth.roleOf(p, id)?.role === "manager") throw new AppError(403, "forbidden", "You cannot change your own role on this project; ask the owner or another admin of the project.");
+  };
+
   app.get("/api/projects/:id/members", async (c) => {
     accountsOnly();
     const id = c.req.param("id");
     if (!(await store.getProject(id))) throw new NotFoundError("Project not found");
-    return c.json(auth.access.members(id) satisfies ProjectMembers);
+    return c.json(membersView(c, id));
   });
 
   app.put("/api/projects/:id/members", async (c) => {
     accountsOnly();
     const id = c.req.param("id");
     if (!(await store.getProject(id))) throw new NotFoundError("Project not found");
-    const body = await json(c, z.object({ userId: z.string().optional(), username: z.string().optional(), role: z.enum(["editor", "commenter", "viewer"]), allowClone: z.boolean().optional() }));
+    const body = await json(c, z.object({ userId: z.string().optional(), username: z.string().optional(), role: z.enum(["manager", "editor", "commenter", "viewer"]), allowClone: z.boolean().optional() }));
     const u = target(body);
     if (auth.access.ownerOf(id) === u.id) throw new ValidationError("That user already owns the project.");
     const p = c.get("principal");
+    notSelf(c, id, u.id);
+    const before = auth.access.memberRole(id, u.id);
     auth.access.setMember(id, u.id, body.role, p.userId ?? null, auth.now(), body.allowClone);
     auth.notifyAccessChanged();
-    auth.audit.log({ kind: "member_set", actorUserId: p.userId, ip: ip(c), target: id, detail: { user: u.username, role: body.role, allowClone: body.allowClone } });
-    return c.json(auth.access.members(id) satisfies ProjectMembers);
+    auth.audit.log({ kind: "member_set", actorUserId: p.userId, ip: ip(c), target: id, detail: { user: u.username, role: body.role, previousRole: before, change: before === null ? "added" : before === body.role ? "unchanged" : "changed", allowClone: body.allowClone, actorRole: actorRole(c, id) } });
+    return c.json(membersView(c, id));
   });
 
   app.delete("/api/projects/:id/members/:userId", async (c) => {
@@ -154,26 +174,32 @@ export function mountAuthRoutes(app: Hono, auth: AuthService, store: ProjectStor
     const id = c.req.param("id");
     if (!(await store.getProject(id))) throw new NotFoundError("Project not found");
     const p = c.get("principal");
+    notSelf(c, id, c.req.param("userId"));
+    const before = auth.access.memberRole(id, c.req.param("userId"));
     if (!auth.access.removeMember(id, c.req.param("userId"))) throw new NotFoundError("That user is not a member of the project");
-    auth.audit.log({ kind: "member_remove", actorUserId: p.userId, ip: ip(c), target: id, detail: { userId: c.req.param("userId") } });
+    auth.audit.log({ kind: "member_remove", actorUserId: p.userId, ip: ip(c), target: id, detail: { userId: c.req.param("userId"), previousRole: before, actorRole: actorRole(c, id) } });
     auth.notifyAccessChanged();
-    return c.json(auth.access.members(id) satisfies ProjectMembers);
+    return c.json(membersView(c, id));
   });
 
   app.post("/api/projects/:id/transfer", async (c) => {
     accountsOnly();
     const id = c.req.param("id");
     if (!(await store.getProject(id))) throw new NotFoundError("Project not found");
-    const body = await json(c, z.object({ userId: z.string().optional(), username: z.string().optional(), keepAsEditor: z.boolean().optional(), keepAccess: z.union([z.boolean(), z.enum(["editor", "commenter", "viewer"])]).optional() }));
+    const body = await json(c, z.object({
+      userId: z.string().optional(), username: z.string().optional(), keepAsEditor: z.boolean().optional(),
+      keepAccess: z.union([z.boolean(), z.enum(["manager", "editor", "commenter", "viewer"])]).optional(), keepAccessRole: z.enum(["editor", "manager"]).optional(),
+    }));
     const u = target(body);
     const previous = auth.access.ownerOf(id) ?? null;
     if (previous === u.id) throw new ValidationError("That user already owns the project.");
     const p = c.get("principal");
+    const by = actorRole(c, id); // (before the change: afterwards the previous owner may be a mere member)
     auth.access.setOwner(id, u.id);
-    // the previous owner may stay on the project: keepAccess = true | "editor" | "commenter" | "viewer" (keepAsEditor is the old spelling of true)
-    const keep = body.keepAccess === undefined || body.keepAccess === true ? (body.keepAccess === true || body.keepAsEditor ? "editor" : null) : body.keepAccess === false ? null : body.keepAccess;
+    // the previous owner may stay on the project: keepAccess = true (as `keepAccessRole`, default editor) | "manager" | "editor" | "commenter" | "viewer"; keepAsEditor is the old spelling of true
+    const keep: MemberRole | null = typeof body.keepAccess === "string" ? body.keepAccess : body.keepAccess === true || (body.keepAccess === undefined && body.keepAsEditor) ? (body.keepAccessRole ?? "editor") : null;
     if (keep && previous) auth.access.setMember(id, previous, keep, p.userId ?? null, auth.now(), true);
-    auth.audit.log({ kind: "project_transfer", actorUserId: p.userId, ip: ip(c), target: id, detail: { from: previous, to: u.id, keepAccess: keep } });
+    auth.audit.log({ kind: "project_transfer", actorUserId: p.userId, ip: ip(c), target: id, detail: { from: previous, to: u.id, keepAccess: keep, actorRole: by } });
     auth.notifyAccessChanged();
     return c.json({ ok: true, ...auth.access.members(id) });
   });

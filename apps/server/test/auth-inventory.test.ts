@@ -35,7 +35,7 @@ describe("route inventory", () => {
     const pub = Object.entries(ROUTE_POLICY).filter(([, p]) => p.kind === "public").map(([k]) => k).sort();
     expect(pub).toEqual([...PUBLIC_ALLOWLIST].sort());
     expect(Object.entries(ROUTE_POLICY).filter(([, p]) => p.kind === "ws").map(([k]) => k).sort()).toEqual(["GET /ws/lsp/:projectId", "GET /ws/yjs/:projectId"]);
-    for (const [k, p] of Object.entries(ROUTE_POLICY)) if (p.kind === "project") expect(["project:read", "project:comment", "project:edit", "project:manage", "project:delete", "project:transfer"], k).toContain(p.action);
+    for (const [k, p] of Object.entries(ROUTE_POLICY)) if (p.kind === "project") expect(["project:read", "project:comment", "project:edit", "project:manage", "project:own"], k).toContain(p.action);
   });
 
   test("a route registered without a decision is refused by the guard (fail closed)", async () => {

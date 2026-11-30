@@ -99,30 +99,32 @@ The screenshots show the editor and workspace; the sign-in, share, account and a
 
 Applies to `AUTH_MODE=accounts` (the default). The full contract is [`docs/AUTH.md`](docs/AUTH.md).
 
-**Roles.** An account is either an instance **admin** or a regular **user**. On each project the strongest of owner (who created it, or who it was transferred to), membership and share link applies: **owner > editor > commenter > viewer**. Admins have owner rights on every project. Whatever the role, a project nobody gave you access to answers "not found".
+**Roles.** An account is either an instance **admin** or a regular **user**. On each project the strongest of owner (who created it, or who it was transferred to), membership and share link applies: **owner > manager > editor > commenter > viewer**. A **manager** (called **"Admin"** in the project's People list) can do everything an editor can plus manage sharing and the project's settings; only owners (and instance admins) delete or transfer the project and see its storage. Instance admins have owner rights on every project. Whatever the role, a project nobody gave you access to answers "not found".
 
-| Action | viewer | commenter | editor | owner | admin |
-|---|:-:|:-:|:-:|:-:|:-:|
-| Open, read files and assets, live preview, version list, activity | yes | yes | yes | yes | yes |
-| Export PDF / PNG / SVG / ZIP | yes | yes | yes | yes | yes |
-| Comment, reply, suggest edits; resolve own threads | | yes | yes | yes | yes |
-| Edit text, upload / move / delete assets, create and restore versions | | | yes | yes | yes |
-| Accept / reject suggestions, resolve any thread | | | yes | yes | yes |
-| Share (members, links), rename, set the main file | | | | yes | yes |
-| Delete project, delete versions, transfer ownership | | | | yes | yes |
-| "Copy to my account" | if allowed | if allowed | if allowed | yes | yes |
-| Admin area, all projects, users, settings, audit | | | | | yes |
+| Action | viewer | commenter | editor | manager | owner | instance admin |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|
+| Open, read files and assets, live preview, version list, activity | yes | yes | yes | yes | yes | yes |
+| Export PDF / PNG / SVG / ZIP | yes | yes | yes | yes | yes | yes |
+| Comment, reply, suggest edits; resolve own threads | | yes | yes | yes | yes | yes |
+| Edit text, upload / move / delete assets, create and restore versions | | | yes | yes | yes | yes |
+| Accept / reject suggestions, resolve any thread | | | yes | yes | yes | yes |
+| Share (members including other managers, links, invites), rename, set the main file, delete / prune versions | | | | yes | yes | yes |
+| Delete project, transfer ownership, storage view, delete others' comments | | | | | yes | yes |
+| "Copy to my account" | if allowed | if allowed | if allowed | yes | yes | yes |
+| Admin area, all projects, users, settings, audit | | | | | | yes |
+
+A manager cannot change their own role, touch the owner, or give out `manager` through a share link (links and guests are viewer, commenter or editor only). Storage is always charged to the owner.
 
 Viewers and commenters get a read-only editor and the server drops their document changes, so this is enforced server-side, not just in the UI. Guests (share links) get exactly the link's role and never more; they cannot see other projects, use MCP or open the account pages, and can export only while the admin setting "guests can export" is on.
 
 ### Sharing
 
-- **Members:** the project's **Share** dialog (owners and admins) adds existing users by username with a role (editor, commenter, viewer) and a "can copy" switch. Projects they can reach show up under **Shared with me**.
+- **Members:** the project's **Share** dialog (owners, project admins (managers) and instance admins) adds existing users by username with a role (admin, editor, commenter, viewer) and a "can copy" switch. Projects they can reach show up under **Shared with me**.
 - **Share links** (`/s/<token>`): role viewer, commenter or editor; expiry (1 hour, 1 day, 7 days, 30 days or never); optional use limit and label; **"Require an account"** (visitors must sign in or register first) and **"Allow copying"**. Without "require an account", visitors become **guests**: they choose a display name and need no account. The address is shown once at creation; revoke a link and its guests are signed out within seconds. At most `MAX_LINKS_PER_PROJECT` (20) active links per project. The admin setting "editor links without an account" can turn anonymous edit links off.
 - **Invites** (`/invite/<token>`): create accounts without e-mail. Admins create them (optionally straight into a project with a role); with `USERS_CAN_INVITE` and `REGISTRATION=invite|open`, regular users can too. Single use, expire after 7 days by default.
 - **Registration mode** (`REGISTRATION`, changeable by admins at runtime): `closed` (default, only admins create accounts), `invite` (accounts only through invite links), `open` (anyone can register at `/register`). There is no e-mail: nobody can reset their own password, an admin issues a temporary password (or use the CLI, see [Administration](#administration)).
 - **Copy to my account** clones a project (files and assets; not history, comments or members) as a new project owned by you; it counts against your storage. Allowed for owners and admins, and for members/links the owner allowed it for.
-- **Transfer ownership:** owner or admin to any account; the previous owner can stay as editor, commenter or viewer. This is how you move projects from the pre-accounts days to a person's own account.
+- **Transfer ownership:** owner or admin to any account; the previous owner can stay as admin (manager), editor, commenter or viewer. This is how you move projects from the pre-accounts days to a person's own account.
 
 ### Quotas and limits
 

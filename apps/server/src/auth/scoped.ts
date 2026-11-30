@@ -12,7 +12,7 @@ type StoreRule = Action | "list" | "open";
 const read: Action = "project:read", comment: Action = "project:comment", edit: Action = "project:edit", manage: Action = "project:manage";
 
 export const STORE_RULES: Record<keyof ProjectStore, StoreRule> = {
-  listProjects: "list", getProject: read, createProject: "project:create", renameProject: manage, deleteProject: "project:delete", listTemplates: "open",
+  listProjects: "list", getProject: read, createProject: "project:create", renameProject: manage, deleteProject: "project:own", listTemplates: "open",
   tree: read, readText: read, writeText: edit, editText: edit, createDir: edit, move: edit, remove: edit, setMainFile: manage, readAll: read,
   putAsset: edit, getAsset: read, missingAssets: read, getAssetBytes: read,
   listVersions: read, getVersion: read, createVersion: edit, restoreVersion: edit,

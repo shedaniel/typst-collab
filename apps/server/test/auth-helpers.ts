@@ -5,8 +5,8 @@ export const ADMIN_PASSWORD = "correct horse battery";
 export const PASSWORD = "Tr1cky-Passw0rd-xyz";
 export const ORIGIN = "http://localhost";
 
-export type Who = "anonymous" | "oscar" | "vic" | "carl" | "eve" | "alice" | "admin" | "dan" | "guest-viewer" | "guest-commenter" | "guest-editor" | "guest-revoked" | "guest-expired" | "guest-other-project";
-export const USERNAMES: Record<Exclude<Who, "anonymous" | "guest-viewer" | "guest-commenter" | "guest-editor" | "guest-revoked" | "guest-expired" | "guest-other-project">, string> = { oscar: "oscar", vic: "vic", carl: "carl", eve: "eve", alice: "alice", admin: "admin", dan: "dan" };
+export type Who = "anonymous" | "mona" | "oscar" | "vic" | "carl" | "eve" | "alice" | "admin" | "dan" | "guest-viewer" | "guest-commenter" | "guest-editor" | "guest-revoked" | "guest-expired" | "guest-other-project";
+export const USERNAMES: Record<Exclude<Who, "anonymous" | "guest-viewer" | "guest-commenter" | "guest-editor" | "guest-revoked" | "guest-expired" | "guest-other-project">, string> = { mona: "mona", oscar: "oscar", vic: "vic", carl: "carl", eve: "eve", alice: "alice", admin: "admin", dan: "dan" };
 
 export interface AccountsCore extends TestCore {
   /** `username` -> user id */
@@ -58,19 +58,19 @@ export async function makeAccounts(o: MakeAccountsOptions = {}): Promise<Account
   return api;
 }
 
-/** Create users oscar, vic, carl, eve, alice, dan (user role); `admin` exists from the bootstrap. */
+/** Create users oscar, vic, carl, eve, alice, dan, mona (user role); `admin` exists from the bootstrap. */
 export async function seedUsers(core: AccountsCore) {
-  for (const name of ["oscar", "vic", "carl", "eve", "alice", "dan"]) await core.addUser(name);
+  for (const name of ["oscar", "vic", "carl", "eve", "alice", "dan", "mona"]) await core.addUser(name);
 }
 
 export interface Fixture { mid: string; lid: string; iid: string; pid: string; vid: string; tid: string; sid: string; hash: string; assetPath: string; uid: string }
 
-/** A project owned by alice with eve (editor), carl (commenter), vic (viewer), dan (editor, disabled later), one comment thread, one version, one asset. */
+/** A project owned by alice with mona (manager), eve (editor), carl (commenter), vic (viewer), dan (editor, disabled later), one comment thread, one version, one asset. */
 export async function seedProject(core: AccountsCore, name = "Fixture"): Promise<Fixture> {
   const owner = core.auth.users.byUsername("alice")!;
   const actor = { name: "Alice", icon: "fox", color: "#123456", userId: owner.id };
   const p = await core.store.createProject({ name, templateId: "blank", creator: actor, ownerId: owner.id });
-  const roles: [string, MemberRole][] = [["eve", "editor"], ["carl", "commenter"], ["vic", "viewer"], ["dan", "editor"]];
+  const roles: [string, MemberRole][] = [["mona", "manager"], ["eve", "editor"], ["carl", "commenter"], ["vic", "viewer"], ["dan", "editor"]];
   for (const [u, r] of roles) core.auth.access.setMember(p.id, core.ids[u]!, r, owner.id, Date.now());
   await core.store.writeText(p.id, "main.typ", "= Title\nHello fixture world\n", actor);
   const asset = await core.store.putAsset(p.id, "img/logo.png", new Uint8Array([137, 80, 78, 71, ...crypto.getRandomValues(new Uint8Array(16))]), "image/png", actor);

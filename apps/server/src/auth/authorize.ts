@@ -6,7 +6,8 @@ const ROLE_ACTIONS: Record<ProjectRole, ReadonlySet<Action>> = {
   viewer: new Set<Action>(["project:read"]),
   commenter: new Set<Action>(["project:read", "project:comment"]),
   editor: new Set<Action>(["project:read", "project:comment", "project:edit"]),
-  owner: new Set<Action>(["project:read", "project:comment", "project:edit", "project:manage", "project:delete", "project:transfer"]),
+  manager: new Set<Action>(["project:read", "project:comment", "project:edit", "project:manage"]),
+  owner: new Set<Action>(["project:read", "project:comment", "project:edit", "project:manage", "project:own"]),
 };
 
 export const canDo = (role: ProjectRole, action: Action) => ROLE_ACTIONS[role].has(action);
@@ -38,7 +39,7 @@ export function authorize(deps: AuthorizeDeps, principal: Principal, action: Act
   if (principal.kind === "token") {
     // API tokens (MCP only): the owner's rights capped by scope; never administration; creating/deleting projects needs a write token without a project restriction
     if (action === "admin") return deny(403, "forbidden", "API tokens cannot use administrator functions.");
-    if ((action === "project:create" || action === "project:delete" || action === "project:transfer") && (principal.tokenScope !== "write" || principal.tokenProjectId)) {
+    if ((action === "project:create" || action === "project:own") && (principal.tokenScope !== "write" || principal.tokenProjectId)) {
       return deny(403, "forbidden", principal.tokenProjectId ? "This API token is restricted to one project." : "This API token is read-only.");
     }
   } else if (principal.kind === "guest") {
@@ -66,6 +67,7 @@ function forbiddenMessage(action: Action): string {
   switch (action) {
     case "project:edit": return "You have view/comment-only access to this project.";
     case "project:comment": return "You have view-only access to this project.";
+    case "project:manage": return "Only the project owner or an admin of the project can do that.";
     default: return "Only the project owner can do that.";
   }
 }

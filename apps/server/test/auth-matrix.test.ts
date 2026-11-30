@@ -74,7 +74,7 @@ const R: Record<string, Req> = {
   "POST /api/projects/:id/shares": { path: (f) => `${P(f)}/shares`, json: () => ({ role: "viewer", label: "from matrix" }), ok: [201] },
   "PATCH /api/projects/:id/shares/:linkId": { path: (f) => `${P(f)}/shares/${f.lid}`, json: () => ({ label: "renamed" }), ok: [200] },
   "DELETE /api/projects/:id/shares/:linkId": { path: (f) => `${P(f)}/shares/${f.lid}`, ok: [200] },
-  "POST /api/projects/:id/clone": { path: (f) => `${P(f)}/clone`, json: () => ({ name: "copy" }), ok: [201], expect: (w) => (["alice", "admin"].includes(w) ? undefined : [403]) }, // members only with allowClone, guests need an account
+  "POST /api/projects/:id/clone": { path: (f) => `${P(f)}/clone`, json: () => ({ name: "copy" }), ok: [201], expect: (w) => (["alice", "admin", "mona"].includes(w) ? undefined : [403]) }, // owners, admins and managers; members only with allowClone, guests need an account
   "GET /*": { path: () => "/", ok: [200] },
   // account
   "GET /api/auth/me": { path: () => "/api/auth/me", ok: [200] },
@@ -154,8 +154,8 @@ const R: Record<string, Req> = {
   "DELETE /mcp": { path: () => "/mcp", ok: [405] },
 };
 
-const WHO: Who[] = ["anonymous", "oscar", "vic", "carl", "eve", "alice", "admin", "dan", "guest-viewer", "guest-commenter", "guest-editor", "guest-revoked", "guest-expired", "guest-other-project"];
-const ROLE: Partial<Record<Who, "viewer" | "commenter" | "editor" | "owner">> = { vic: "viewer", carl: "commenter", eve: "editor", alice: "owner", admin: "owner", dan: "editor", "guest-viewer": "viewer", "guest-commenter": "commenter", "guest-editor": "editor" };
+const WHO: Who[] = ["anonymous", "oscar", "mona", "vic", "carl", "eve", "alice", "admin", "dan", "guest-viewer", "guest-commenter", "guest-editor", "guest-revoked", "guest-expired", "guest-other-project"];
+const ROLE: Partial<Record<Who, "viewer" | "commenter" | "editor" | "manager" | "owner">> = { mona: "manager", vic: "viewer", carl: "commenter", eve: "editor", alice: "owner", admin: "owner", dan: "editor", "guest-viewer": "viewer", "guest-commenter": "commenter", "guest-editor": "editor" };
 
 /** What the policy says should happen for `who` (the guard's contract): the accepted statuses and whether the handler should run. */
 function expected(policy: RoutePolicy, req: Req, who: Who): { want: number[]; runs: boolean } {
@@ -336,11 +336,13 @@ describe("IDOR", () => {
     expect(asAlice.find((p) => p.id === shared.pid)?.viaAdmin).toBeUndefined();
     const access = async (who: string) => (await (await core.as(who, `/api/projects/${shared.pid}/access`)).json());
     const q = { quotaLevel: { level: "ok", ownerName: "alice", usedBytes: expect.any(Number), limitBytes: expect.any(Number) } };
-    expect(await access("vic")).toEqual({ role: "viewer", canEdit: false, canComment: false, canManage: false, canClone: false, quotaLevel: { level: "ok", ownerName: "alice" } }); // collaborators: the level only
-    expect(await access("carl")).toEqual({ role: "commenter", canEdit: false, canComment: true, canManage: false, canClone: false, quotaLevel: { level: "ok", ownerName: "alice" } });
-    expect(await access("eve")).toEqual({ role: "editor", canEdit: true, canComment: true, canManage: false, canClone: false, quotaLevel: { level: "ok", ownerName: "alice" } });
-    expect(await access("alice")).toEqual({ role: "owner", canEdit: true, canComment: true, canManage: true, canClone: true, ...q });
-    expect(await access("admin")).toEqual({ role: "owner", canEdit: true, canComment: true, canManage: true, canClone: true, viaAdmin: true, ...q });
+    const lvl = { level: "ok", ownerName: "alice" };
+    expect(await access("vic")).toEqual({ role: "viewer", canEdit: false, canComment: false, canManage: false, canDelete: false, canTransfer: false, canClone: false, quotaLevel: lvl }); // collaborators: the level only
+    expect(await access("carl")).toEqual({ role: "commenter", canEdit: false, canComment: true, canManage: false, canDelete: false, canTransfer: false, canClone: false, quotaLevel: lvl });
+    expect(await access("eve")).toEqual({ role: "editor", canEdit: true, canComment: true, canManage: false, canDelete: false, canTransfer: false, canClone: false, quotaLevel: lvl });
+    expect(await access("mona")).toEqual({ role: "manager", canEdit: true, canComment: true, canManage: true, canDelete: false, canTransfer: false, canClone: true, quotaLevel: lvl }); // managers: no numbers either
+    expect(await access("alice")).toEqual({ role: "owner", canEdit: true, canComment: true, canManage: true, canDelete: true, canTransfer: true, canClone: true, ...q });
+    expect(await access("admin")).toEqual({ role: "owner", canEdit: true, canComment: true, canManage: true, canDelete: true, canTransfer: true, canClone: true, viaAdmin: true, ...q });
   });
 
   test("created projects belong to the creator; transfer moves ownership; members CRUD", async () => {

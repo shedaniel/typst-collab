@@ -69,22 +69,25 @@ login_attempts(key PK, count, first_at, locked_until)
 
 ## 5. Roles and permissions
 
-Instance role: `admin` | `user`. Project role (strongest of: owner, membership, share link): `owner` > `editor` > `commenter` > `viewer`.
+Instance role: `admin` | `user`. Project role (strongest of: owner, membership, share link): `owner` > `manager` > `editor` > `commenter` > `viewer`. `manager` is shown as **"Admin"** in the project's People list; internally it is `manager` (so it is never confused with the instance role `admin`). Share links and guests can be viewer, commenter or editor only; a manager is always an account added as a member (or through a project invite created by an owner, an instance admin or a manager).
 
-| Action | viewer | commenter | editor | owner | admin |
-|---|---|---|---|---|---|
-| open project, read files/assets, preview, versions list, activity | ✓ | ✓ | ✓ | ✓ | ✓ |
-| export PDF/PNG/ZIP | ✓ | ✓ | ✓ | ✓ | ✓ |
-| comment, reply, resolve own threads | – | ✓ | ✓ | ✓ | ✓ |
-| suggest edits (as suggestion threads) | – | ✓ | ✓ | ✓ | ✓ |
-| edit text, upload/move/delete assets, restore versions, create versions | – | – | ✓ | ✓ | ✓ |
-| use MCP (with own token) | per token scope + role | | | | |
-| manage members/share links, rename, change main file | – | – | – | ✓ | ✓ |
-| delete project, transfer ownership | – | – | – | ✓ | ✓ |
-| clone ("Copy to my account") | if link/project allows clone | | | ✓ | ✓ |
+| Action | viewer | commenter | editor | manager | owner | instance admin |
+|---|---|---|---|---|---|---|
+| open project, read files/assets, preview, versions list, activity | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| export PDF/PNG/ZIP | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| comment, reply, resolve own threads | – | ✓ | ✓ | ✓ | ✓ | ✓ |
+| suggest edits (as suggestion threads) | – | ✓ | ✓ | ✓ | ✓ | ✓ |
+| edit text, upload/move/delete assets, restore versions, create versions | – | – | ✓ | ✓ | ✓ | ✓ |
+| use MCP (with own token) | per token scope + the account's current role | | | | | |
+| manage members (incl. other managers), share links, project invites; rename, change main file; delete / prune versions | – | – | – | ✓ | ✓ | ✓ |
+| delete project, transfer ownership, storage / usage view, delete other people's comments | – | – | – | – | ✓ | ✓ |
+| clone ("Copy to my account") | if link/project allows clone | | | ✓ | ✓ | ✓ |
 
+* A manager can never: change their own role or membership, touch the owner (the owner is not a member row), hand out `manager` through a share link, or take ownership. A manager can add other managers (never above their own level, and `manager` is the top member role). Ownership transfer is owner / instance admin only; the previous owner may stay as editor (default) or manager (`keepAccessRole`).
+* Quota is always charged to the owner, whoever adds the data. API / MCP tokens carry their account's current role on each project (read tokens are viewers).
 * Guests (share-link sessions) get exactly the link's role and never exceed it. **Edit links for guests are allowed [decided]**, controlled by the admin setting `guest_edit_links` (default true, env `ALLOW_GUEST_EDIT_LINKS`).
-* Resolving threads: commenters can resolve threads they started; editors/owners any.
+* Resolving threads: commenters can resolve threads they started; editors, managers and owners any.
+* An instance admin stays owner-equivalent on every project, also when listed as a member with a lower role.
 
 ## 6. Enforcement: one `authorize()` and every surface
 
@@ -258,6 +261,14 @@ Code: `lib/limits.ts` (every limit error in words), `lib/api.ts` (`limitEvents`,
 
 **Remaining gaps:** the prune dry run reports counts but not bytes (`freedBytes` is 0 in a dry run); the 4408 close could not be provoked end to end (unit-tested `shouldReconnect`, the quiet state is not covered by a browser flow); DOMPurify and jsdom are new dependencies (`apps/web/package.json`, root `bun.lock`); the tab close button is no longer exposed to assistive technology (Delete and the context menu are).
 
+### 12.5 Web app: ownership, project admins and mode-aware wording
+
+* **Ownership is findable (accounts mode only).** *Share dialog, People:* an "Ownership" section with the owner; owners and instance admins get "Transfer ownership..." (user lookup, "keep the previous owner as" Editor / Admin / No access, and the note that storage is charged to the new owner from now on); an administrator who is not the owner also gets a primary "Make me the owner". *Workspace:* an administrator on a project they do not own sees a dismissible (per tab) banner "You're viewing as an administrator. Owner: X" with "Take ownership" and "Share..."; it disappears as soon as the access call says `viaAdmin: false` (`refreshAccess` now also updates `role` and `viaAdmin`). *Home:* administrators get a checkbox per row (Shift-click selects a range), a bulk bar ("Take ownership of selected", "Transfer selected to..."), an owner filter (Any owner / Owned by someone else / Owned by NAME), a "Take ownership" button next to the owner of every project that is not theirs and the same two items in the row menu; owners get "Transfer..." in the row menu. *Admin, Projects:* the same selection, bulk bar and Owner filter (the API has no owner parameter, so a filter fetches up to 1000 rows and pages them in the browser), a primary "Take ownership" button in the Owner column. A help note on both lists says: after upgrading from the pre-accounts version all projects belong to the default admin, select them and transfer them to yourself.
+* **One dialog, one request shape.** `TransferDialog` serves a single project, a selection and "take ownership" (the new owner is the signed-in administrator, no lookup). There is no bulk endpoint, so the browser sends one `POST /api/projects/:id/transfer { userId, keepAccess: false }` or `{ userId, keepAccess: true, keepAccessRole: "editor" | "manager" }` per project, in order; one failure never stops the rest and the toast says how many moved. `GET /api/users/lookup` excludes the caller, which is why "take ownership" does not use it.
+* **Project admins (`manager`).** Labelled "Admin" (violet chip, `UserCog`, tooltip "Project admin: can manage sharing, but cannot delete or transfer the project") so it is not confused with the site administrator, whose chip on someone else's project reads "Owner · admin" (shield, accent colour). Role selectors (People tab, project invites) offer Viewer, Commenter, Editor, Admin with the hints from `ROLE_OPTIONS`; share links offer View, Comment, Edit only (`LinkRole`). Per member row `canChange` / `canRemove` decide between a select and a chip and whether the remove button shows; `canManageMembers` hides the add form. Gating follows the access call: `canManage` (Share, rename, main file, versions delete/prune), `canDelete` and `canTransfer` (home row menu: Delete, Transfer and Storage are owner / site administrator only; comment moderation of other people's threads), a header chip "Admin" for managers. The People tab says why Transfer is missing for a project admin.
+* **Wording that was only true without accounts.** The home subtitle is tab-aware in accounts mode ("12 projects, owned by you", "5 projects shared with you", "30 projects on this server, 4 owned by you", singular and plural handled; "No projects yet" / "Nothing has been shared with you yet"); "open to everyone on this network" stays in `none` mode only. The empty-state text, the About "Self-contained" card and its art ("accounts and roles" vs "no accounts") and the roles card are mode-aware. The MCP dialog already was.
+* **API gaps seen from the web app:** no bulk transfer endpoint; no owner filter on `GET /api/admin/projects`; members and `UserRef` carry no instance role, so another site administrator in the People list cannot be shown with both chips (the chip shows the project role only); project JSON carries `ownerName` but the workspace has no owner field, so the banner reads the owner from `GET .../members`.
+
 ## 13. Testing
 
 * The existing server and web suites run unchanged in `AUTH_MODE=none`; a second run uses `accounts` with a helper that logs in as admin.
@@ -366,6 +377,13 @@ Findings of the load tests (`scripts/loadtest/`), ported onto the auth code. Eve
 * **Stalled peers.** Before every send on the Yjs and LSP websockets the buffered amount is compared with `WS_MAX_BUFFERED_MB` (default 8, `0` = off) **plus the biggest single message that peer was sent** (a healthy peer that is in the middle of receiving one huge sync must not be closed by the next small broadcast). Over it the peer is dropped: close **4408 `slow_consumer`** (a peer that does not read never sees the frame, so the socket is terminated 2 s later; it reconnects and resyncs). Measured with 10 peers that stop reading while 60 x 1.9 MB edits are made: RSS 100 -> 562 MB before, 100 -> 398 MB now (the same run without stalled peers peaks at 162 MB; lower `WS_MAX_BUFFERED_MB` to trade more). Counted in the aggregated `limit_hits` audit as `slow_consumer`. **Not done for the activity SSE stream:** Bun drains a streamed `Response` body into its own socket buffer without exposing per-connection backpressure (checked: `ReadableStream.desiredSize` and direct-stream `flush()` never reflect an unread client), so there is nothing to compare; those streams carry small events and a heartbeat every 20 s and end with the connection (`idleTimeout`). Bun's own 16 MiB `backpressureLimit` (which silently drops messages) is raised to 1 GiB so this cap decides. The LSP bridge's old 64 MiB / 1013 check became the same cap and code 4408.
 * **ZIP import memory.** `MAX_ZIP_MB` default 512 -> 256 (configurable, both modes). The request body is spooled to `<DATA_DIR>/tmp/upload-*` (removed afterwards, stale ones swept at startup) instead of memory; the archive is then read from disk in 4 MiB slices twice: pass 1 (`planZip`) enforces every limit of P3 on real bytes and keeps only text files, pass 2 (`readZipAssets`) streams the assets into storage one by one with their sha256 computed while they inflate. Multipart forms (what the web UI sends) are located in the spooled file by `scanMultipart` (no `formData()` copies; unusual encodings fall back to the runtime parser). Raw asset uploads are hashed while the body arrives and multipart assets are used in place. RSS while importing a 200 MB archive: 842 MB (raw) / 1373 MB (multipart form) -> about 305 MB for both; the runtime's own request buffering is the floor.
 * **MCP `export_pdf` and signed links.** An API token only works on `/mcp`, so the tool could only return a URL that needed a browser session. In `accounts` mode it now returns a **signed link** `.../api/projects/<id>/export.pdf?<options>&exp=<unix s>&sig=<HMAC-SHA256>`: valid 10 minutes, no session needed, bound to that project and to `GET export.pdf` (or `GET pages/<n>.png` for purpose `png`) and to the options it was made with (`main`, `standard`, `tagged`, `pages`; `ppi` for png); any change gives 403 `invalid_link`, an old one 410 `link_expired`. The HMAC key (32 random bytes) lives in `settings` under `export_link_secret` (created on first use; deleting or replacing the row revokes every outstanding link). Creation is audited (`export_link`: project, purpose, expiry, token id) with the token owner as actor; use of a link is an ordinary request (rate limited per address with the heavy bucket, access log). The route policy of both routes is unchanged (still `project:read`): the guard accepts a valid signature in place of a session for exactly those two route templates and nothing else. A link outlives the revocation of its token by at most its 10 minutes. `none` mode keeps plain links (nothing to authenticate). New tool parameter `embed: true` additionally returns the PDF as an MCP embedded resource (base64) when it is smaller than 5 MB (otherwise the reply says why it was not embedded).
+
+### Project role `manager` (implementation notes)
+
+* One decision point, as everywhere: `ROLE_ACTIONS` in `auth/authorize.ts` gains `manager` (read, comment, edit, `project:manage`); `project:own` replaces `project:delete` / `project:transfer` (owner only). Every route that used to be "owner or admin" for management now carries `project:manage` in `ROUTE_POLICY` (members, shares, `PATCH /api/projects/:id`, version delete/prune, project invites); delete, transfer and `GET .../usage` carry `project:own`. The MCP store rules (`scoped.ts`) follow the same actions (`renameProject`, `setMainFile` = manage; `deleteProject` = own). No MCP tool manages sharing today, so no new tool was needed.
+* Role resolution (`auth/roles.ts`) is unchanged in shape: a membership row now may say `manager`; an instance admin is still owner-equivalent first (a membership never lowers an admin); tokens resolve to their account's current role (read-scope capped at viewer).
+* Database: migration 8 rebuilds `project_members` (CHECK widened). `share_links.role` keeps `CHECK (role IN ('viewer','commenter','editor'))` and `invites.project_role` has no CHECK (an invite may carry `manager`; redemption writes a normal member row).
+* Deliberate choices: managers moderate nothing in other people's comment threads (deleting someone else's comment or thread stays owner / instance admin); a manager cannot remove or change their own membership (there is no "leave project" call for managers: ask another manager or the owner); a manager's `GET .../access` `quotaLevel` carries no numbers; usage / storage views are owner / admin only.
 
 ### Security review (independent review, HEAD 3de7faa+) and its fixes
 
@@ -564,3 +582,29 @@ Running, securing and troubleshooting an instance (first start, `AUTH_MODE=none`
 * A compile killed for memory answers the normal compile failure (`ok: false`) with the diagnostic `Compilation exceeded the memory limit (<n> MB) and was stopped.`; `limit_hits` audit entries may contain `kind: "memory_limit"`.
 * Workspace directories under `<DATA_DIR>/workspaces/` are opaque (`w<32 hex>`); file paths in tinymist / typst messages never contained them (they are scrubbed to project-relative paths), but anything that used to look for `workspaces/<projectId>` must use the lease's `dir`.
 * Process exit codes: the server exits **1** with a single `fatal: ...` line on stderr for a configuration error; `typst-collab-admin` exits 0 / 1 / 2.
+
+### Project role `manager` (shown as "Admin" in the project's People list): API deltas
+
+Roles, strongest first: `owner` (instance admins are owner-equivalent on every project, even when listed as members) > `manager` > `editor` > `commenter` > `viewer`. Shared types (`packages/shared`): `ProjectRole`, `MemberRole` (now includes `manager`), `LinkRole` (`editor|commenter|viewer`: what share links and guests can have, never `manager`), `PROJECT_ROLE_RANK`, `roleAtLeast(role, min)`, `PROJECT_ROLE_LABEL` (manager = "Admin").
+
+| Capability | viewer | commenter | editor | **manager** | owner / instance admin |
+|---|---|---|---|---|---|
+| read, export, clone only if granted | yes | yes | yes | yes | yes |
+| comment, resolve own threads | no | yes | yes | yes | yes |
+| edit files, upload, versions (create / restore), Yjs write | no | no | yes | yes | yes |
+| members: add / change role (including other managers) / remove; share links (create, list, patch, revoke, delete); project invites (including `projectRole: "manager"`) | no | no | no | **yes** (never their own row, never the owner) | yes |
+| rename the project, set the main file, delete / prune versions | no | no | no | **yes** | yes |
+| clone the project (no `allowClone` flag needed) | flag | flag | flag | **yes** | yes |
+| delete project, transfer ownership, usage / storage (`GET /api/projects/:id/usage`), delete other people's comments | no | no | no | no | yes |
+
+* Route policy: `project:manage` = manager and above (members, shares, PATCH project, version delete/prune); the old `project:delete` / `project:transfer` actions are replaced by `project:own` (owner and instance admin only: `DELETE /api/projects/:id`, `POST .../transfer`, `GET .../usage`). Insufficient role is 403, no role is 404, as before.
+* `GET /api/projects/:id/access` additionally returns `canDelete` and `canTransfer` (true only for owners and instance admins) next to `canManage` (now true for managers). `role` can be `"manager"`; so can `role` in project JSON (list, get, create, patch) and in `GET /api/projects/:id/members` rows.
+* `GET /api/projects/:id/members` (managers and above) returns `{ owner, members, canManageMembers }`; each member row additionally has `canChange` and `canRemove` (false for the caller's own row; true otherwise for managers and above). `PUT .../members` `{ userId|username, role: "manager"|"editor"|"commenter"|"viewer", allowClone? }` and `DELETE .../members/:userId` need `project:manage`; a manager acting on their own row gets 403 `forbidden` ("You cannot change your own role ..."); the owner is never a member row (`400` "That user already owns the project"). Both return the same decorated `ProjectMembers`.
+* `POST .../shares` and `PATCH .../shares/:linkId` accept only `viewer|commenter|editor` (400 otherwise): a share link or guest session can never be `manager`. The database enforces it too (CHECK on `share_links.role`). Managers may list, create, patch, revoke and delete links. `ShareLinkInfo.role`, `GuestMe.role` and `ShareResolveInfo.role` are `LinkRole`.
+* `POST /api/admin/invites` with a `projectId` needs `project:manage` on it (owner, manager, or instance admin) and `projectRole` may be `manager`; the invite is only redeemable while its issuer can still manage the project.
+* `POST .../transfer` (owner / instance admin only) takes `keepAccess: boolean | "manager"|"editor"|"commenter"|"viewer"` and the new `keepAccessRole: "editor"|"manager"` (used when `keepAccess` is `true`, default `editor`): the previous owner stays as that role.
+* Audit: `member_set` (`detail.change`: `added|changed|unchanged`, `role`, `previousRole`), `member_remove` (`previousRole`), `share_create`, `share_update`, `share_revoke`, `share_delete`, `invite_create`, `project_transfer` all carry `detail.actorRole` (the actor's project role at that moment: `owner`, `manager`, ...; instance admins act as `owner`).
+* API tokens (MCP): a token's owner's CURRENT project role applies, capped by the token (a read token is a viewer; a project-restricted token sees one project): a manager's write token has manager rights, an owner-only call (delete project) still needs a write token without a project restriction and the owner role.
+* Websockets: a manager's Yjs / LSP connection is writable exactly like an editor's; a role change reaches open sockets at once (`read-only:<role>` notice when write access is lost).
+* Quota stays charged to the project OWNER, whoever (a manager included) adds the data. `GET .../access` `quotaLevel` numbers are still only for the owner and instance admins.
+* Database: migration 8 rebuilds `project_members` with `role IN ('manager','editor','commenter','viewer')` (existing rows copied unchanged).

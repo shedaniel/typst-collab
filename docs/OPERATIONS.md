@@ -58,7 +58,7 @@ Things that need the CLI or API:
 
   (The `$ bun run ...` echo lines and, on failure, `error: script "admin" exited with code 1` are Bun's own and harmless.) Coolify: use the service's terminal, same commands.
 - **Lockout recovery without e-mail.** Nobody can reset their own password (there is no SMTP). If the only administrator forgot the password, run `reset-password <admin>`; this also lifts the setup state. Another administrator can do the same under *Users > Reset password*.
-- **Moving a pre-existing project to a person's own account:** *Admin > Projects > Transfer*. Versions, comments and authorship stay. The previous owner may keep editor, commenter or viewer access.
+- **Moving a pre-existing project to a person's own account:** *Admin > Projects > Transfer*. Versions, comments and authorship stay. The previous owner may keep admin (manager), editor, commenter or viewer access.
 - **Revoking a token of another user:** `DELETE /api/admin/tokens/:id` (list with `GET /api/admin/tokens?user=<name>`); there is no screen for it yet.
 - **Recounting storage:** *Admin > Users > Recount* (or `POST /api/admin/usage/recompute`). Usage is also recomputed at start-up and hourly.
 
@@ -113,7 +113,7 @@ How the server decides (verified against a running instance):
 - **Transport.** No TLS in the app: use your proxy / Tailscale for HTTPS and keep the app and MinIO ports off the public internet (the base compose file publishes nothing; the override publishes only the app and the MinIO console on the host: bind them to an internal address if needed).
 - **Passwords:** argon2id (`Bun.password`), minimum 10 characters, a common-password list, lockouts. **Sessions** are random server-side tokens (cookie `HttpOnly`, `SameSite=Lax`, 30 days sliding, at most 10 per account). **Share links, invites and API tokens** are 32 random bytes, shown once, stored only as SHA-256 hashes.
 - **CSRF / cross-origin:** mutating requests and websocket upgrades must come from the page's own origin, `PUBLIC_URL` or `ALLOWED_ORIGINS` (`Origin` check); CORS is same-origin. Strict `Content-Security-Policy`, `X-Frame-Options: DENY`, uploaded SVG/HTML are sandboxed.
-- **Authorization:** every route, websocket and MCP tool goes through one policy table; a project you have no role on answers `404`.
+- **Authorization:** every route, websocket and MCP tool goes through one policy table; a project you have no role on answers `404`. Project roles: owner > manager ("Admin" in the People list) > editor > commenter > viewer; managers share and configure the project but cannot delete it, transfer it, see its storage, or hand out `manager` through share links (see the permissions matrix in the [README](../README.md#accounts-roles-and-sharing)).
 - **Tailscale identity headers are not used for authentication.** Being on the tailnet gets a device to the sign-in page; the app still requires an account.
 
 **What is *not* encrypted or protected**

@@ -58,7 +58,7 @@ Replace `https://typst.example.com` with your `PUBLIC_URL` (or `http://HOST:3000
 
 Rules that always hold:
 
-- **An agent never has more than its owner.** Its rights are the owner's rights on each project *right now*: remove someone from a project, or disable the account, and their agents lose access immediately (re-enabling the account revives non-revoked tokens). A token of an *administrator* acts with that administrator's own projects and memberships, not as "admin of everything".
+- **An agent never has more than its owner.** Its rights are the owner's rights on each project *right now*: remove someone from a project, or disable the account, and their agents lose access immediately (re-enabling the account revives non-revoked tokens). On a project where the account is a **manager** (shown as "Admin" in the People list) a write token may also rename the project and change its main file; deleting a project needs the owner role. A token of an *administrator* acts with that administrator's own projects and memberships, not as "admin of everything".
 - **Tokens only work on `/mcp`.** The `Authorization` header is ignored on every other route, so a leaked agent token cannot reach accounts, sharing, settings or the REST API.
 - **Attribution.** Edits and comments are recorded as `<name> (agent)` with the owner shown next to it; two accounts' agents with the same name are different authors. Before an agent's first change in a while a `Before <agent>` version is saved, so people can review and undo what it did (the review panel) and the agent itself has `list_my_changes` / `undo_my_changes`.
 - **Quotas and limits** are the owner's: an agent's uploads count against the owner's storage, its compiles against the owner's concurrent-compile cap.

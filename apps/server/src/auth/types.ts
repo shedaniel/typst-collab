@@ -64,12 +64,16 @@ export interface Principal {
   /** Share-link guests: the link, its project and the role it grants. */
   linkId?: string;
   linkProjectId?: string;
-  linkRole?: import("@typst-collab/shared").MemberRole;
+  linkRole?: import("@typst-collab/shared").LinkRole;
   /** Guest: the link allows copying the project (to an account). */
   allowClone?: boolean;
 }
 
-export type ProjectAction = "project:read" | "project:comment" | "project:edit" | "project:manage" | "project:delete" | "project:transfer";
+/**
+ * What a role may do on a project: `project:manage` = sharing (members, links, invites), rename, main file, deleting versions (managers and owners);
+ * `project:own` = delete, transfer, storage/usage (owners and instance admins only).
+ */
+export type ProjectAction = "project:read" | "project:comment" | "project:edit" | "project:manage" | "project:own";
 export type Action = "authenticated" | "project:create" | "admin" | ProjectAction;
 export interface Resource { projectId?: string }
 

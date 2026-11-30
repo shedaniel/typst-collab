@@ -199,6 +199,24 @@ const MIGRATIONS: string[] = [
   ALTER TABLE api_tokens ADD COLUMN last_used_ip TEXT;
   CREATE INDEX api_tokens_user ON api_tokens(user_id, created_at);
   `,
+  // 8: the project role \`manager\`. project_members.role had CHECK (role IN ('editor','commenter','viewer')), which SQLite cannot alter in place:
+  // rebuild the table (same columns and rows, wider CHECK). Share links keep their narrower CHECK on purpose: a link can never grant manager.
+  `
+  CREATE TABLE project_members_new (
+    project_id TEXT NOT NULL,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('manager', 'editor', 'commenter', 'viewer')),
+    added_by TEXT,
+    created_at INTEGER NOT NULL,
+    allow_clone INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (project_id, user_id)
+  );
+  INSERT INTO project_members_new (project_id, user_id, role, added_by, created_at, allow_clone)
+    SELECT project_id, user_id, role, added_by, created_at, allow_clone FROM project_members;
+  DROP TABLE project_members;
+  ALTER TABLE project_members_new RENAME TO project_members;
+  CREATE INDEX project_members_user ON project_members(user_id);
+  `,
 ];
 
 export function openDb(path: string): Database {

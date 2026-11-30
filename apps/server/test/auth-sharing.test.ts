@@ -790,6 +790,7 @@ describe("clone", () => {
     const can = async (who: string) => (await (await core.as(who, `/api/projects/${f.pid}/access`)).json()).canClone;
     expect(await can("alice")).toBe(true);
     expect(await can("admin")).toBe(true);
+    expect(await can("mona")).toBe(true); // managers clone like owners
     for (const who of ["eve", "carl", "vic"]) expect([who, await can(who)]).toEqual([who, false]);
     await core.as("alice", `/api/projects/${f.pid}/members`, { method: "PUT", json: { username: "vic", role: "viewer", allowClone: true } });
     expect(await can("vic")).toBe(true);
@@ -804,7 +805,7 @@ describe("clone", () => {
     // none mode: everything is allowed
     const open = track(await makeCore());
     const p = await open.store.createProject({ name: "p" });
-    expect(await (await open.app.request(`/api/projects/${p.id}/access`)).json()).toEqual({ role: "owner", canEdit: true, canComment: true, canManage: true, canClone: true });
+    expect(await (await open.app.request(`/api/projects/${p.id}/access`)).json()).toEqual({ role: "owner", canEdit: true, canComment: true, canManage: true, canDelete: true, canTransfer: true, canClone: true });
   });
 
   test("none mode: clone works (it is not an account feature), everything else of P2 answers 404 auth_disabled", async () => {
