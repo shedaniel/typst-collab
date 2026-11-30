@@ -14,7 +14,7 @@ More in [Screenshots](#screenshots).
 
 ## Contents
 
-[Features](#features) · [Quick start](#quick-start) · [Screenshots](#screenshots) · [Accounts, roles and sharing](#accounts-roles-and-sharing) · [Configuration](#configuration) · [AI agents (MCP)](#connecting-ai-agents-mcp) · [Administration](#administration) · [Security](#security) · [Deployment](#deployment) · [Backup and upgrading](#backup-and-restore) · [Troubleshooting](#troubleshooting) · [Performance](#performance) · [Architecture](#architecture) · [Toolchain, MinIO and fonts](#toolchain-minio-image-and-fonts) · [Development](#development)
+[Features](#features) · [Quick start](#quick-start) · [Screenshots](#screenshots) · [Accounts, roles and sharing](#accounts-roles-and-sharing) · [Configuration](#configuration) · [AI agents (MCP)](#connecting-ai-agents-mcp) · [Administration](#administration) · [Security](#security) · [Deployment](#deployment) · [Backup and upgrading](#backup-and-restore) · [Troubleshooting](#troubleshooting) · [Performance](#performance) · [Architecture](#architecture) · [Toolchain, MinIO and fonts](#toolchain-minio-image-and-fonts) · [Development](#development) · [License](#license)
 
 ## Features
 
@@ -477,3 +477,11 @@ Layout: `packages/shared` (types, path rules, Yjs layout), `apps/server` (Hono s
 - **Agent sessions**: before an MCP agent's first edit, the server saves a `Before <agent>` version (kind `agent`), so humans can review or undo everything the agent changed.
 - **Exports**: `export.pdf?standard=a-2b&tagged=1&pages=1-3` (supported standards: `GET /api/projects/:id/export-options`), `export.png.zip?ppi=144`, `export.svg.zip`.
 - **Citation lookup**: `GET /api/cite/lookup?q=<DOI | arXiv id/URL | ISBN>` returns BibTeX. The server needs outbound HTTPS to `api.crossref.org`, `export.arxiv.org` and `openlibrary.org` for this. Without it the endpoint answers 502/504, and results are cached for 24 h in `/data/cite-cache`.
+
+## License
+
+typst-collab is free software, licensed under the **GNU Affero General Public License v3.0 or later** (`AGPL-3.0-or-later`), see [`LICENSE`](LICENSE). In short: you may run, study, modify and share it. If you run a **modified** version as a network service, you must offer the source of your modified version to its users. Running an unmodified copy for your team puts no obligations on you, and the documents you write with it are yours and are not covered by the licence.
+
+Built by shedaniel, with Claude. Copyright (C) 2026 shedaniel.
+
+Third-party components keep their own licences: the Typst compiler and tinymist (Apache-2.0), npm dependencies (mostly MIT/ISC/BSD/Apache-2.0/MPL-2.0; the Hunspell dictionaries loaded on demand by the spell checker are GPL/LGPL/MPL/BSD-style), the fonts in the font pack ([`FONTS-LICENSES.md`](FONTS-LICENSES.md), OFL-1.1 / GUST / Apache-2.0 / Bitstream Vera), and MinIO, which runs as a separate service (AGPL-3.0).
