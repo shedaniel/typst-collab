@@ -15,6 +15,7 @@ import { DowngradeBanner, useWorkspaceAccess } from "~/features/auth/WorkspaceAc
 import { useAccess } from "~/features/auth/access";
 import { AccessEnded } from "~/features/auth/AccessScreens";
 import { useAuth } from "~/lib/auth";
+import { AdminViewBanner } from "~/features/auth/AdminViewBanner";
 import { StorageBanner, useProjectStorage } from "~/features/auth/StorageBanner";
 import { watchTyping } from "~/features/auth/typedStash";
 import { startSharesModel } from "~/features/wordcount/sharesModel";
@@ -202,6 +203,7 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
             <div className="ws__editor">
               <ConnectionBanner session={session} />
               <DowngradeBanner />
+              <AdminViewBanner projectId={project.id} projectName={project.name} onShare={() => useWorkspace.getState().setShareOpen(true)} />
               <StorageBanner projectId={project.id} projectName={project.name} />
               <FollowBanner people={people} />
               <div className="ws__editor-main">

@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowRightLeft, ChevronLeft, ChevronRight, ExternalLink, HardDrive, MoreHorizontal, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowRightLeft, ChevronLeft, ChevronRight, Crown, ExternalLink, HardDrive, MoreHorizontal, Trash2, X } from "lucide-react";
 import { Link } from "react-router-dom";
-import type { AdminProjectRow, AdminUser, MemberRole } from "@typst-collab/shared";
-import { Dialog } from "~/ui/Dialog";
+import type { AdminProjectRow, AdminUser } from "@typst-collab/shared";
 import { Menu, useMenu, type MenuItem } from "~/ui/Menu";
 import { confirmDialog } from "~/ui/confirm";
 import { toast } from "~/lib/toasts";
@@ -10,6 +9,14 @@ import { api, errorMessage } from "~/lib/api";
 import { formatBytes, relativeTime, absoluteTime } from "~/lib/time";
 import { adminApi, type AdminProjectSort } from "./authApi";
 import { StorageDialog } from "./StorageDialog";
+import { TransferDialog } from "./TransferDialog";
+import { matchesOwner, nextSelection, type OwnerFilter, type TransferTarget } from "./ownership-transfer";
+import { useAuth } from "~/lib/auth";
+import { UPGRADE_NOTE } from "~/features/home/copy";
+
+const asTarget = (r: AdminProjectRow): TransferTarget => ({ id: r.id, name: r.name, ownerName: r.ownerName, ownerId: r.ownerId });
+/** With an owner filter the whole list is fetched (the API has no owner parameter) and paged here. */
+const ALL = 1000;
 
 const PAGE = 25;
 export const PROJECT_SORTS: { id: AdminProjectSort; label: string }[] = [
@@ -21,35 +28,11 @@ export function rangeText(offset: number, shown: number, total: number): string 
   return total === 0 ? "No projects" : `Showing ${offset + 1} to ${offset + shown} of ${total.toLocaleString("en")}`;
 }
 
-function TransferDialog({ row, onClose, onDone }: { row: AdminProjectRow | null; onClose(): void; onDone(): void }) {
-  const [users, setUsers] = useState<AdminUser[]>([]);
-  const [to, setTo] = useState(""); const [keep, setKeep] = useState<"none" | MemberRole>("none");
-  const [busy, setBusy] = useState(false); const [error, setError] = useState<string | null>(null);
-  useEffect(() => { if (row) { setTo(""); setKeep("none"); setError(null); adminApi.users().then((u) => setUsers(u.filter((x) => !x.disabled && x.id !== row.ownerId)), () => setUsers([])); } }, [row]);
-  const go = async () => {
-    if (!row || !to) return;
-    setBusy(true); setError(null);
-    try { await adminApi.transferProject(row.id, to, keep === "none" ? false : keep); toast.success(`Transferred “${row.name}”`); onDone(); } catch (e) { setError(errorMessage(e)); }
-    finally { setBusy(false); }
-  };
-  return (
-    <Dialog open={!!row} onClose={onClose} title={`Transfer “${row?.name ?? ""}”`} width={460} description="The new owner’s storage is charged from now on. This is recorded in the audit log."
-      footer={<><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="button" className="btn btn--primary" disabled={!to || busy} onClick={() => void go()}><ArrowRightLeft size={14} />{busy ? "Transferring…" : "Transfer"}</button></>}>
-      <div className="acct__form" style={{ maxWidth: "none" }}>
-        <div className="field"><label className="field__label" htmlFor="tr-to">New owner</label>
-          <select id="tr-to" className="input" value={to} onChange={(e) => setTo(e.target.value)}><option value="">Choose a user…</option>{users.map((u) => <option key={u.id} value={u.id}>{u.displayName} (@{u.username})</option>)}</select></div>
-        <div className="field"><label className="field__label" htmlFor="tr-keep">The previous owner</label>
-          <select id="tr-keep" className="input" value={keep} onChange={(e) => setKeep(e.target.value as "none" | MemberRole)}>
-            <option value="none">Loses access</option><option value="editor">Stays as editor</option><option value="commenter">Stays as commenter</option><option value="viewer">Stays as viewer</option></select></div>
-        {error && <p className="field__error" role="alert">{error}</p>}
-      </div>
-    </Dialog>
-  );
-}
-
-function RowMenu({ row, onAction }: { row: AdminProjectRow; onAction(k: "storage" | "transfer" | "delete"): void }) {
+type RowAction = "storage" | "take" | "transfer" | "delete";
+function RowMenu({ row, mine, onAction }: { row: AdminProjectRow; mine: boolean; onAction(k: RowAction): void }) {
   const m = useMenu();
   const items: MenuItem[] = [
+    ...(mine ? [] : [{ id: "take", label: "Take ownership", icon: <Crown size={14} />, onSelect: () => onAction("take") }]),
     { id: "storage", label: "Storage details…", icon: <HardDrive size={14} />, onSelect: () => onAction("storage") },
     { id: "transfer", label: "Transfer…", icon: <ArrowRightLeft size={14} />, onSelect: () => onAction("transfer") },
     { separator: true },
@@ -65,17 +48,38 @@ export function ProjectsPanel() {
   const [offset, setOffset] = useState(0);
   const [data, setData] = useState<{ projects: AdminProjectRow[]; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [transfer, setTransfer] = useState<AdminProjectRow | null>(null);
+  const me = useAuth((a) => a.me?.user);
+  const [transfer, setTransfer] = useState<{ rows: AdminProjectRow[]; toMe: boolean } | null>(null);
+  const [owner, setOwner] = useState<OwnerFilter>("any");
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [picked, setPicked] = useState<ReadonlyMap<string, AdminProjectRow>>(new Map());
+  const last = useRef<string | null>(null);
+  const [noteGone, setNoteGone] = useState(false);
+  useEffect(() => { adminApi.users().then(setUsers, () => setUsers([])); }, []);
   const [details, setDetails] = useState<AdminProjectRow | null>(null);
   useEffect(() => { const t = window.setTimeout(() => { setTerm(q.trim()); setOffset(0); }, 250); return () => window.clearTimeout(t); }, [q]);
-  const load = useCallback(() => { adminApi.projects({ q: term, sort, limit: PAGE, offset }).then((r) => { setData(r); setError(null); }, (e) => setError(errorMessage(e))); }, [term, sort, offset]);
+  const filtered = owner !== "any";
+  const load = useCallback(() => { adminApi.projects(filtered ? { q: term, sort, limit: ALL, offset: 0 } : { q: term, sort, limit: PAGE, offset }).then((r) => { setData(r); setError(null); }, (e) => setError(errorMessage(e))); }, [term, sort, offset, filtered]);
   useEffect(load, [load]);
-  const total = data?.total ?? 0;
+  const matching = useMemo(() => (data?.projects ?? []).filter((p) => matchesOwner(owner, p.ownerId, me?.id ?? "")), [data, owner, me?.id]);
+  const rows = filtered ? matching.slice(offset, offset + PAGE) : matching;
+  const total = filtered ? matching.length : data?.total ?? 0;
+  const rowIds = rows.map((r) => r.id);
+  const chosen = [...picked.values()];
+  const notMine = chosen.filter((r) => r.ownerId !== me?.id);
+  const select = (r: AdminProjectRow, shift: boolean) => {
+    const next = nextSelection(new Set(picked.keys()), rowIds, r.id, last.current, shift);
+    setPicked((cur) => { const m = new Map<string, AdminProjectRow>(); for (const id of next) { const row = cur.get(id) ?? rows.find((x) => x.id === id); if (row) m.set(id, row); } return m; });
+    last.current = r.id;
+  };
+  const setAll = (on: boolean) => { setPicked((cur) => { const m = new Map(cur); for (const r of rows) { if (on) m.set(r.id, r); else m.delete(r.id); } return m; }); last.current = null; };
+  const done = () => { setTransfer(null); setPicked(new Map()); load(); };
   const biggest = useMemo(() => Math.max(1, ...(data?.projects ?? []).map((p) => p.totalBytes)), [data]);
 
-  const act = async (r: AdminProjectRow, k: "storage" | "transfer" | "delete") => {
+  const act = async (r: AdminProjectRow, k: RowAction) => {
     if (k === "storage") setDetails(r);
-    else if (k === "transfer") setTransfer(r);
+    else if (k === "transfer") setTransfer({ rows: [r], toMe: false });
+    else if (k === "take") setTransfer({ rows: [r], toMe: true });
     else {
       const ok = await confirmDialog({ title: `Delete “${r.name}”?`, message: `Every file, asset and version (${formatBytes(r.totalBytes)}) is removed for everyone, including ${r.ownerName ?? "its owner"}. This cannot be undone.`, confirmLabel: "Delete project", danger: true });
       if (!ok) return;
@@ -84,33 +88,47 @@ export function ProjectsPanel() {
   };
 
   return (
-    <div className="acct__col" style={{ maxWidth: 1100 }}>
+    <div className="acct__col acct__col--wide">
       <h1 className="acct__h">Projects</h1>
       <div className="adm__tools">
         <input className="input adm__search" type="search" placeholder="Search name, owner or id" aria-label="Search projects" value={q} onChange={(e) => setQ(e.target.value)} />
+        <select className="input aud__sel" aria-label="Filter by owner" value={owner} onChange={(e) => { setOwner(e.target.value as OwnerFilter); setOffset(0); setPicked(new Map()); }}>
+          <option value="any">Any owner</option><option value="not-me">Owned by someone else</option>
+          {users.filter((u) => u.id !== me?.id).map((u) => <option key={u.id} value={`user:${u.id}`}>Owned by {u.displayName}</option>)}
+        </select>
         <select className="input aud__sel" aria-label="Sort by" value={sort} onChange={(e) => { setSort(e.target.value as AdminProjectSort); setOffset(0); }}>
           {PROJECT_SORTS.map((s) => <option key={s.id} value={s.id}>Sort: {s.label}</option>)}
         </select>
-        <span className="acct__note tnum" style={{ marginLeft: "auto" }}>{data ? rangeText(offset, data.projects.length, total) : ""}</span>
+        <span className="acct__note tnum" style={{ marginLeft: "auto" }}>{data ? rangeText(offset, rows.length, total) : ""}</span>
       </div>
       {error && <p className="field__error" role="alert">{error}</p>}
+      {!noteGone && <div className="home__note" role="note"><Crown size={15} aria-hidden="true" /><p>{UPGRADE_NOTE}</p><button type="button" className="icon-btn" aria-label="Dismiss this note" onClick={() => setNoteGone(true)}><X size={14} /></button></div>}
+      {chosen.length > 0 && (
+        <div className="home__bulk" role="region" aria-label="Selected projects">
+          <b>{chosen.length} selected</b>
+          {notMine.length > 0 && <button type="button" className="btn btn--sm btn--primary" onClick={() => setTransfer({ rows: notMine, toMe: true })}><Crown size={13} />Take ownership of selected{notMine.length !== chosen.length ? ` (${notMine.length})` : ""}</button>}
+          <button type="button" className="btn btn--sm" onClick={() => setTransfer({ rows: chosen, toMe: false })}><ArrowRightLeft size={13} />Transfer selected to…</button>
+          <button type="button" className="btn btn--sm btn--ghost" onClick={() => setPicked(new Map())}>Clear</button>
+        </div>
+      )}
       <div className="adm__wrap">
         <table className="adm__table">
-          <thead><tr><th scope="col">Project</th><th scope="col">Owner</th><th scope="col">Size</th><th scope="col" className="adm__num">Files</th><th scope="col" className="adm__num" title="Members · active share links">Members · links</th><th scope="col">Last activity</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
+          <thead><tr><th scope="col" style={{ width: 28 }}><input type="checkbox" aria-label="Select all projects on this page" checked={rows.length > 0 && rows.every((r) => picked.has(r.id))} onChange={(e) => setAll(e.target.checked)} /></th><th scope="col">Project</th><th scope="col">Owner</th><th scope="col">Size</th><th scope="col" className="adm__num">Files</th><th scope="col" className="adm__num" title="Members · active share links">Members · links</th><th scope="col">Last activity</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
           <tbody>
-            {!data && !error && <tr><td colSpan={7} className="acct__note">Loading…</td></tr>}
-            {data && data.projects.length === 0 && <tr><td colSpan={7} className="acct__note">{term ? `No projects match “${term}”.` : "No projects yet."}</td></tr>}
-            {data?.projects.map((p) => (
-              <tr key={p.id}>
+            {!data && !error && <tr><td colSpan={8} className="acct__note">Loading…</td></tr>}
+            {data && rows.length === 0 && <tr><td colSpan={8} className="acct__note">{term ? `No projects match “${term}”.` : "No projects yet."}</td></tr>}
+            {rows.map((p) => (
+              <tr key={p.id} className={picked.has(p.id) ? "is-selected" : undefined}>
+                <td><input type="checkbox" aria-label={`Select ${p.name}`} checked={picked.has(p.id)} onChange={() => { /* onClick knows about Shift */ }} onClick={(e) => select(p, e.shiftKey)} /></td>
                 <td><div style={{ minWidth: 0 }}><b className="prj__name">{p.name}</b><small className="prj__id">{p.id}</small></div></td>
-                <td>{p.ownerName ?? <span className="acct__note">nobody</span>}</td>
+                <td><span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>{p.ownerName ?? <span className="acct__note">nobody</span>}{p.ownerId !== me?.id && <button type="button" className="btn btn--sm btn--primary" onClick={() => void act(p, "take")}><Crown size={12} />Take ownership</button>}</span></td>
                 <td><div className="prj__size"><span className="tnum">{formatBytes(p.totalBytes)}</span><i className="prj__bar" aria-hidden="true"><b style={{ width: `${Math.max(2, (p.totalBytes / biggest) * 100)}%` }} /></i></div></td>
                 <td className="adm__num">{p.fileCount}</td>
                 <td className="adm__num" title={`${p.memberCount} members, ${p.linkCount} active links`}>{p.memberCount} · {p.linkCount}</td>
                 <td title={absoluteTime(p.updatedAt)}>{relativeTime(p.updatedAt)}</td>
                 <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                   <Link to={`/p/${p.id}`} className="icon-btn icon-btn--sm" aria-label={`Open ${p.name}`} title="Open"><ExternalLink size={14} /></Link>
-                  <RowMenu row={p} onAction={(k) => void act(p, k)} />
+                  <RowMenu row={p} mine={p.ownerId === me?.id} onAction={(k) => void act(p, k)} />
                 </td>
               </tr>
             ))}
@@ -124,7 +142,7 @@ export function ProjectsPanel() {
           <button type="button" className="btn btn--sm" disabled={offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>Next<ChevronRight size={14} /></button>
         </div>
       )}
-      <TransferDialog row={transfer} onClose={() => setTransfer(null)} onDone={() => { setTransfer(null); load(); }} />
+      {transfer && <TransferDialog open onClose={() => setTransfer(null)} projects={transfer.rows.map(asTarget)} toMe={transfer.toMe} onDone={done} />}
       <StorageDialog open={!!details} onClose={() => setDetails(null)} projectId={details?.id ?? ""} projectName={details?.name ?? ""} />
     </div>
   );

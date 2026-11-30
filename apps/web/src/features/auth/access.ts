@@ -14,6 +14,10 @@ export interface AccessState {
   canEdit: boolean;
   canComment: boolean;
   canManage: boolean;
+  /** Delete the project (owners and instance admins). */
+  canDelete: boolean;
+  /** Transfer ownership (owners and instance admins). */
+  canTransfer: boolean;
   /** "Copy to my account" is allowed (owners/admins always, members by their flag). */
   canClone: boolean;
   viaAdmin: boolean;
@@ -26,29 +30,34 @@ export interface AccessState {
   set(a: Partial<Omit<AccessState, "set">>): void;
 }
 
-export const FULL_ACCESS = { role: "owner" as ProjectRole, canEdit: true, canComment: true, canManage: true, canClone: false, viaAdmin: false, quotaLevel: null as ProjectQuotaLevel | null, denied: null, lost: null };
+export const FULL_ACCESS = { role: "owner" as ProjectRole, canEdit: true, canComment: true, canManage: true, canDelete: true, canTransfer: true, canClone: false, viaAdmin: false, quotaLevel: null as ProjectQuotaLevel | null, denied: null, lost: null };
 
 export const useAccess = create<AccessState>((set) => ({ projectId: null, ...FULL_ACCESS, set: (a) => set(a) }));
 
 export function applyAccess(projectId: string, a: ProjectAccess | null) {
   useAccess.setState(a
-    ? { projectId, role: a.role, canEdit: a.canEdit, canComment: a.canComment, canManage: a.canManage, canClone: !!a.canClone, viaAdmin: !!a.viaAdmin, quotaLevel: a.quotaLevel ?? null, denied: null, lost: null }
+    ? { projectId, role: a.role, canEdit: a.canEdit, canComment: a.canComment, canManage: a.canManage, canDelete: !!a.canDelete, canTransfer: !!a.canTransfer, canClone: !!a.canClone, viaAdmin: !!a.viaAdmin, quotaLevel: a.quotaLevel ?? null, denied: null, lost: null }
     : { projectId, ...FULL_ACCESS });
 }
 
-export interface Can { canEdit: boolean; canComment: boolean; canManage: boolean; role: ProjectRole; viaAdmin: boolean; readOnly: boolean; lost: AccessState["lost"] }
+export interface Can { canEdit: boolean; canComment: boolean; canManage: boolean; canDelete: boolean; canTransfer: boolean; role: ProjectRole; viaAdmin: boolean; readOnly: boolean; lost: AccessState["lost"] }
 
 /** Effective rights: the role from the access call, minus anything the server has already refused. */
 export function useCan(): Can {
   const s = useAccess();
   const canEdit = s.canEdit && s.denied === null;
-  return { canEdit, canComment: s.canComment, canManage: s.canManage, role: s.role, viaAdmin: s.viaAdmin, readOnly: !canEdit, lost: s.lost };
+  return { canEdit, canComment: s.canComment, canManage: s.canManage, canDelete: s.canDelete, canTransfer: s.canTransfer, role: s.role, viaAdmin: s.viaAdmin, readOnly: !canEdit, lost: s.lost };
 }
 
 export const canEditNow = () => { const s = useAccess.getState(); return s.canEdit && s.denied === null; };
 export const canCommentNow = () => useAccess.getState().canComment;
 /** A commenter comments through REST: its Y.Doc is read-only. */
 export const commentsViaRest = () => isAccounts() && !canEditNow() && canCommentNow();
+
+/** Wrap an editor command that changes the project: without edit rights it explains why instead of running (keyboard shortcuts, palette). */
+export function whenEditable<V>(cmd: (view: V) => boolean): (view: V) => boolean {
+  return (view) => { if (!canEditNow()) { noteReadOnly("change this project"); return true; } return cmd(view); };
+}
 
 let lastNotice = 0;
 /** One short explanation when something tries to change a read-only project. */
@@ -80,6 +89,6 @@ export async function refreshAccess(fetcher: (id: string) => Promise<ProjectAcce
   try {
     const a = await fetcher(id);
     if (useAccess.getState().projectId !== id) return;
-    useAccess.setState({ canEdit: a.canEdit, canComment: a.canComment, canManage: a.canManage, canClone: !!a.canClone, quotaLevel: a.quotaLevel ?? null });
+    useAccess.setState({ role: a.role, viaAdmin: !!a.viaAdmin, canEdit: a.canEdit, canComment: a.canComment, canManage: a.canManage, canDelete: !!a.canDelete, canTransfer: !!a.canTransfer, canClone: !!a.canClone, quotaLevel: a.quotaLevel ?? null });
   } catch { /* keep what we know */ }
 }

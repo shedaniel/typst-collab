@@ -268,6 +268,7 @@
 .art__role { display: flex; align-items: center; gap: 8px; font-size: 10.5px; }
 .art__tag { display: inline-flex; align-items: center; height: 17px; padding: 0 8px; border-radius: 9px; background: var(--surface-3); color: var(--ink-2); font: 650 10px var(--font-ui); min-width: 66px; justify-content: center; }
 .art__tag--owner { background: var(--accent-soft); color: var(--accent-strong); }
+.art__tag--manager { background: light-dark(oklch(0.93 0.04 300), oklch(0.3 0.05 300)); color: light-dark(oklch(0.42 0.14 300), oklch(0.82 0.1 300)); }
 .art__tag--editor { background: color-mix(in oklch, var(--ok) 16%, transparent); color: var(--ok); }
 .art__tag--commenter { background: var(--warn-soft); color: var(--warn); }
 .art__tag--guest { min-width: 0; background: var(--surface-3); }

@@ -7,7 +7,7 @@ export type ArtKey =
   | "compose" | "tailnet" | "private" | "update"
   | "roles" | "links" | "guests" | "invites" | "copy" | "admin" | "quotas" | "tokens";
 
-export interface Feature { title: string; text: string; art: ArtKey }
+export interface Feature { title: string; text: string; art: ArtKey; /** Said after `text`, depending on whether the server runs with accounts. */ mode?: { accounts: string; none: string } }
 /** `hidden` groups are kept in the data but not rendered until what they describe ships. */
 export interface FeatureGroup { id: string; title: string; items: Feature[]; hidden?: boolean; /** Shown only when the server runs with accounts. */ accountsOnly?: boolean }
 
@@ -49,12 +49,13 @@ export const GROUPS: FeatureGroup[] = [
   { id: "self", title: "Self-hosting", items: [
     { art: "compose", title: "Docker Compose, Coolify-ready", text: "The app and MinIO for S3-compatible storage. Run docker compose up, or point Coolify at the compose file: it publishes no host ports." },
     { art: "tailnet", title: "Tailscale-only edition", text: "A compose file with a Tailscale sidecar publishes nothing. Only devices on your tailnet reach the app, WebSockets and MCP included." },
-    { art: "private", title: "Self-contained", text: "No external services at runtime. Fonts, packages and spell dictionaries are served from your own machine." },
+    { art: "private", title: "Self-contained", text: "No external services at runtime. Fonts, packages and spell dictionaries are served from your own machine.",
+      mode: { accounts: "Accounts, roles and share links, or switch them off for a private network.", none: "Accounts are off here: everyone who can reach this address can open and edit every project." } },
     { art: "update", title: "New-version banner", text: "After a redeploy, open tabs show a Reload card instead of failing on a missing file. It waits for pending edits to sync before reloading." },
   ] },
   // Only meaningful when the server runs with accounts: the dialog shows this group in that mode only (`AUTH_MODE=none` is unchanged).
   { id: "sharing", title: "Sharing and accounts", accountsOnly: true, items: [
-    { art: "roles", title: "Accounts and roles", text: "Sign in with a username. On each project you are an owner, editor, commenter or viewer, and the editor, the preview and the API all follow that role." },
+    { art: "roles", title: "Accounts and roles", text: "Sign in with a username. On each project you are an owner, an admin (manages sharing), editor, commenter or viewer, and the editor, the preview and the API all follow that role." },
     { art: "links", title: "Share links", text: "Send a link that views, comments or edits. Set an expiry from one hour to never, a use limit, and require an account. Revoke it and everyone who came in through it is out at once." },
     { art: "guests", title: "Guests, no account needed", text: "Whoever opens a link picks a name and gets a colour. Guests show up in presence and comments with a Guest badge, and can change their name and colour any time." },
     { art: "invites", title: "Invites and registration", text: "No email needed: an invite link creates an account, and can add the new person to a project. Registration can be closed, by invite, or open." },

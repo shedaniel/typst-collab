@@ -76,7 +76,7 @@ export function AuditPanel() {
   }, [more]);
 
   return (
-    <div className="acct__col" style={{ maxWidth: 1000 }}>
+    <div className="acct__col acct__col--wide">
       <h1 className="acct__h">Audit log</h1>
       <div className="adm__tools">
         <select className="input aud__sel" aria-label="Kind" value={kind} onChange={(e) => setKind(e.target.value)}>

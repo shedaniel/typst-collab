@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Braces, ChevronRight, FunctionSquare, IndentDecrease, IndentIncrease } from "lucide-react";
 import { Tip } from "~/ui/Tooltip";
+import { useCan } from "~/features/auth/access";
 import { editorBridge } from "~/features/editor/bridge";
 import { useWorkspace } from "~/features/workspace/store";
 import { levelRangeAt, subtreeLast, type Heading } from "./sections";
@@ -136,7 +137,8 @@ export function OutlineTree({ filter }: { filter: string }) {
     act(() => moveHeading(v, src, d.before, d.level));
   };
 
-  const canEdit = live && !!view();
+  const can = useCan();
+  const canEdit = can.canEdit && live && !!view();
   const dndOn = canEdit && !q;
 
   /* ---------------------------------------------------------------- keyboard */

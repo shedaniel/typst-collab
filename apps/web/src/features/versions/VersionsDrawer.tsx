@@ -1,4 +1,4 @@
-import { canEditNow, noteReadOnly, refreshAccess, useAccess } from "~/features/auth/access";
+import { canEditNow, noteReadOnly, refreshAccess, useAccess, useCan } from "~/features/auth/access";
 import { useAuth } from "~/lib/auth";
 import { authApi, versionApi } from "~/features/auth/authApi";
 import { refreshUsage } from "~/features/auth/usage";
@@ -38,6 +38,7 @@ export function VersionsDrawer({ open, onClose, projectId, session }: { open: bo
   const [selected, setSelected] = useState<VersionSummary | null>(null);
   const [pruning, setPruning] = useState(false);
   // deleting versions frees storage: owners and administrators, accounts mode only (none mode is unchanged)
+  const { canEdit } = useCan();
   const canPrune = useAuth((a) => a.mode === "accounts" && !a.guest) && useAccess((a) => a.canManage);
   const removeVersion = async (v: VersionSummary) => {
     const ok = await confirmDialog({ title: "Delete this version?", message: `“${v.label ?? KIND_LABEL[v.kind]}” from ${absoluteTime(v.createdAt)} is removed for good. Files that only this version contains are removed from storage.`, confirmLabel: "Delete version", danger: true });
@@ -94,14 +95,14 @@ export function VersionsDrawer({ open, onClose, projectId, session }: { open: bo
     >
       {selected ? (
         <Suspense fallback={<div className="vlist__loading"><span className="spinner" /> Loading comparison</div>}>
-          <VersionCompare session={session} projectId={projectId} version={selected} onBack={() => setSelected(null)} onRestore={() => void restore(selected)} />
+          <VersionCompare session={session} projectId={projectId} version={selected} onBack={() => setSelected(null)} onRestore={() => void restore(selected)} canRestore={canEdit} />
         </Suspense>
       ) : (
         <>
-          <form className="vsave" onSubmit={save}>
+          {canEdit && <form className="vsave" onSubmit={save}>
             <input className="input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Name this moment, e.g. “Before restructuring”" maxLength={80} aria-label="Version name" />
             <button type="submit" className={`btn btn--primary${saving ? " is-busy" : ""}`} disabled={saving}><Save size={14} /> Save</button>
-          </form>
+          </form>}
           {canPrune && <div className="vprune"><button type="button" className="btn btn--sm" onClick={() => setPruning(true)}><Scissors size={13} />Prune old versions…</button></div>}
           {versions.loading && !versions.data && <div className="vlist__loading"><span className="spinner" /> Loading history</div>}
           {versions.error && <p className="field__error" role="alert">Couldn’t load history: {versions.error.message}</p>}

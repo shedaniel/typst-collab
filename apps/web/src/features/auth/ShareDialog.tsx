@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Check, Copy, Link2, Plus, Trash2, UserPlus, Users, X } from "lucide-react";
-import type { MemberRole, ProjectMembers, ProjectUsageInfo, ShareLinkInfo, UserRef } from "@typst-collab/shared";
+import { Link2, Plus, Trash2, UserPlus, Users, X } from "lucide-react";
+import type { LinkRole, MemberRole, ProjectMembers, ProjectUsageInfo, ShareLinkInfo, UserRef } from "@typst-collab/shared";
 import { Dialog } from "~/ui/Dialog";
 import { Avatar } from "~/ui/Avatar";
 import { Tip } from "~/ui/Tooltip";
@@ -11,10 +11,13 @@ import { useAuth } from "~/lib/auth";
 import { relativeTime } from "~/lib/time";
 import { authApi, usageApi } from "./authApi";
 import { StorageDialog } from "./StorageDialog";
+import { TransferDialog } from "./TransferDialog";
+import { refreshAccess } from "./access";
 import { UsageMeter } from "./UsageMeter";
+import { SecretLine } from "./TokenParts";
 import { formatBytes } from "~/lib/time";
 import { ProjectRoleChip } from "./RoleChip";
-import { DEFAULT_EXPIRY, EXPIRY_OPTIONS, ROLE_OPTIONS, STATUS_LABEL, buildNewLink, editorAllowed, emptyLinkForm, expiryLabel, linkAbilities, roleLabel, usageLabel, type LinkForm } from "./share";
+import { DEFAULT_EXPIRY, EXPIRY_OPTIONS, LINK_ROLE_OPTIONS, ROLE_OPTIONS, STATUS_LABEL, buildNewLink, editorAllowed, emptyLinkForm, expiryLabel, linkAbilities, roleLabel, usageLabel, type LinkForm } from "./share";
 import "./share.css";
 
 type Tab = "people" | "links";
@@ -42,7 +45,7 @@ export function ShareDialog({ open, onClose, projectId, projectName }: { open: b
   useEffect(() => { if (open) usageApi.project(projectId).then((u) => setUsage(typeof u?.totalBytes === "number" ? u : null), () => setUsage(null)); else setUsage(null); }, [open, projectId]);
   const tabs: { id: Tab; label: string; icon: typeof Users }[] = [{ id: "people", label: "People", icon: Users }, { id: "links", label: "Links", icon: Link2 }];
   return (
-    <Dialog open={open} onClose={onClose} title={`Share “${projectName}”`} width={640} description="Give people access by account, or send a link that works without one."
+    <Dialog open={open} onClose={onClose} title={`Share “${projectName}”`} width={640} description="By account, or with a link."
       headerExtra={
         <div className="segmented share__tabs" role="tablist" aria-label="Sharing">
           {tabs.map((t) => (
@@ -60,7 +63,7 @@ export function ShareDialog({ open, onClose, projectId, projectName }: { open: b
         <button type="button" className="btn" onClick={onClose}>Done</button>
       </>}>
       <div className="share" role="tabpanel" id={`share-panel-${tab}`} aria-labelledby={`share-tab-${tab}`}>
-        {tab === "people" ? <PeopleTab projectId={projectId} /> : <LinksTab projectId={projectId} />}
+        {tab === "people" ? <PeopleTab projectId={projectId} projectName={projectName} /> : <LinksTab projectId={projectId} />}
       </div>
       <StorageDialog open={storage} onClose={() => setStorage(false)} projectId={projectId} projectName={projectName} />
     </Dialog>
@@ -69,15 +72,19 @@ export function ShareDialog({ open, onClose, projectId, projectName }: { open: b
 
 /* ---------------------------------------------------------------- People */
 
-function RoleSelect({ value, onChange, label, id, disabled }: { value: MemberRole; onChange(r: MemberRole): void; label: string; id?: string; disabled?: boolean }) {
+function RoleSelect({ value, onChange, label, id, disabled, options = ROLE_OPTIONS }: { value: MemberRole; onChange(r: MemberRole): void; label: string; id?: string; disabled?: boolean; options?: typeof ROLE_OPTIONS }) {
+  // the current role stays listed even when this person could not grant it themselves
+  const list = options.some((o) => o.id === value) ? options : [...options, ...ROLE_OPTIONS.filter((o) => o.id === value)];
   return (
     <select id={id} className="input share__select" aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value as MemberRole)}>
-      {ROLE_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+      {list.map((o) => <option key={o.id} value={o.id} title={o.hint}>{o.label}</option>)}
     </select>
   );
 }
 
-function PeopleTab({ projectId }: { projectId: string }) {
+function PeopleTab({ projectId, projectName }: { projectId: string; projectName: string }) {
+  const me = useAuth((a) => a.me?.user);
+  const [transferring, setTransferring] = useState<null | "pick" | "me">(null);
   const [data, setData] = useState<ProjectMembers | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -124,9 +131,38 @@ function PeopleTab({ projectId }: { projectId: string }) {
     try { setData(await authApi.removeMember(projectId, m.id)); } catch (e) { toast.error("Couldn’t remove them", shareErrorMessage(e)); }
   };
 
+  const ownerRef = data?.owner ?? null;
+  const iAmOwner = !!ownerRef && ownerRef.id === me?.id;
+  const iAmAdmin = me?.role === "admin";
+  const mayTransfer = iAmOwner || iAmAdmin; // owners and site administrators; a project admin (manager) manages sharing only
+  const mayManage = data?.canManageMembers !== false;
+  const target = [{ id: projectId, name: projectName, ownerName: ownerRef?.displayName ?? null, ownerId: ownerRef?.id ?? null }];
+  const moved = () => {
+    load();
+    // the rights behind this dialog changed (a regular owner who hands a project over is an editor now; an admin who takes it is its owner)
+    void refreshAccess(authApi.access, true);
+  };
+
   return (
     <div className="share__stack">
-      <form className="share__add" onSubmit={(e) => { e.preventDefault(); void add(); }}>
+      <section className="own" aria-labelledby="own-h">
+        <h3 id="own-h" className="own__h">Ownership</h3>
+        <div className="own__row">
+          {ownerRef ? <Avatar identity={asIdentity(ownerRef)} size={30} live /> : null}
+          <div className="share__who"><b>{ownerRef ? `${ownerRef.displayName}${iAmOwner ? " (you)" : ""}` : data ? "No owner" : "…"}</b><small>{ownerRef ? `@${ownerRef.username}` : "Loading…"}</small></div>
+          <ProjectRoleChip role="owner" viaAdmin={false} />
+        </div>
+        {data && mayTransfer && (
+          <div className="own__actions">
+            {iAmAdmin && !iAmOwner && <button type="button" className="btn btn--sm btn--primary" onClick={() => setTransferring("me")}>Make me the owner</button>}
+            <button type="button" className="btn btn--sm" onClick={() => setTransferring("pick")}>Transfer ownership…</button>
+          </div>
+        )}
+        {iAmAdmin && !iAmOwner && data && <p className="acct__note">You can manage this project as a site administrator. Make yourself the owner to have it under My projects.</p>}
+        {data && !mayTransfer && <p className="acct__note">You are a project admin: you can manage sharing, but only the owner (or a site administrator) can transfer or delete the project.</p>}
+      </section>
+      {transferring && <TransferDialog open onClose={() => setTransferring(null)} projects={target} toMe={transferring === "me"} onDone={moved} />}
+      <form className="share__add" hidden={!mayManage} onSubmit={(e) => { e.preventDefault(); void add(); }}>
         <div className="field share__grow">
           <label className="field__label" htmlFor="sh-user">Add by username</label>
           <div className="share__combo">
@@ -156,26 +192,19 @@ function PeopleTab({ projectId }: { projectId: string }) {
         <button type="submit" className="btn btn--primary share__addbtn" disabled={busy || (!picked && !q.trim())}><UserPlus size={14} />{busy ? "Adding…" : "Add"}</button>
       </form>
       {addError && <p className="field__error" role="alert">{addError}</p>}
-      <p className="acct__note">{ROLE_OPTIONS.find((o) => o.id === role)?.hint} Only people with an account on this server can be added here.</p>
+      <p className="acct__note" hidden={!mayManage}>{ROLE_OPTIONS.find((o) => o.id === role)?.hint} Only people with an account on this server can be added here.</p>
 
       {error && <p className="field__error" role="alert">{error}</p>}
       {!data && !error && <p className="acct__note">Loading…</p>}
       {data && (
         <ul className="share__list" aria-label="People with access">
-          {data.owner && (
-            <li className="share__row">
-              <Avatar identity={asIdentity(data.owner)} size={30} live />
-              <div className="share__who"><b>{data.owner.displayName}</b><small>@{data.owner.username}</small></div>
-              <ProjectRoleChip role="owner" />
-            </li>
-          )}
           {data.members.map((m) => (
             <li key={m.id} className="share__row">
               <Avatar identity={asIdentity(m)} size={30} live />
               <div className="share__who"><b>{m.displayName}</b><small>@{m.username}</small></div>
-              <label className="share__check"><input type="checkbox" checked={m.allowClone} onChange={(e) => void change(m.id, m.role, e.target.checked)} /><span>Can copy</span></label>
-              <RoleSelect value={m.role} onChange={(r) => void change(m.id, r, m.allowClone)} label={`Role of ${m.displayName}`} />
-              <Tip label="Remove"><button type="button" className="icon-btn icon-btn--sm" aria-label={`Remove ${m.displayName}`} onClick={() => void remove(m)}><X size={14} /></button></Tip>
+              <label className="share__check"><input type="checkbox" checked={m.allowClone} disabled={m.canChange === false} onChange={(e) => void change(m.id, m.role, e.target.checked)} /><span>Can copy</span></label>
+              {m.canChange === false ? <ProjectRoleChip role={m.role} /> : <RoleSelect value={m.role} onChange={(r) => void change(m.id, r, m.allowClone)} label={`Role of ${m.displayName}`} />}
+              {m.canRemove !== false ? <Tip label="Remove"><button type="button" className="icon-btn icon-btn--sm" aria-label={`Remove ${m.displayName}`} onClick={() => void remove(m)}><X size={14} /></button></Tip> : <span className="share__noremove" aria-hidden="true" />}
             </li>
           ))}
           {data.members.length === 0 && <li className="share__empty">Only you for now. Add someone above, or use a link.</li>}
@@ -189,19 +218,11 @@ function PeopleTab({ projectId }: { projectId: string }) {
 
 /** A link's address, shown once, with a copy button. It lives in state only. */
 function CreatedLink({ url, link, onDone }: { url: string; link: ShareLinkInfo; onDone(): void }) {
-  const [copied, setCopied] = useState(false);
-  const input = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { input.current?.select(); }, []);
-  const copy = () => { void navigator.clipboard?.writeText(url).then(() => { setCopied(true); toast.success("Link copied"); }, () => { input.current?.select(); }); };
   return (
-    <section className="share__created" aria-label="New link">
-      <div className="share__created-head"><Check size={15} aria-hidden="true" /><b>Link created</b><span>{roleLabel(link.role)} · {expiryLabel(link)}</span></div>
-      <div className="temp__box">
-        <textarea ref={input} className="share__url" readOnly rows={2} value={url} aria-label="Share link" onFocus={(e) => e.currentTarget.select()} />
-        <button type="button" className="btn btn--sm btn--primary" onClick={copy}>{copied ? <Check size={13} /> : <Copy size={13} />}{copied ? "Copied" : "Copy link"}</button>
-      </div>
-      <p className="acct__note">This address is shown once. Anyone who has it can open the project as {link.role === "editor" ? "an editor" : link.role === "commenter" ? "a commenter" : "a viewer"}{link.requireAccount ? " after signing in" : ""}. You can revoke it at any time.</p>
-      <div><button type="button" className="btn btn--sm" onClick={onDone}>Got it</button></div>
+    <section className="share__created secret" aria-label="New link">
+      <SecretLine value={url} label="Share link" copyLabel="Copy link" />
+      <p className="acct__note">Shown once. Opens the project as {link.role === "editor" ? "an editor" : link.role === "commenter" ? "a commenter" : "a viewer"}{link.requireAccount ? " after sign-in" : ""} · {expiryLabel(link)}. You can revoke it any time.</p>
+      <div><button type="button" className="btn btn--sm" onClick={onDone}>Done</button></div>
     </section>
   );
 }
@@ -227,8 +248,8 @@ function NewLinkForm({ projectId, onCreated, onCancel }: { projectId: string; on
       <div className="share__grid">
         <div className="field">
           <label className="field__label" htmlFor="sl-role">Can</label>
-          <select id="sl-role" className="input" value={f.role} onChange={(e) => set("role", e.target.value as MemberRole)}>
-            {ROLE_OPTIONS.map((o) => <option key={o.id} value={o.id} disabled={o.id === "editor" && !editorOk}>{o.id === "viewer" ? "View" : o.id === "commenter" ? "Comment" : "Edit"}{o.id === "editor" && !editorOk ? " (needs sign-in)" : ""}</option>)}
+          <select id="sl-role" className="input" value={f.role} onChange={(e) => set("role", e.target.value as LinkRole)}>
+            {LINK_ROLE_OPTIONS.map((o) => <option key={o.id} value={o.id} disabled={o.id === "editor" && !editorOk}>{o.id === "viewer" ? "View" : o.id === "commenter" ? "Comment" : "Edit"}{o.id === "editor" && !editorOk ? " (needs sign-in)" : ""}</option>)}
           </select>
         </div>
         <div className="field">

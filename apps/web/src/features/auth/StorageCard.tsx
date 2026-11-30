@@ -16,20 +16,18 @@ export function StorageCard() {
       {!u && !error && <p className="acct__note">Loading…</p>}
       {u && (
         <>
-          <UsageMeter used={u.usedBytes} limit={u.limitBytes} />
-          <p className="acct__note tnum">
-            {u.projects.count} {u.projects.count === 1 ? "project" : "projects"}{u.projects.max ? ` of ${u.projects.max} allowed` : ""}
-            {u.limits.maxUploadBytes ? ` · uploads up to ${formatBytes(u.limits.maxUploadBytes)}` : ""}
-            {u.limits.maxFilesPerProject ? ` · ${u.limits.maxFilesPerProject.toLocaleString("en")} files per project` : ""}
-          </p>
+          <UsageMeter used={u.usedBytes} limit={u.limitBytes} inline />
           {u.byProject.length > 0 && (
-            <ul className="stor__files" aria-label="Storage by project">
+            <ul className="ledger" aria-label="Storage by project">
               {u.byProject.slice(0, 8).map((p) => (
-                <li key={p.id}><Link to={`/p/${p.id}`} className="stor__path" style={{ fontFamily: "inherit", fontSize: 13 }}>{p.name}</Link><b className="tnum">{formatBytes(p.bytes)}</b></li>
+                <li key={p.id}><Link to={`/p/${p.id}`} className="ledger__name">{p.name}</Link><span className="ledger__lead" aria-hidden="true" /><b className="tnum ledger__facts">{formatBytes(p.bytes)}</b></li>
               ))}
             </ul>
           )}
-          <p className="acct__note">Text, uploaded files and saved versions of every project you own count. Collaborators’ uploads count against the owner. Delete files you no longer need to make room; when it is full, uploads are paused and later edits that add text are not saved.</p>
+          <p className="acct__note tnum">
+            {u.projects.count} {u.projects.count === 1 ? "project" : "projects"}{u.projects.max ? ` of ${u.projects.max}` : ""}
+            {u.limits.maxUploadBytes ? ` · uploads up to ${formatBytes(u.limits.maxUploadBytes)}` : ""}
+          </p>
         </>
       )}
     </section>

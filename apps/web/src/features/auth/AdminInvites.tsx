@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Check, Copy, Link2, Plus, Trash2 } from "lucide-react";
 import type { InviteInfo, MemberRole, ProjectSummary, SharePreset } from "@typst-collab/shared";
 import { Dialog } from "~/ui/Dialog";
-import { Tip } from "~/ui/Tooltip";
 import { confirmDialog } from "~/ui/confirm";
 import { toast } from "~/lib/toasts";
 import { api, ApiError, errorMessage } from "~/lib/api";
 import { isAdmin, useAuth } from "~/lib/auth";
 import { absoluteTime, relativeTime } from "~/lib/time";
 import { inviteApi } from "./authApi";
+import { SecretLine } from "./TokenParts";
 import { INVITE_EXPIRY_OPTIONS, ROLE_OPTIONS, roleLabel } from "./share";
 import type { HomeProject } from "./projectAuth";
 
@@ -47,14 +46,14 @@ function CreateInviteDialog({ open, onClose, onCreated }: { open: boolean; onClo
     }
   };
   return (
-    <Dialog open={open} onClose={onClose} title="New invite" width={480} description="Whoever opens the link creates their own account. It works once."
-      footer={<><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="submit" form="create-invite" className="btn btn--primary" disabled={busy}><Link2 size={14} />{busy ? "Creating…" : "Create invite"}</button></>}>
+    <Dialog open={open} onClose={onClose} title="New invite" width={480} description="Whoever opens the link creates an account. It works once."
+      footer={<><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="submit" form="create-invite" className="btn btn--primary" disabled={busy}>{busy ? "Creating…" : "Create invite"}</button></>}>
       <form id="create-invite" className="acct__form" style={{ maxWidth: "none" }} onSubmit={(e) => void submit(e)} noValidate>
         {admin && (
           <div className="field"><label className="field__label" htmlFor="inv-kind">Account type</label>
             <select id="inv-kind" className="input" value={kind} onChange={(e) => setKind(e.target.value as "user" | "admin")}><option value="user">User</option><option value="admin">Administrator</option></select></div>
         )}
-        <div className="field"><label className="field__label" htmlFor="inv-proj">Also give access to a project <span className="share__opt">(optional)</span></label>
+        <div className="field"><label className="field__label" htmlFor="inv-proj">Give access to a project <span className="share__opt">(optional)</span></label>
           <select id="inv-proj" className="input" value={projectId} onChange={(e) => setProjectId(e.target.value)}><option value="">No project</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>
         {projectId && (
           <div className="field"><label className="field__label" htmlFor="inv-role">Their role on it</label>
@@ -62,8 +61,8 @@ function CreateInviteDialog({ open, onClose, onCreated }: { open: boolean; onClo
         )}
         <div className="field"><label className="field__label" htmlFor="inv-exp">Expires</label>
           <select id="inv-exp" className="input" value={expires} onChange={(e) => setExpires(e.target.value as typeof expires)}>{INVITE_EXPIRY_OPTIONS.map((o) => <option key={o.id} value={o.id}>In {o.label}</option>)}</select></div>
-        <div className="field"><label className="field__label" htmlFor="inv-note">Note <span className="share__opt">(optional, they see it)</span></label>
-          <input id="inv-note" className="input" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} placeholder="For example: welcome to the thesis project" /></div>
+        <div className="field"><label className="field__label" htmlFor="inv-note">Note <span className="share__opt">(optional)</span></label>
+          <input id="inv-note" className="input" value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} placeholder="Welcome to the thesis project" /></div>
         {error && <p className="field__error" role="alert">{error}</p>}
       </form>
     </Dialog>
@@ -72,17 +71,12 @@ function CreateInviteDialog({ open, onClose, onCreated }: { open: boolean; onClo
 
 /** The invite address exists only here and only now. */
 function CreatedInviteDialog({ made, onClose }: { made: { invite: InviteInfo; url: string } | null; onClose(): void }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => { if (!made) setCopied(false); }, [made]);
   return (
-    <Dialog open={!!made} onClose={onClose} title="Invite link" width={500} description={made ? `${inviteGrant(made.invite)}. Expires ${absoluteTime(made.invite.expiresAt)}.` : undefined} footer={<button type="button" className="btn" onClick={onClose}>Done</button>}>
+    <Dialog open={!!made} onClose={onClose} title="Invite link" width={500} description={made ? `${inviteGrant(made.invite)}. Expires ${absoluteTime(made.invite.expiresAt)}.` : undefined} footer={<button type="button" className="btn btn--primary" onClick={onClose}>Done</button>}>
       {made && (
-        <div className="temp">
-          <div className="temp__box">
-            <textarea className="share__url" readOnly rows={2} value={made.url} aria-label="Invite link" onFocus={(e) => e.currentTarget.select()} />
-            <button type="button" className="btn btn--sm btn--primary" onClick={() => { void navigator.clipboard?.writeText(made.url).then(() => setCopied(true)); }}>{copied ? <Check size={13} /> : <Copy size={13} />}{copied ? "Copied" : "Copy link"}</button>
-          </div>
-          <p className="acct__note">This address is shown once. Send it over a channel you trust. Whoever opens it first creates the account; after that it stops working.</p>
+        <div className="secret">
+          <SecretLine value={made.url} label="Invite link" copyLabel="Copy link" />
+          <p className="acct__note">Shown once. The first person to open it creates the account.</p>
         </div>
       )}
     </Dialog>
@@ -109,8 +103,8 @@ export function InvitesPanel({ embedded }: { embedded?: boolean }) {
     <div className={embedded ? "inv inv--embedded" : "acct__col inv"} style={embedded ? undefined : { maxWidth: 1000 }}>
       {embedded ? <h2 id="acct-invites">Invites</h2> : <h1 className="acct__h">Invites</h1>}
       <div className="adm__tools">
-        <p className="acct__note" style={{ flex: 1 }}>{closed ? "Registration is closed, so invites can’t be created or used. " : "Invite links create accounts without email. "}{closed && admin && <a className="authx__link" href="/admin/settings">Open Settings</a>}</p>
-        <button type="button" className="btn btn--primary" disabled={closed} onClick={() => setCreating(true)}><Plus size={14} />New invite</button>
+        <p className="acct__note" style={{ flex: 1 }}>{closed ? "Registration is closed, so invites can’t be created or used. " : "An invite link creates an account, no email needed. "}{closed && admin && <a className="authx__link" href="/admin/settings">Open Settings</a>}</p>
+        <button type="button" className="btn btn--primary" disabled={closed} onClick={() => setCreating(true)}>New invite</button>
       </div>
       {error && <p className="field__error" role="alert">{error}</p>}
       <div className="adm__wrap">
@@ -126,7 +120,7 @@ export function InvitesPanel({ embedded }: { embedded?: boolean }) {
                 {admin && <td>{i.createdBy?.displayName ?? "Deleted account"}</td>}
                 <td>{relativeTime(i.createdAt)}</td>
                 <td title={absoluteTime(i.expiresAt)}>{i.status === "used" ? "—" : relativeTime(i.expiresAt)}</td>
-                <td style={{ textAlign: "right" }}><Tip label="Delete"><button type="button" className="icon-btn icon-btn--sm" aria-label="Delete invite" onClick={() => void remove(i)}><Trash2 size={14} /></button></Tip></td>
+                <td style={{ textAlign: "right" }}><button type="button" className="tbtn tbtn--danger" aria-label="Delete invite" onClick={() => void remove(i)}>Delete</button></td>
               </tr>
             ))}
           </tbody>

@@ -57,7 +57,7 @@ test.describe("registration modes and invites", () => {
     await adminPage.goto("/admin/invites");
     await adminPage.getByRole("button", { name: "New invite" }).click();
     const dlg = adminPage.getByRole("dialog", { name: "New invite" });
-    await dlg.getByLabel(/Also give access to a project/).selectOption({ label: project.name });
+    await dlg.getByLabel(/Give access to a project/).selectOption({ label: project.name });
     await dlg.getByLabel("Their role on it").selectOption("viewer");
     await dlg.getByLabel(/^Note/).fill("welcome to the e2e project");
     await dlg.getByRole("button", { name: /Create invite/ }).click();

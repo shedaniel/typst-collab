@@ -7,6 +7,7 @@ import { editorBridge } from "./bridge";
 import { bold, italic, insertLink } from "./extensions/commands";
 import { findReferencesCommand, quickFixCommand, renameCommand } from "./lsp/features";
 import { toggleComment } from "@codemirror/commands";
+import { whenEditable } from "~/features/auth/access";
 import { useLsp } from "./lsp/store";
 import { toast } from "~/lib/toasts";
 import { ignoreHitOnce, replaceHit, spellHitAt, type SpellHit } from "~/features/spell/extension";
@@ -34,7 +35,7 @@ async function openAt(view: EditorView, x: number, y: number, pos: number) {
 export const spellOrQuickFix: Command = (view) => {
   const pos = view.state.selection.main.head;
   if (spellHitAt(view, pos)) { const c = view.coordsAtPos(pos); void openAt(view, c?.left ?? 200, (c?.bottom ?? 200) + 4, pos); return true; }
-  return quickFixCommand(view);
+  return whenEditable(quickFixCommand)(view);
 };
 
 /** Right-click in the editor. Placing the caret under the pointer first (unless it is inside the selection). */
@@ -81,12 +82,12 @@ export function EditorContextMenu() {
     const session = currentSession.get();
     const path = useWorkspace.getState().active;
     if (!v) return [];
-    if (hit.kind !== "spelling") return [{ id: "fixw", label: hit.kind === "repeat" ? "Remove repeated word" : "Remove extra space", onSelect: () => replaceHit(v, hit, hit.kind === "repeat" ? "" : ""), }, { id: "ign1", label: "Ignore once", onSelect: () => ignoreHitOnce(v, hit) }, { separator: true }];
+    if (hit.kind !== "spelling") return [{ id: "fixw", needs: "edit", label: hit.kind === "repeat" ? "Remove repeated word" : "Remove extra space", onSelect: () => replaceHit(v, hit, hit.kind === "repeat" ? "" : ""), }, { id: "ign1", label: "Ignore once", onSelect: () => ignoreHitOnce(v, hit) }, { separator: true }];
     return [
       { heading: `“${hit.word}” may be misspelled` },
-      ...(suggestions.length ? suggestions.map((s, i) => ({ id: `sg${i}`, label: s, onSelect: () => replaceHit(v, hit, s) })) : [{ id: "nosg", label: "No suggestions", disabled: true, onSelect: () => undefined }]),
+      ...(suggestions.length ? suggestions.map((s, i) => ({ id: `sg${i}`, needs: "edit" as const, label: s, onSelect: () => replaceHit(v, hit, s) })) : [{ id: "nosg", label: "No suggestions", disabled: true, onSelect: () => undefined }]),
       { separator: true },
-      { id: "addp", label: "Add to project dictionary", disabled: !session, onSelect: () => session && addToProject(session, hit.word) },
+      { id: "addp", needs: "edit", label: "Add to project dictionary", disabled: !session, onSelect: () => session && addToProject(session, hit.word) },
       { id: "addm", label: "Add to my dictionary", onSelect: () => addToPersonal(hit.word) },
       { id: "ign1", label: "Ignore once", onSelect: () => ignoreHitOnce(v, hit) },
       { id: "ignf", label: "Ignore all in this file", disabled: !path, onSelect: () => path && ignoreInFile(path, hit.word) },
@@ -101,26 +102,26 @@ export function EditorContextMenu() {
         ...spellItems(),
         { id: "def", label: "Go to definition", shortcut: "F12", onSelect: run(goToDefinition) },
         { id: "refs", label: "Find references", shortcut: "Shift-F12", onSelect: run(findReferencesCommand) },
-        { id: "rename", label: "Rename symbol", shortcut: "F2", disabled: !lsp, onSelect: run(renameCommand) },
-        { id: "fix", label: "Quick fix", shortcut: "Mod-.", disabled: !lsp, onSelect: run(quickFixCommand) },
+        { id: "rename", needs: "edit", label: "Rename symbol", shortcut: "F2", disabled: !lsp, onSelect: run(renameCommand) },
+        { id: "fix", needs: "edit", label: "Quick fix", shortcut: "Mod-.", disabled: !lsp, onSelect: run(quickFixCommand) },
         { separator: true },
         // after the menu has handed focus back to the editor, so the composer keeps it
-        { id: "thread", label: "Comment", shortcut: "Alt-m", onSelect: () => afterFocus(run(commentCommand)) },
-        { id: "suggest", label: "Suggest edit", shortcut: "Alt-Shift-s", onSelect: () => afterFocus(run(suggestCommand)) },
-        { id: "pin", label: "Drop pin here", hint: "or Alt-click a line number", onSelect: () => afterFocus(run(pinCommand)) },
+        { id: "thread", needs: "comment", label: "Comment", shortcut: "Alt-m", onSelect: () => afterFocus(run(commentCommand)) },
+        { id: "suggest", needs: "comment", label: "Suggest edit", shortcut: "Alt-Shift-s", onSelect: () => afterFocus(run(suggestCommand)) },
+        { id: "pin", needs: "comment", label: "Drop pin here", hint: "or Alt-click a line number", onSelect: () => afterFocus(run(pinCommand)) },
         { separator: true },
-        { id: "cut", label: "Cut", shortcut: "Mod-x", disabled: !hasSel, onSelect: () => void copy(true) },
+        { id: "cut", needs: "edit", label: "Cut", shortcut: "Mod-x", disabled: !hasSel, onSelect: () => void copy(true) },
         { id: "copy", label: "Copy", shortcut: "Mod-c", disabled: !hasSel, onSelect: () => void copy(false) },
-        { id: "paste", label: "Paste", shortcut: "Mod-v", onSelect: () => void paste() },
+        { id: "paste", needs: "edit", label: "Paste", shortcut: "Mod-v", onSelect: () => void paste() },
         { separator: true },
-        { id: "bold", label: "Bold", shortcut: "Mod-b", onSelect: run(bold) },
-        { id: "italic", label: "Italic", shortcut: "Mod-i", onSelect: run(italic) },
-        { id: "link", label: "Link", shortcut: "Mod-Shift-k", onSelect: run(insertLink) },
-        { id: "comment", label: "Toggle comment", shortcut: "Mod-/", onSelect: run(toggleComment) },
-        { id: "symbols", label: "Insert symbol…", shortcut: "Mod-Alt-s", onSelect: () => requestAnimationFrame(() => openMathPalette(null)) },
-        { id: "fromlatex", label: "Convert selection from LaTeX", disabled: !hasSel, onSelect: run(convertLatexCommand) },
+        { id: "bold", needs: "edit", label: "Bold", shortcut: "Mod-b", onSelect: run(bold) },
+        { id: "italic", needs: "edit", label: "Italic", shortcut: "Mod-i", onSelect: run(italic) },
+        { id: "link", needs: "edit", label: "Link", shortcut: "Mod-Shift-k", onSelect: run(insertLink) },
+        { id: "comment", needs: "edit", label: "Toggle comment", shortcut: "Mod-/", onSelect: run(toggleComment) },
+        { id: "symbols", needs: "edit", label: "Insert symbol…", shortcut: "Mod-Alt-s", onSelect: () => requestAnimationFrame(() => openMathPalette(null)) },
+        { id: "fromlatex", needs: "edit", label: "Convert selection from LaTeX", disabled: !hasSel, onSelect: run(convertLatexCommand) },
         { separator: true },
-        { id: "format", label: "Format document", shortcut: "Shift-Alt-f", disabled: !lsp, onSelect: run(formatDocument) },
+        { id: "format", needs: "edit", label: "Format document", shortcut: "Shift-Alt-f", disabled: !lsp, onSelect: run(formatDocument) },
       ] : []}
     />
   );

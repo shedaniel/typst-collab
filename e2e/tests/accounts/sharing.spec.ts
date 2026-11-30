@@ -12,7 +12,7 @@ test.describe("sharing with accounts: member roles", () => {
     await page.getByRole("button", { name: "Share", exact: true }).click();
     const dlg = page.getByRole("dialog", { name: /^Share/ });
     await expect(dlg).toBeVisible();
-    await expect(dlg.getByRole("list", { name: "People with access" })).toContainText("Olivia Owner");
+    await expect(dlg.getByRole("region", { name: "Ownership" }).or(dlg.locator(".own"))).toContainText("Olivia Owner");
 
     await dlg.getByRole("combobox", { name: "Add by username" }).fill(guest.username);
     await dlg.getByRole("option", { name: new RegExp(guest.username) }).getByRole("button").click();

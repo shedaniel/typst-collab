@@ -227,10 +227,10 @@ export function ComposeArt() {
   );
 }
 
-export function PrivateArt() {
+export function PrivateArt({ accounts }: { accounts?: boolean }) {
   return (
     <div className="art art--private" aria-hidden="true">
-      <div className="art__net"><b>your network</b><div className="art__people-row"><Avatar identity={you} size={20} /><Avatar identity={ada} size={20} /><Avatar identity={kai} size={20} /></div><small>no accounts · no outside calls</small></div>
+      <div className="art__net"><b>your network</b><div className="art__people-row"><Avatar identity={you} size={20} /><Avatar identity={ada} size={20} /><Avatar identity={kai} size={20} /></div><small>{accounts ? "accounts and roles · no outside calls" : "no accounts · no outside calls"}</small></div>
     </div>
   );
 }
@@ -395,7 +395,7 @@ export function UpdateArt() {
 /* ---- Sharing and accounts ---- */
 
 export function RolesArt() {
-  const rows = [["Owner", "owner", "manages and shares"], ["Editor", "editor", "edits the text"], ["Commenter", "commenter", "comments, suggests"], ["Viewer", "viewer", "reads, exports"]] as const;
+  const rows = [["Owner", "owner", "owns, transfers, deletes"], ["Admin", "manager", "manages sharing"], ["Editor", "editor", "edits the text"], ["Commenter", "commenter", "comments, suggests"], ["Viewer", "viewer", "reads, exports"]] as const;
   return (
     <div className="art art--roles" aria-hidden="true">
       {rows.map(([label, tone, what]) => <div key={label} className="art__role"><b className={`art__tag art__tag--${tone}`}>{label}</b><span>{what}</span></div>)}

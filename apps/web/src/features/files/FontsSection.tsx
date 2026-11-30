@@ -1,3 +1,5 @@
+import { useCan } from "~/features/auth/access";
+import { VIEW_ONLY_HINT } from "~/features/auth/menuGate";
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight, Plus, Trash2 } from "lucide-react";
 import { basename, FONT_EXTENSIONS, extname, isFontPath, type TreeEntry } from "@typst-collab/shared";
@@ -18,6 +20,7 @@ export function FontsSection({ projectId, entries }: Props) {
   const fonts = entries.filter((e) => e.type === "asset" && isFontPath(e.path));
   const [open, setOpen] = useState(true);
   const pick = useRef<HTMLInputElement>(null);
+  const { canEdit } = useCan();
 
   const add = async (files: File[]) => {
     const ok: File[] = [];
@@ -40,14 +43,14 @@ export function FontsSection({ projectId, entries }: Props) {
           <h2 className="panel-title">Fonts</h2>
           {fonts.length > 0 && <span className="badge">{fonts.length}</span>}
         </button>
-        <Tip label="Add fonts"><button type="button" className="icon-btn icon-btn--sm" aria-label="Add fonts" onClick={() => pick.current?.click()}><Plus size={15} /></button></Tip>
+        <Tip label={canEdit ? "Add fonts" : "Add fonts"} desc={canEdit ? undefined : VIEW_ONLY_HINT}><button type="button" className="icon-btn icon-btn--sm" aria-label="Add fonts" disabled={!canEdit} onClick={() => pick.current?.click()}><Plus size={15} /></button></Tip>
         <input ref={pick} type="file" hidden multiple accept=".ttf,.otf,.ttc" onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ""; void add(f); }} />
       </div>
       {open && (
         fonts.length === 0 ? (
-          <button type="button" className="fonts__empty" onClick={() => pick.current?.click()}>
-            Drop a .ttf or .otf here to use it in your document.
-          </button>
+          canEdit
+            ? <button type="button" className="fonts__empty" onClick={() => pick.current?.click()}>Drop a .ttf or .otf here to use it in your document.</button>
+            : <p className="fonts__empty">This project has no custom fonts.</p>
         ) : (
           <ul className="fonts__list">
             {fonts.map((f) => <FontRow key={f.path} projectId={projectId} entry={f} />)}

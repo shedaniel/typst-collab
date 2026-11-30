@@ -67,7 +67,7 @@ export function ThreadView({ doc, thread: t, focusReply, onClose, onAccept, line
   const open = isOpen(t);
   const mine = isMine(t.author, myName);
   // accounts mode: your own thread while nobody else replied, or any thread for owners and admins; none mode: your own, as before
-  const canDeleteThread = isAccounts() ? can.canComment && (can.canManage || (mine && t.messages.every((m) => isMine(m.author, myName)))) : mine && can.canEdit;
+  const canDeleteThread = isAccounts() ? can.canComment && (can.canDelete || (mine && t.messages.every((m) => isMine(m.author, myName)))) : mine && can.canEdit;
   const orphaned = isOrphaned(t);
   const sugg = t.kind === "suggestion" ? t.suggestion : undefined;
 
@@ -125,7 +125,7 @@ export function ThreadView({ doc, thread: t, focusReply, onClose, onAccept, line
       <ol className="thread__msgs">
         {t.messages.map((m, i) => {
           const own = isMine(m.author, myName) && can.canComment;
-          return <Message key={m.id} doc={doc} threadId={t.id} m={m} mine={own} onDelete={isAccounts() && can.canComment && (own || can.canManage) ? () => void removeMessage(t, m, i === 0 && t.kind === "comment", onClose) : undefined} />;
+          return <Message key={m.id} doc={doc} threadId={t.id} m={m} mine={own} onDelete={isAccounts() && can.canComment && (own || can.canDelete) ? () => void removeMessage(t, m, i === 0 && t.kind === "comment", onClose) : undefined} />;
         })}
         {t.messages.length === 0 && <li className="thread__empty">No messages yet.</li>}
       </ol>

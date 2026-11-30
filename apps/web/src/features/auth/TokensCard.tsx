@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Bot, KeyRound, Pencil, Plus } from "lucide-react";
+import { Pencil } from "lucide-react";
 import type { ApiTokenInfo } from "@typst-collab/shared";
 import { Dialog } from "~/ui/Dialog";
 import { Tip } from "~/ui/Tooltip";
@@ -56,9 +56,8 @@ function CreateTokenDialog({ open, onClose, onCreated }: { open: boolean; onClos
     finally { setBusy(false); }
   };
   return (
-    <Dialog open={open} onClose={onClose} title={secret ? "Your new token" : "New agent token"} width={520}
-      description={secret ? "Copy it now. This is the only time it is shown." : "A token lets an AI agent work in your projects through MCP, as you, with the limits you choose."}
-      footer={secret ? <button type="button" className="btn btn--primary" onClick={onClose}>Done</button> : <><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="submit" form="create-token" className="btn btn--primary" disabled={busy}><KeyRound size={14} />{busy ? "Creating…" : "Create token"}</button></>}>
+    <Dialog open={open} onClose={onClose} title="New token" width={480}
+      footer={secret ? <button type="button" className="btn btn--primary" onClick={onClose}>Done</button> : <><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="submit" form="create-token" className="btn btn--primary" disabled={busy}>{busy ? "Creating…" : "Create token"}</button></>}>
       {secret ? <TokenSecret token={secret.token} scope={secret.scope} /> : (
         <form id="create-token" className="acct__form" style={{ maxWidth: "none" }} onSubmit={(e) => void submit(e)} noValidate>
           <TokenFields form={form} set={(p) => setForm((f) => ({ ...f, ...p }))} idp="nt" />
@@ -84,8 +83,8 @@ export function TokensCard() {
   };
   return (
     <section className="acct__card" id="tokens" aria-labelledby="acct-agents">
-      <h2 id="acct-agents" style={{ display: "flex", alignItems: "center", gap: 6 }}><Bot size={14} aria-hidden="true" />Agent tokens</h2>
-      <p className="acct__note">AI agents connect to your projects over MCP with a token. They work as you, with the scope and project you choose here, and show up as “name (agent)” next to your name.</p>
+      <h2 id="acct-agents">Agent tokens</h2>
+      <p className="acct__note">Let an AI agent work in your projects over MCP, as you.</p>
       {error && <p className="field__error" role="alert">{error}</p>}
       {!list && !error && <p className="acct__note">Loading…</p>}
       {list && list.length === 0 && <p className="acct__note">No tokens yet.</p>}
@@ -93,14 +92,14 @@ export function TokensCard() {
         {list?.map((t) => (
           <li key={t.id} className={`tok__row${t.status === "active" ? "" : " is-off"}`}>
             <div className="tok__main">
-              <div className="tok__head"><TokenName t={t} onSaved={load} /><span className={`rolechip rolechip--${t.scope === "write" ? "editor" : "viewer"}`}>{SCOPE_TEXT[t.scope].label}</span>{t.status !== "active" && <span className={`rolechip rolechip--${t.status === "expired" ? "commenter" : "disabled"}`}>{t.status === "expired" ? "Expired" : "Revoked"}</span>}</div>
-              <small>{t.projectName ? `Only “${t.projectName}”` : t.projectId ? "One project" : "All your projects"} · <span>created {absoluteTime(t.createdAt)}</span> · {tokenLine(t)}{showIp && t.lastUsedIp ? ` from ${t.lastUsedIp}` : ""}</small>
+              <div className="tok__head"><TokenName t={t} onSaved={load} /></div>
+              <small>{SCOPE_TEXT[t.scope].label.toLowerCase()} · {t.projectName ? `only “${t.projectName}”` : t.projectId ? "one project" : "all projects"} · created {absoluteTime(t.createdAt)} · {tokenLine(t)}{showIp && t.lastUsedIp ? ` from ${t.lastUsedIp}` : ""}</small>
             </div>
-            <button type="button" className="btn btn--sm" onClick={() => void revoke(t)}>{t.status === "active" ? "Revoke" : "Remove"}</button>
+            <button type="button" className="tbtn tbtn--danger" onClick={() => void revoke(t)}>{t.status === "active" ? "Revoke" : "Remove"}</button>
           </li>
         ))}
       </ul>
-      <div><button type="button" className="btn" onClick={() => setCreating(true)}><Plus size={14} />New token</button></div>
+      <div><button type="button" className="btn" onClick={() => setCreating(true)}>New token</button></div>
       <CreateTokenDialog open={creating} onClose={() => setCreating(false)} onCreated={load} />
     </section>
   );

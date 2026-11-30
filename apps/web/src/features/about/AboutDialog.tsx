@@ -53,9 +53,9 @@ export function AboutDialog({ open, onClose }: { open: boolean; onClose(): void 
             <div className="about__grid">
               {g.items.map((f) => (
                 <article key={f.title} className="about__card" style={{ ["--i" as string]: n++ }}>
-                  {ARTS[f.art]}
+                  {f.art === "private" ? <Art.PrivateArt accounts={accounts} /> : ARTS[f.art]}
                   <h4 className="about__title">{f.title}</h4>
-                  <p className="about__text">{f.text}</p>
+                  <p className="about__text">{f.text}{f.mode ? ` ${accounts ? f.mode.accounts : f.mode.none}` : ""}</p>
                 </article>
               ))}
             </div>

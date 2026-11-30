@@ -109,8 +109,8 @@ describe("agent tokens never leak", () => {
     const post = calls(f).find((c) => c[1]?.method === "POST")!;
     expect(post[0]).toBe("/api/account/tokens");
     expect(JSON.parse(post[1]!.body as string)).toEqual({ label: "claude-code", scope: "write", projectId: null, expiresInDays: 30 });
-    expect((host.querySelector(".tok__secret textarea") as HTMLTextAreaElement).value).toBe(SECRET);
-    expect(host.textContent).toMatch(/shown once/);
+    expect((host.querySelector(".secret__val") as HTMLInputElement).value).toBe(SECRET);
+    expect(host.textContent).toMatch(/Shown once/);
     for (const s of store.mock.calls) expect(String(s[1])).not.toContain(SECRET);
     expect(JSON.stringify(localStorage)).not.toContain("VERYSECRET"); expect(JSON.stringify(sessionStorage)).not.toContain("VERYSECRET");
     for (const l of logs) for (const c of l.mock.calls) expect(JSON.stringify(c)).not.toContain("VERYSECRET");
@@ -135,7 +135,7 @@ describe("agent tokens never leak", () => {
     vi.stubGlobal("fetch", f);
     await render(<TokensCard />);
     expect(host.querySelectorAll(".tok__row")).toHaveLength(2);
-    expect(host.querySelector(".tok__row")!.textContent).toMatch(/claude-code.*Read and write.*never used/);
+    expect(host.querySelector(".tok__row")!.textContent).toMatch(/claude-code.*read and write.*never used/);
     expect(host.querySelectorAll(".tok__row")[1]!.textContent).toMatch(/Revoked/);
   });
 });
@@ -149,12 +149,12 @@ describe("the Connect dialog", () => {
     const f = vi.fn((url: string, init?: RequestInit) => (init?.method === "POST" ? res(201, { token: SECRET, info: { id: "t", label: "claude-code", scope: "write", status: "active" } }) : url === "/api/config" ? res(200, cfg) : res(200, [])));
     vi.stubGlobal("fetch", f);
     await mount(true);
-    expect(host.textContent).toMatch(/Create a token for the agent/); expect(host.textContent).toContain("<your-token>"); // the placeholder until one exists
-    await click(byText("button", /Create token and show the setup/));
+    expect(host.textContent).toMatch(/Create a token/); expect(host.textContent).toContain("<your-token>"); // the placeholder until one exists
+    await click(byText("button", /^Create token$/));
     const post = calls(f).find((c) => c[1]?.method === "POST")!;
     expect(JSON.parse(post[1]!.body as string)).toEqual({ label: "claude-code", scope: "write", projectId: "p1", expiresInDays: 30 }); // restricted to the open project by default
     expect(host.querySelector(".codeblock__pre")!.textContent).toBe(`claude mcp add --transport http typst-collab https://collab.example/mcp --header "Authorization: Bearer ${SECRET}"`);
-    expect(host.textContent).toMatch(/shown once/);
+    expect(host.textContent).toMatch(/Shown once/);
     expect(JSON.stringify(localStorage)).not.toContain("ANOTHERSECRET"); expect(location.href).not.toContain("ANOTHERSECRET");
     // closing the dialog drops the secret from the page
     await mount(false);
@@ -174,7 +174,7 @@ describe("the Connect dialog", () => {
     await mount(true);
     expect(host.querySelector("#cd-label")).toBeNull();
     expect(host.querySelector(".codeblock__pre")!.textContent).toBe("claude mcp add --transport http typst-collab https://collab.example/mcp");
-    expect(host.textContent).toMatch(/There is no authentication/);
+    expect(host.textContent).toMatch(/No authentication here/);
     expect(host.textContent).not.toMatch(/token/i);
   });
 });
@@ -182,12 +182,12 @@ describe("the Connect dialog", () => {
 describe("admin: projects", () => {
   const row = (i: number) => ({ id: `p${i}`, name: `Project ${i}`, ownerId: "u1", ownerName: "Quinn", createdAt: 1, updatedAt: Date.now(), fileCount: 3, assetBytes: 1000 * i, textBytes: 10, versionBytes: 0, totalBytes: 1010 * i, memberCount: 2, linkCount: 1 });
   it("lists owner, size, files and people, pages with Next, and searches with a debounce", async () => {
-    const f = vi.fn((url: string) => res(200, { projects: Array.from({ length: 25 }, (_, i) => row(i + 1)), total: 60 }));
+    const f = vi.fn((url: string) => (url.startsWith("/api/admin/users") ? res(200, []) : res(200, { projects: Array.from({ length: 25 }, (_, i) => row(i + 1)), total: 60 })));
     vi.stubGlobal("fetch", f);
     await render(<ProjectsPanel />);
     expect(host.querySelectorAll("tbody tr")).toHaveLength(25);
     expect(host.textContent).toMatch(/Showing 1 to 25 of 60/); expect(host.textContent).toMatch(/Page 1 of 3/);
-    expect(calls(f)[0]![0]).toMatch(/\/api\/admin\/projects\?.*sort=updated.*limit=25/);
+    expect(calls(f).find((c) => c[0].startsWith("/api/admin/projects"))![0]).toMatch(/\/api\/admin\/projects\?.*sort=updated.*limit=25/);
     await click(byText("button", /Next/));
     expect(calls(f).at(-1)![0]).toMatch(/offset=25/); expect(host.textContent).toMatch(/Showing 26 to 50 of 60/);
     setValue(host.querySelector("input[type=search]") as HTMLInputElement, "thesis");

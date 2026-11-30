@@ -1,3 +1,4 @@
+import { canEditNow } from "~/features/auth/access";
 import { useEffect } from "react";
 import { useUi } from "~/lib/uiStore";
 import { toast } from "~/lib/toasts";
@@ -35,7 +36,7 @@ export function useWorkspaceShortcuts() {
             case "ws.save": {
               e.preventDefault();
               const view = editorBridge.view;
-              if (ui0.formatOnSave && view && useLsp.getState().status === "ready") { formatDocument(view); toast.success("Formatted", "Changes are saved as you type."); }
+              if (ui0.formatOnSave && view && canEditNow() && useLsp.getState().status === "ready") { formatDocument(view); toast.success("Formatted", "Changes are saved as you type."); }
               else toast.info("Saved", "Changes are saved automatically as you type.");
               return true;
             }

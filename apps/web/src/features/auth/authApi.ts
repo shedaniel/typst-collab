@@ -1,12 +1,13 @@
 import type {
-  AdminSettingsInfo, AdminTokenInfo, ApiTokenInfo, TokenScope, AccountUsage, AdminProjectRow, AuditEntryInfo, ProjectUsageInfo, AdminSettings, AdminUser, AuthSessionInfo, InviteInfo, InviteLookup, MemberRole, ProjectAccess, ProjectMembers, ProjectSummary,
+  AdminSettingsInfo, AdminTokenInfo, ApiTokenInfo, TokenScope, AccountUsage, AdminProjectRow, AuditEntryInfo, ProjectUsageInfo, AdminSettings, AdminUser, AuthSessionInfo, InviteInfo, InviteLookup, LinkRole, MemberRole, ProjectAccess, ProjectMembers, ProjectSummary,
   ShareLinkInfo, ShareResolveInfo, SharePreset, UserLookupResult,
 } from "@typst-collab/shared";
 import { apiJson, apiSend } from "~/lib/api";
 import { publicRequest } from "~/lib/auth";
+import type { TransferBody } from "./ownership-transfer";
 
 /** What the Share dialog sends to create a link. `expires` is always explicit: leaving it out means seven days on the server. */
-export interface NewShareLink { role: MemberRole; label?: string; requireAccount: boolean; allowClone: boolean; expires: SharePreset; maxUses?: number | null }
+export interface NewShareLink { role: LinkRole; label?: string; requireAccount: boolean; allowClone: boolean; expires: SharePreset; maxUses?: number | null }
 export type ShareLinkPatch = Partial<Pick<ShareLinkInfo, "label" | "role" | "requireAccount" | "allowClone" | "maxUses">> & { expires?: SharePreset; revoked?: true };
 export interface NewInvite { kind?: "user" | "admin"; projectId?: string; projectRole?: MemberRole; note?: string; expires: Exclude<SharePreset, "never"> }
 
@@ -29,7 +30,7 @@ export const authApi = {
 /** The public entry points of share links and invites. They never feed the central 401/403 handler. */
 export const publicApi = {
   resolveShare: (token: string) => publicRequest<ShareResolveInfo>("POST", "/api/shares/resolve", { token }),
-  joinShare: (token: string, displayName?: string) => publicRequest<{ ok: true; kind: "user" | "guest"; projectId: string; role: MemberRole; name?: string }>("POST", `/api/shares/${encodeURIComponent(token)}/join`, displayName ? { displayName } : {}),
+  joinShare: (token: string, displayName?: string) => publicRequest<{ ok: true; kind: "user" | "guest"; projectId: string; role: LinkRole; name?: string }>("POST", `/api/shares/${encodeURIComponent(token)}/join`, displayName ? { displayName } : {}),
   invite: (token: string) => publicRequest<InviteLookup>("GET", `/api/invites/${encodeURIComponent(token)}`),
 };
 
@@ -60,7 +61,7 @@ export const adminApi = {
     return apiJson<{ entries: AuditEntryInfo[]; nextBefore: number | null }>(`/api/admin/audit?${p}`);
   },
   recomputeUsage: (projectId?: string) => apiJson<{ ok: true; projectId?: string; scheduled?: number }>("/api/admin/usage/recompute", apiSend("POST", projectId ? { projectId } : {})),
-  transferProject: (projectId: string, userId: string, keepAccess: boolean | MemberRole = false) => apiJson<unknown>(`/api/projects/${projectId}/transfer`, apiSend("POST", { userId, keepAccess })),
+  transferProject: (projectId: string, body: TransferBody) => apiJson<unknown>(`/api/projects/${projectId}/transfer`, apiSend("POST", body)),
   users: () => apiJson<AdminUser[]>("/api/admin/users"),
   createUser: (body: { username: string; displayName?: string; role?: "user" | "admin"; password?: string }) => apiJson<{ user: AdminUser; temporaryPassword?: string }>("/api/admin/users", apiSend("POST", body)),
   updateUser: (id: string, patch: { disabled?: boolean; role?: "user" | "admin"; displayName?: string; storageQuotaMb?: number | null; maxProjects?: number | null }) => apiJson<AdminUser>(`/api/admin/users/${id}`, apiSend("PATCH", patch)),

@@ -1,5 +1,4 @@
 import { NavLink, Link } from "react-router-dom";
-import { ArrowLeft } from "lucide-react";
 import { Wordmark } from "~/app/Logo";
 import { isAdmin } from "~/lib/auth";
 
@@ -23,7 +22,7 @@ export function AppBar({ area }: { area: "account" | "admin" }) {
           : <span key={s.id} aria-disabled="true" title="Coming soon">{s.label}<em className="acct__soon">soon</em></span>)}
         {area === "account" && isAdmin() && <NavLink to="/admin/users">Administration</NavLink>}
       </nav>
-      <Link to="/" className="btn btn--sm" style={{ marginLeft: "auto" }}><ArrowLeft size={13} /> Projects</Link>
+      <Link to="/" className="acct__back">Projects</Link>
     </header>
   );
 }

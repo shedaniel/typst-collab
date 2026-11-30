@@ -42,10 +42,10 @@ function computeChanges(version: Version, now: Record<string, string>): FileChan
   return out.sort((a, b) => a.path.localeCompare(b.path));
 }
 
-interface Props { session: CollabSession; projectId: string; version: VersionSummary; onBack(): void; onRestore(): void }
+interface Props { session: CollabSession; projectId: string; version: VersionSummary; onBack(): void; onRestore(): void; canRestore?: boolean }
 
 /** Left = the saved version, right = the project as it is now. Collapsed unchanged regions keep it readable. */
-export default function VersionCompare({ session, projectId, version, onBack, onRestore }: Props) {
+export default function VersionCompare({ session, projectId, version, onBack, onRestore, canRestore = true }: Props) {
   const full = useAsync(() => api.version(projectId, version.id), [projectId, version.id]);
   const [picked, setPicked] = useState<string | null>(null);
   const [view, setView] = useState<"text" | "pages">("text");
@@ -74,7 +74,7 @@ export default function VersionCompare({ session, projectId, version, onBack, on
           <Tip label="Text" desc="Line-by-line changes of the source files"><button type="button" aria-pressed={view === "text"} onClick={() => setView("text")}>Text</button></Tip>
           <Tip label="Pages" desc="Compile both and compare the rendered pages"><button type="button" aria-pressed={view === "pages"} onClick={() => setView("pages")}>Pages</button></Tip>
         </div>
-        <button type="button" className="btn btn--sm btn--primary" onClick={onRestore}><RotateCcw size={14} /> Restore this version</button>
+        {canRestore && <button type="button" className="btn btn--sm btn--primary" onClick={onRestore}><RotateCcw size={14} /> Restore this version</button>}
       </div>
 
       {full.loading && <div className="vlist__loading"><span className="spinner" /> Comparing</div>}

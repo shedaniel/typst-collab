@@ -19,7 +19,7 @@ test.describe("accounts: admin creates users, sign-in, sessions", () => {
     await dlg.getByLabel("Display name").fill("Temp Person");
     await dlg.getByRole("button", { name: /Create user/ }).click();
     const secret = page.getByRole("dialog", { name: "Temporary password" });
-    const temp = (await secret.getByLabel("Temporary password").textContent())!.trim();
+    const temp = (await secret.getByRole("textbox", { name: "Temporary password" }).inputValue()).trim();
     expect(temp.length).toBeGreaterThanOrEqual(10);
     await secret.getByRole("button", { name: "Done" }).click();
     await expect(page.getByRole("row", { name: new RegExp(username) })).toBeVisible();

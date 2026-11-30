@@ -184,7 +184,7 @@ claude mcp add --transport http typst-collab https://typst.example.com/mcp --hea
 }
 ```
 
-The JSON above is for Cursor (`~/.cursor/mcp.json`); [`docs/MCP.md`](docs/MCP.md) has the Claude Desktop form (through `mcp-remote`) and details on scopes, project-restricted tokens and errors. **`AUTH_MODE=none`:** the endpoint is open, use the same commands without the header (the agent's name comes from `X-Collab-Name` or the client name).
+The JSON above is for Cursor (`~/.cursor/mcp.json`). The Connect dialog and [`docs/MCP.md`](docs/MCP.md) also have Claude Desktop (through `mcp-remote`), **Codex** (`bearer_token_env_var` in `~/.codex/config.toml`), **Antigravity** (`serverUrl` in `mcp_config.json`), Gemini CLI and VS Code, plus details on scopes, project-restricted tokens and errors. **`AUTH_MODE=none`:** the endpoint is open, use the same commands without the header (the agent's name comes from `X-Collab-Name` or the client name).
 
 ## Administration
 

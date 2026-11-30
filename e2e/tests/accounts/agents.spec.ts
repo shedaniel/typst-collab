@@ -15,9 +15,9 @@ test.describe("agent tokens and MCP", () => {
     const acct = await ctx.newPage();
     await acct.goto("/account");
     await acct.getByRole("button", { name: "New token" }).click();
-    const dlg = acct.getByRole("dialog", { name: "New agent token" });
+    const dlg = acct.getByRole("dialog", { name: "New token" });
     await dlg.getByLabel(/^Name/).fill("e2e-agent");
-    await dlg.getByLabel("Which projects").selectOption({ label: `Only “${p.name}”` });
+    await dlg.getByLabel("Projects", { exact: true }).selectOption({ label: `Only “${p.name}”` });
     await dlg.getByRole("button", { name: /Create token/ }).click();
     const token = await acct.getByRole("textbox", { name: "Token" }).inputValue();
     expect(token).toMatch(/^tcp_[A-Za-z0-9_-]{43}$/);

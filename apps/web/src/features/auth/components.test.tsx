@@ -198,9 +198,9 @@ describe("the share dialog", () => {
     expect(host.textContent).toMatch(/Never expires/);
     expect(host.textContent).toMatch(/2 uses · 1 here now/);
     expect(host.textContent).toMatch(/shown only when you create it/);
-    expect(host.querySelector(".share__url")).toBeNull();
+    expect(host.querySelector(".share__created")).toBeNull();
   });
-  it("creates a link with an explicit expiry, shows its address once, and does not keep it after Got it", async () => {
+  it("creates a link with an explicit expiry, shows its address once, and does not keep it after Done", async () => {
     const created = { link: { ...links[0], id: "l2", label: "Handout", role: "viewer", expiresAt: null }, token: "SECRETTOKEN", url: "http://localhost/s/SECRETTOKEN" };
     const f = vi.fn((url: string, init?: RequestInit) => (url.endsWith("/members") ? res(200, members) : init?.method === "POST" ? res(201, created) : res(200, links)));
     await mount(f);
@@ -212,9 +212,9 @@ describe("the share dialog", () => {
     const post = calls(f).find((c) => c[1]?.method === "POST")!;
     expect(post[0]).toBe("/api/projects/p1/shares");
     expect(JSON.parse(post[1]!.body as string)).toEqual({ role: "viewer", expires: "never", label: "Handout", requireAccount: false, allowClone: false });
-    expect((host.querySelector(".share__url") as HTMLTextAreaElement).value).toBe("http://localhost/s/SECRETTOKEN");
-    await click(byText("button", /Got it/));
-    expect(host.querySelector(".share__url")).toBeNull();
+    expect((host.querySelector(".share__created .secret__val") as HTMLInputElement).value).toBe("http://localhost/s/SECRETTOKEN");
+    await click(byText(".share__created button", /^Done$/));
+    expect(host.querySelector(".share__created")).toBeNull();
     expect(host.innerHTML).not.toContain("SECRETTOKEN");
   });
   it("an editor link for anonymous guests is not offered once the administrator switched it off, until sign-in is required", async () => {

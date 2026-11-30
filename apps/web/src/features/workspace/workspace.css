@@ -90,3 +90,6 @@ label.setrow:hover { background: var(--surface-2); }
 .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .banner__act { margin-left: auto; flex: none; }
+.banner--admin { background: var(--accent-soft, var(--surface-2)); color: var(--ink-2); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.banner--admin strong { color: var(--ink); font-weight: 600; }
+.banner__acts { margin-left: auto; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

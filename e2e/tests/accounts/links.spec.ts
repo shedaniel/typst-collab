@@ -17,7 +17,7 @@ test.describe("share links and guests", () => {
     await dlg.getByRole("button", { name: "Create link" }).click();
     const url = await dlg.getByRole("textbox", { name: "Share link" }).inputValue();
     expect(url).toMatch(/\/s\/[A-Za-z0-9_-]{20,}/);
-    await dlg.getByRole("button", { name: "Got it" }).click();
+    await dlg.locator(".share__created").getByRole("button", { name: "Done" }).click();
     await expect(dlg.getByRole("list", { name: "Share links" })).toContainText("reviewers");
     await a.keyboard.press("Escape");
 

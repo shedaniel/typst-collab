@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Navigate, useParams } from "react-router-dom";
-import { Ban, Check, Copy, HardDrive, KeyRound, MonitorSmartphone, RefreshCw, MoreHorizontal, ShieldCheck, ShieldOff, Trash2, UserPlus } from "lucide-react";
+import { Ban, HardDrive, KeyRound, MonitorSmartphone, MoreHorizontal, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
 import type { AdminUser } from "@typst-collab/shared";
 import { NotFound } from "~/app/NotFound";
 import { Avatar } from "~/ui/Avatar";
@@ -21,22 +21,18 @@ import { ProjectsPanel } from "./AdminProjects";
 import { UserSessionsDialog } from "./UserSessionsDialog";
 import { QuotaDialog } from "./QuotaDialog";
 import { UsageMeter } from "./UsageMeter";
+import { SecretLine } from "./TokenParts";
 import "./auth.css";
 
 /** A one-time secret. It lives in this component's state only: never a store, a toast, a log or a URL. */
 function TempPasswordDialog({ secret, onClose }: { secret: { username: string; password: string; why: string } | null; onClose(): void }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => { if (!secret) setCopied(false); }, [secret]);
   return (
-    <Dialog open={!!secret} onClose={onClose} title="Temporary password" description={secret ? `For ${secret.username}. ${secret.why}` : undefined} width={460}
-      footer={<><button type="button" className="btn" onClick={onClose}>Done</button></>}>
+    <Dialog open={!!secret} onClose={onClose} title="Temporary password" description={secret ? `For ${secret.username}. ${secret.why}` : undefined} width={440}
+      footer={<button type="button" className="btn btn--primary" onClick={onClose}>Done</button>}>
       {secret && (
-        <div className="temp">
-          <div className="temp__box">
-            <code aria-label="Temporary password">{secret.password}</code>
-            <button type="button" className="btn btn--sm" onClick={() => { void navigator.clipboard?.writeText(secret.password).then(() => setCopied(true)); }}>{copied ? <Check size={13} /> : <Copy size={13} />}{copied ? "Copied" : "Copy"}</button>
-          </div>
-          <p className="acct__note">This is shown once and cannot be retrieved later. Give it to {secret.username} over a channel you trust; they must choose their own password when they sign in.</p>
+        <div className="secret">
+          <SecretLine value={secret.password} label="Temporary password" />
+          <p className="acct__note">Shown once. They choose their own password when they sign in.</p>
         </div>
       )}
     </Dialog>
@@ -59,8 +55,8 @@ function CreateDialog({ open, onClose, onCreated }: { open: boolean; onClose(): 
     setBusy(false);
   };
   return (
-    <Dialog open={open} onClose={onClose} title="New user" description="They sign in with these details and choose their own password the first time." width={460}
-      footer={<><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="submit" form="create-user" className="btn btn--primary" disabled={busy || !username}><UserPlus size={14} />{busy ? "Creating…" : "Create user"}</button></>}>
+    <Dialog open={open} onClose={onClose} title="New user" description="They choose their own password the first time they sign in." width={460}
+      footer={<><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="submit" form="create-user" className="btn btn--primary" disabled={busy || !username}>{busy ? "Creating…" : "Create user"}</button></>}>
       <form id="create-user" className="acct__form" style={{ maxWidth: "none" }} onSubmit={(e) => void submit(e)} noValidate>
         <div className="field"><label className="field__label" htmlFor="nu-user">Username</label><input id="nu-user" className="input" value={username} onChange={(e) => setUsername(e.target.value)} autoCapitalize="off" spellCheck={false} autoComplete="off" /></div>
         <div className="field"><label className="field__label" htmlFor="nu-name">Display name <span style={{ fontWeight: 400, color: "var(--ink-3)" }}>(optional)</span></label><input id="nu-name" className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" /></div>
@@ -89,7 +85,7 @@ function DeleteDialog({ user, users, onClose, onDone }: { user: AdminUser | null
   return (
     <Dialog open={!!user} onClose={onClose} title={`Delete ${user?.username ?? ""}?`} width={460}
       description={needs ? `They own ${user!.projectCount} project${user!.projectCount === 1 ? "" : "s"}. Choose who takes them over.` : "Their account and sessions are removed. This cannot be undone."}
-      footer={<><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="button" className="btn btn--danger" onClick={() => void go()} disabled={busy || (needs && !to)}><Trash2 size={14} />{busy ? "Deleting…" : "Delete user"}</button></>}>
+      footer={<><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="button" className="btn btn--danger" onClick={() => void go()} disabled={busy || (needs && !to)}>{busy ? "Deleting…" : "Delete user"}</button></>}>
       {needs && (
         <div className="field"><label className="field__label" htmlFor="del-to">Transfer projects to</label>
           <select id="del-to" className="input" value={to} onChange={(e) => setTo(e.target.value)}><option value="">Choose a user…</option>{targets.map((u) => <option key={u.id} value={u.id}>{u.displayName} (@{u.username})</option>)}</select></div>
@@ -156,13 +152,13 @@ function UsersPanel() {
   };
 
   return (
-    <div className="acct__col" style={{ maxWidth: 1000 }}>
+    <div className="acct__col acct__col--wide">
       <h1 className="acct__h">Users</h1>
       <div className="adm__tools">
         <input ref={searchRef} className="input adm__search" type="search" placeholder="Search users" aria-label="Search users" value={q} onChange={(e) => setQ(e.target.value)} />
         <span className="acct__note tnum">{users ? `${shown.length} of ${users.length}` : ""}</span>
-        <button type="button" className="btn" style={{ marginLeft: "auto" }} onClick={() => void recount()} disabled={recounting} title="Recount every project’s storage (it also runs hourly)"><RefreshCw size={14} />Recount storage</button>
-        <button type="button" className="btn btn--primary" onClick={() => setCreating(true)}><UserPlus size={14} />New user</button>
+        <button type="button" className="tbtn tbtn--quiet" style={{ marginLeft: "auto" }} onClick={() => void recount()} disabled={recounting} title="Recount every project’s storage (it also runs hourly)">Recount storage</button>
+        <button type="button" className="btn btn--primary" onClick={() => setCreating(true)}>New user</button>
       </div>
       {error && <p className="field__error" role="alert">{error}</p>}
       <div className="adm__wrap">
@@ -175,7 +171,7 @@ function UsersPanel() {
               <tr key={u.id} className={u.disabled ? "is-off" : ""}>
                 <td><div className="adm__user"><Avatar identity={{ name: u.displayName, icon: u.icon, color: u.color }} size={28} live /><div style={{ minWidth: 0 }}><b>{u.displayName}{u.id === me?.id && " (you)"}</b><small>@{u.username}</small></div></div></td>
                 <td><InstanceRoleChip role={u.role} /></td>
-                <td>{u.disabled ? <InstanceRoleChip role={u.role} disabled /> : u.mustChangePassword ? <span className="rolechip rolechip--commenter">Must change password</span> : <span className="rolechip rolechip--editor">Active</span>}</td>
+                <td>{u.disabled ? <InstanceRoleChip role={u.role} disabled /> : u.mustChangePassword ? <span className="acct__note">Must change password</span> : null}</td>
                 <td style={{ minWidth: 150 }}>{u.role === "admin" ? <span className="acct__note tnum">{formatBytes(u.usedBytes)}, not limited</span> : <UsageMeter used={u.usedBytes} limit={u.effectiveStorageBytes} label={`Storage of ${u.username}`} compact />}</td>
                 <td className="adm__num">{u.projectCount}{u.effectiveMaxProjects ? ` / ${u.effectiveMaxProjects}` : ""}</td>
                 <td>{u.lastLoginAt ? relativeTime(u.lastLoginAt) : "Never"}</td>
@@ -192,7 +188,7 @@ function UsersPanel() {
       <DeleteDialog user={deleting} users={users ?? []} onClose={() => setDeleting(null)} onDone={() => { setDeleting(null); load(); }} />
       <Dialog open={!!resetting} onClose={() => setResetting(null)} title={`Reset ${resetting?.username ?? ""}’s password?`} width={440}
         description="A temporary password is generated and shown once. They are signed out everywhere and must choose a new password at their next sign-in."
-        footer={<><button type="button" className="btn" onClick={() => setResetting(null)}>Cancel</button><button type="button" className="btn btn--primary" onClick={() => void doReset()}><KeyRound size={14} />Reset password</button></>}><span /></Dialog>
+        footer={<><button type="button" className="btn" onClick={() => setResetting(null)}>Cancel</button><button type="button" className="btn btn--primary" onClick={() => void doReset()}>Reset password</button></>}><span /></Dialog>
     </div>
   );
 }

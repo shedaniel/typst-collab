@@ -24,7 +24,7 @@ export function AdminTokensPanel() {
     try { await adminApi.revokeToken(t.id); toast.success("Token revoked"); load(); } catch (e) { toast.error("Couldn’t revoke the token", errorMessage(e)); }
   };
   return (
-    <div className="acct__col" style={{ maxWidth: 1100 }}>
+    <div className="acct__col acct__col--wide">
       <h1 className="acct__h">Agent tokens</h1>
       <div className="adm__tools">
         <input className="input adm__search" type="search" placeholder="Owner (username or id)" aria-label="Owner" value={who} onChange={(e) => setWho(e.target.value)} />
@@ -45,7 +45,7 @@ export function AdminTokensPanel() {
                 <td>{t.projectName ?? (t.projectId ? <span className="acct__note">a deleted project</span> : <span className="acct__note">All projects</span>)}</td>
                 <td title={t.lastUsedAt ? absoluteTime(t.lastUsedAt) : undefined}>{t.lastUsedAt ? relativeTime(t.lastUsedAt) : "Never"}{showIp && t.lastUsedIp ? <small className="prj__id">{formatIp(t.lastUsedIp).text}</small> : null}</td>
                 <td>{t.status === "active" ? <span className="rolechip rolechip--editor">Active</span> : <span className={`rolechip rolechip--${t.status === "expired" ? "commenter" : "disabled"}`} title={tokenLine(t)}>{t.status === "expired" ? "Expired" : "Revoked"}</span>}</td>
-                <td style={{ textAlign: "right" }}>{t.status === "active" && <button type="button" className="btn btn--sm" onClick={() => void revoke(t)}>Revoke</button>}</td>
+                <td style={{ textAlign: "right" }}>{t.status === "active" && <button type="button" className="tbtn tbtn--danger" onClick={() => void revoke(t)}>Revoke</button>}</td>
               </tr>
             ))}
           </tbody>

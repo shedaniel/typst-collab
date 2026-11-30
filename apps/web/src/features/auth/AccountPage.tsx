@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Navigate, useLocation } from "react-router-dom";
-import { KeyRound, LogOut, MonitorSmartphone, Bot } from "lucide-react";
 import type { AuthSessionInfo } from "@typst-collab/shared";
 import { toast } from "~/lib/toasts";
 import { errorMessage } from "~/lib/api";
@@ -41,7 +40,7 @@ function PasswordCard() {
         <PasswordField id="acct-new" label="New password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" hint={<StrengthMeter password={pw} username={user?.username} />} />
         <PasswordField id="acct-again" label="Confirm new password" value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" error={touched && again && again !== pw ? "The two passwords do not match." : null} />
         {err && <p className="field__error" role="alert">{err}</p>}
-        <div><button type="submit" className="btn" disabled={busy}><KeyRound size={14} />{busy ? "Saving…" : "Change password"}</button></div>
+        <div><button type="submit" className="btn" disabled={busy}>{busy ? "Saving…" : "Change password"}</button></div>
       </form>
     </section>
   );
@@ -59,21 +58,21 @@ function SessionsCard() {
   const showIp = ipsVisible();
   return (
     <section className="acct__card" aria-labelledby="acct-sess">
-      <h2 id="acct-sess">Active sessions</h2>
+      <h2 id="acct-sess">Sessions</h2>
       {error && <p className="field__error" role="alert">{error}</p>}
       {!list && !error && <p className="acct__note">Loading…</p>}
-      <ul className="sess" style={{ listStyle: "none", margin: 0, padding: 0 }}>
+      <ul className="tok sess">
         {list?.map((s) => (
-          <li key={s.id} className="sess__row">
-            <div className="sess__main">
-              <b title={s.userAgent ?? undefined}><MonitorSmartphone size={13} style={{ verticalAlign: "-2px", marginRight: 6 }} aria-hidden="true" />{describeUserAgent(s.userAgent)}{s.current && <span className="rolechip rolechip--owner" style={{ marginLeft: 8 }}>This device</span>}</b>
+          <li key={s.id} className="tok__row sess__row">
+            <div className="tok__main sess__main">
+              <b title={s.userAgent ?? undefined}>{describeUserAgent(s.userAgent)}{s.current && <span className="sess__here"> · this device</span>}</b>
               <small>{showIp && s.ip ? `${formatIp(s.ip).text} · ` : ""}active {relativeTime(s.lastSeenAt)}, signed in {relativeTime(s.createdAt)}</small>
             </div>
-            <button type="button" className="btn btn--sm" onClick={() => void revoke(s)}>{s.current ? "Sign out" : "Revoke"}</button>
+            <button type="button" className="tbtn tbtn--danger" onClick={() => void revoke(s)}>{s.current ? "Sign out" : "Revoke"}</button>
           </li>
         ))}
       </ul>
-      {list && list.length > 1 && <div><button type="button" className="btn btn--sm btn--danger" onClick={() => void logoutEverywhere()}><LogOut size={13} />Sign out everywhere</button></div>}
+      {list && list.length > 1 && <div><button type="button" className="tbtn tbtn--danger" onClick={() => void logoutEverywhere()}>Sign out everywhere</button></div>}
     </section>
   );
 }
@@ -94,19 +93,18 @@ export function AccountPage() {
           <h1 className="acct__h">Account</h1>
           <section className="acct__card" aria-labelledby="acct-profile">
             <h2 id="acct-profile">Profile</h2>
-            <div className="acct__who">
-              <div><small>Signed in as</small><b>@{u.username}</b></div>
-              <InstanceRoleChip role={u.role} />
-            </div>
+            <dl className="dl">
+              <div className="dl__row"><dt>Username</dt><dd>@{u.username}<InstanceRoleChip role={u.role} /></dd></div>
+            </dl>
             <ProfileEditor name={u.displayName} icon={u.icon} color={u.color} />
-            <p className="acct__note">Your name, avatar and colour are shown to everyone in the projects you open, and on the text you write. Changes apply at once, in every open project.</p>
+            <p className="acct__note">Everyone in your projects sees your name, avatar and colour.</p>
           </section>
           <StorageCard />
           <PasswordCard />
           <SessionsCard />
           {canInvite && <InvitesPanel embedded />}
           <TokensCard />
-          <div><button type="button" className="btn" onClick={() => void logout()}><LogOut size={14} />Sign out</button></div>
+          <div className="acct__foot"><button type="button" className="tbtn tbtn--quiet" onClick={() => void logout()}>Sign out</button></div>
         </div>
       </main>
     </div>

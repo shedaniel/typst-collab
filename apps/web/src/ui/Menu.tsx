@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Popover, type Placement } from "./Popover";
 import { formatShortcut } from "~/lib/platform";
+import { useCan } from "~/features/auth/access";
+import { gateMenu } from "~/features/auth/menuGate";
 
 export type MenuItem =
   | { separator: true }
@@ -14,6 +16,9 @@ export type MenuItem =
       disabled?: boolean;
       checked?: boolean;
       hint?: string;
+      /** Role gate (see `features/auth/menuGate`): hidden, or disabled with a hint when `visible`, for people without the right. */
+      needs?: "edit" | "comment" | "manage";
+      visible?: boolean;
       onSelect(): void;
     };
 
@@ -84,7 +89,9 @@ interface MenuProps {
   label?: string;
 }
 
-export function Menu({ items, anchor, open, onClose, placement = "bottom-start", label }: MenuProps) {
+export function Menu({ items: all, anchor, open, onClose, placement = "bottom-start", label }: MenuProps) {
+  const can = useCan();
+  const items = gateMenu(all, can);
   return (
     <Popover open={open} onClose={onClose} anchor={anchor} placement={placement} role="presentation" label={label} className="popover--menu">
       <MenuList items={items} onClose={onClose} />
@@ -93,7 +100,9 @@ export function Menu({ items, anchor, open, onClose, placement = "bottom-start",
 }
 
 /** Context menu at an arbitrary viewport point. */
-export function ContextMenu({ items, point, onClose }: { items: MenuItem[]; point: { x: number; y: number } | null; onClose(): void }) {
+export function ContextMenu({ items: all, point, onClose }: { items: MenuItem[]; point: { x: number; y: number } | null; onClose(): void }) {
+  const can = useCan();
+  const items = gateMenu(all, can);
   return (
     <Popover open={!!point} point={point ?? undefined} onClose={onClose} role="presentation" className="popover--menu">
       <MenuList items={items} onClose={onClose} />

@@ -43,6 +43,51 @@ Claude Desktop (`claude_desktop_config.json`, then restart it). Desktop talks to
 }
 ```
 
+Codex (`~/.codex/config.toml`; the token is read from the environment, so it never sits in the file):
+
+```toml
+# in the shell that starts Codex: export TYPST_COLLAB_TOKEN=tcp_XXXXXXXX
+[mcp_servers.typst-collab]
+url = "https://typst.example.com/mcp"
+bearer_token_env_var = "TYPST_COLLAB_TOKEN"
+```
+
+Antigravity (`~/.gemini/config/mcp_config.json`, or `.agents/mcp_config.json` in a workspace; in the IDE: Manage MCP Servers, then View raw config):
+
+```json
+{
+  "mcpServers": {
+    "typst-collab": {
+      "serverUrl": "https://typst.example.com/mcp",
+      "headers": { "Authorization": "Bearer tcp_XXXXXXXX" }
+    }
+  }
+}
+```
+
+Gemini CLI (add `--scope user` to have it everywhere):
+
+```bash
+gemini mcp add --transport http --header "Authorization: Bearer tcp_XXXXXXXX" typst-collab https://typst.example.com/mcp
+```
+
+VS Code (`.vscode/mcp.json`; it asks for the token once and keeps it out of the file):
+
+```json
+{
+  "inputs": [{ "type": "promptString", "id": "typst-collab-token", "description": "Typst Collab token", "password": true }],
+  "servers": {
+    "typst-collab": {
+      "type": "http",
+      "url": "https://typst.example.com/mcp",
+      "headers": { "Authorization": "Bearer ${input:typst-collab-token}" }
+    }
+  }
+}
+```
+
+*Checked against the vendors' documentation in November 2026* (the list lives in `apps/web/src/features/auth/tokens.ts`): Codex documents `bearer_token_env_var` in the config file, not as a `codex mcp add` flag; Antigravity's docs disagree on whether `url` also works, so `serverUrl` is used; Gemini CLI's docs say Antigravity CLI replaced it for some plans from June 2026; VS Code's docs call `.vscode/mcp.json` the older editor-managed format (not tried here).
+
 For a plain `http://` URL add `"--allow-http"` to `args`. Any other client: endpoint `<URL>/mcp`, transport *Streamable HTTP*, header `Authorization: Bearer tcp_...`.
 
 Replace `https://typst.example.com` with your `PUBLIC_URL` (or `http://HOST:3000` for a local install). The in-app dialog fills the right URL and a fresh token.

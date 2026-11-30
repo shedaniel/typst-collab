@@ -2,8 +2,8 @@
 .meter { display: grid; gap: 6px; }
 .meter__row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 13px; }
 .meter__pct { color: var(--ink-3); font-size: 12px; }
-.meter__bar { height: 8px; border-radius: 4px; background: var(--surface-3); overflow: hidden; }
-.meter__bar i { display: block; height: 100%; border-radius: 4px; background: var(--accent); transition: width var(--t-slow, 300ms) var(--ease); }
+.meter__bar { height: 4px; border-radius: 2px; background: var(--surface-3); overflow: hidden; }
+.meter__bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); transition: width var(--t-slow, 300ms) var(--ease); }
 .meter--warn .meter__bar i { background: var(--warn); }
 .meter--high .meter__bar i { background: color-mix(in oklch, var(--warn) 55%, var(--error)); }
 .meter--full .meter__bar i, .meter--over .meter__bar i { background: var(--error); }
@@ -35,3 +35,11 @@
 .stor__files li:first-child { border-top: 0; }
 .stor__path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 12px; }
 .stor__versions .linkish { border: 0; background: none; padding: 0; color: var(--accent-strong); text-decoration: underline; font: inherit; cursor: pointer; }
+
+/* one line: "412 MB of 1 GB  ━━━━────  41 %" */
+.meter--inline { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.meter--inline .meter__row { order: 0; gap: 14px; flex: none; }
+.meter--inline .meter__bar { order: 1; flex: 1; min-width: 120px; }
+.meter--inline .meter__hint { order: 2; flex-basis: 100%; }
+.stor__files { border: 0; border-top: 1px solid var(--line-soft); border-radius: 0; background: none; }
+.stor__files li { padding: 9px 0; }

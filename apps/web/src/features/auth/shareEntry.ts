@@ -1,4 +1,4 @@
-import type { MemberRole } from "@typst-collab/shared";
+import type { LinkRole } from "@typst-collab/shared";
 import { ApiError } from "~/lib/api";
 
 export type EntryProblem = "not_found" | "revoked" | "expired" | "exhausted" | "setup" | "rate" | "network" | "other";
@@ -22,7 +22,7 @@ export function describeEntryError(e: unknown): { kind: EntryProblem; title: str
 }
 
 /** What a visitor with this role gets, in a few words. */
-export const ROLE_PROMISE: Record<MemberRole, string> = {
+export const ROLE_PROMISE: Record<LinkRole, string> = {
   viewer: "You can read this project and download it.",
   commenter: "You can read this project and leave comments and suggestions.",
   editor: "You can edit this project together with everyone else.",

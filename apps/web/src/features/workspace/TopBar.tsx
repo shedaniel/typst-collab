@@ -18,7 +18,7 @@ import { useCollaborators } from "~/features/collab/hooks";
 import { PresenceStack } from "~/features/presence/PresenceStack";
 import { useWorkspace } from "./store";
 import { ConnectionPill } from "./ConnectionPill";
-import { ReadOnlyChip } from "~/features/auth/WorkspaceAccess";
+import { ProjectAdminChip, ReadOnlyChip } from "~/features/auth/WorkspaceAccess";
 import { noteReadOnly, useAccess, useCan } from "~/features/auth/access";
 import { ExportMenu } from "~/features/export/ExportMenu";
 import { SettingsPopover } from "./SettingsPopover";
@@ -38,7 +38,7 @@ interface Props {
 
 export function TopBar({ project, session, narrow, pane, onPane, onProjectRenamed, sidebarOpen, onSidebar }: Props) {
   const people = useCollaborators(session);
-  const { setVersionsOpen, setConnectOpen } = useWorkspace();
+  const { setVersionsOpen, setConnectOpen, shareOpen, setShareOpen } = useWorkspace();
   const accounts = useAuth((s) => s.mode === "accounts");
   const guest = useAuth((s) => s.guest);
   const { canManage } = useCan();
@@ -53,7 +53,6 @@ export function TopBar({ project, session, narrow, pane, onPane, onProjectRename
   };
   const guestExport = useAuth((s) => s.config?.guestExport);
   const exportAllowed = !guest || guestExport !== false;
-  const [shareOpen, setShareOpen] = useState(false);
 
   return (
     <header className="topbar">
@@ -77,6 +76,7 @@ export function TopBar({ project, session, narrow, pane, onPane, onProjectRename
       <div className="topbar__right">
         <ReviewChip session={session} />
         <PresenceStack people={people} />
+        <ProjectAdminChip />
         <ReadOnlyChip />
         <GuestBadge />
         <ConnectionPill session={session} />

@@ -57,7 +57,7 @@ export function LoginPage() {
   };
 
   return (
-    <AuthShell title="Sign in" lead="Use your Typst Collab account to open your projects." footer={registration === "open" ? <>New here? <Link to={`/register?next=${encodeURIComponent(next)}`} className="authx__link">Create an account</Link></> : undefined}>
+    <AuthShell title="Sign in" lead="Sign in to open your projects." footer={registration === "open" ? <>New here? <Link to={`/register?next=${encodeURIComponent(next)}`} className="authx__link">Create an account</Link></> : undefined}>
       {params.get("reason") === "expired" && <div className="authx__note" role="status"><Info size={15} aria-hidden="true" /><span>Your session ended. Sign in to continue where you were.</span></div>}
       <form className="authx__form" onSubmit={(e) => void submit(e)} noValidate>
         <div className="field">
@@ -75,7 +75,7 @@ export function LoginPage() {
           <LogIn size={15} aria-hidden="true" />{busy ? "Signing in…" : "Sign in"}
         </button>
       </form>
-      <p className="authx__small">There is no self-service password reset. Ask an administrator for a temporary password.</p>
+      <p className="authx__small">Forgot your password? Ask an administrator for a temporary one.</p>
     </AuthShell>
   );
 }

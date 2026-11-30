@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react";
-import { Eye, MessageSquare, ShieldAlert } from "lucide-react";
+import { Eye, MessageSquare, ShieldAlert, UserCog } from "lucide-react";
 import type { CollabSession } from "~/features/collab/session";
 import { useConnection } from "~/features/collab/hooks";
 import { Tip } from "~/ui/Tooltip";
-import { endGuestSession, isAccounts } from "~/lib/auth";
+import { endGuestSession, isAccounts, useAuth } from "~/lib/auth";
 import { useStorageNotice } from "./storageNotice";
 import { authApi } from "./authApi";
 import { noteReadOnly, refreshAccess, useAccess, useCan } from "./access";
@@ -51,6 +51,15 @@ export function ReadOnlyChip() {
       <span className={`rochip${comment ? " rochip--comment" : ""}`} role="status">{comment ? <MessageSquare size={12} aria-hidden="true" /> : <Eye size={12} aria-hidden="true" />}{comment ? "Comment only" : "View only"}{viaAdmin ? "" : ""}</span>
     </Tip>
   );
+}
+
+/** A project admin (role `manager`) sees what they are in the header; the instance administrator has the banner instead. */
+export function ProjectAdminChip() {
+  const accounts = useAuth((s) => s.mode === "accounts" && !s.guest);
+  const role = useAccess((a) => a.role);
+  const viaAdmin = useAccess((a) => a.viaAdmin);
+  if (!accounts || role !== "manager" || viaAdmin) return null;
+  return <Tip label="Project admin" desc="Can manage sharing, but cannot delete or transfer the project." side="bottom"><span className="rolechip rolechip--manager" role="status"><UserCog size={11} aria-hidden="true" />Admin</span></Tip>;
 }
 
 /** Edit rights were taken away while the project was open: say what happened, and that nothing typed was discarded. */

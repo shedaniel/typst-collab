@@ -100,7 +100,7 @@ export function SettingsPanel() {
     finally { setSaving(null); }
   };
   return (
-    <div className="acct__col" style={{ maxWidth: 760 }}>
+    <div className="acct__col acct__col--wide">
       <h1 className="acct__h">Settings</h1>
       {error && <p className="field__error" role="alert">{error}</p>}
       {!s && !error && <p className="acct__note">Loading…</p>}

@@ -1,4 +1,5 @@
-import type { AuthConfigInfo, MemberRole, ShareLinkInfo, SharePreset } from "@typst-collab/shared";
+import type { AuthConfigInfo, LinkRole, MemberRole, ProjectRole, ShareLinkInfo, SharePreset } from "@typst-collab/shared";
+import { PROJECT_ROLE_LABEL } from "@typst-collab/shared";
 import type { NewShareLink } from "./authApi";
 
 /** Expiry presets of a share link, in the order the picker shows them. */
@@ -13,10 +14,21 @@ export const ROLE_OPTIONS: { id: MemberRole; label: string; hint: string }[] = [
   { id: "viewer", label: "Viewer", hint: "Reads and exports; cannot change anything." },
   { id: "commenter", label: "Commenter", hint: "Reads, comments and suggests; cannot edit the text." },
   { id: "editor", label: "Editor", hint: "Edits files together with everyone else." },
+  { id: "manager", label: "Admin", hint: "Can manage sharing, but cannot delete or transfer the project." },
 ];
-export const roleLabel = (r: MemberRole | "owner") => (r === "owner" ? "Owner" : ROLE_OPTIONS.find((o) => o.id === r)?.label ?? r);
+/** What a share link can grant: never the project Admin role. */
+export const LINK_ROLE_OPTIONS = ROLE_OPTIONS.filter((o): o is typeof o & { id: LinkRole } => o.id !== "manager");
+/** The People list says "Admin" for the project role `manager`; tooltips say "Project admin" so it is not mixed up with the site administrator. */
+export const roleLabel = (r: ProjectRole) => PROJECT_ROLE_LABEL[r] ?? r;
+export const PROJECT_ADMIN_TIP = "Project admin: can manage sharing, but cannot delete or transfer the project";
 
-export interface LinkForm { role: MemberRole; expires: SharePreset; label: string; requireAccount: boolean; allowClone: boolean; maxUses: string }
+/**
+ * Which roles the signed-in person may hand out to members. Owners, site administrators and project admins may grant every role
+ * (a project admin may add other project admins, never an owner); somebody who cannot manage members grants none.
+ */
+export function grantableRoles(canManageMembers: boolean): typeof ROLE_OPTIONS { return canManageMembers ? ROLE_OPTIONS : []; }
+
+export interface LinkForm { role: LinkRole; expires: SharePreset; label: string; requireAccount: boolean; allowClone: boolean; maxUses: string }
 export const emptyLinkForm = (): LinkForm => ({ role: "viewer", expires: DEFAULT_EXPIRY, label: "", requireAccount: false, allowClone: false, maxUses: "" });
 
 /** An editor link for anonymous guests is a risk the admin can switch off; an account-only editor link is always fine. */
@@ -83,4 +95,4 @@ export function linkAbilities(link: Pick<ShareLinkInfo, "role" | "requireAccount
 }
 
 /** Choose how a guest or member is called when we know nothing else. */
-export const guestRoleLine = (role: MemberRole) => (role === "editor" ? "You can edit this project." : role === "commenter" ? "You can read and comment." : "You can read this project.");
+export const guestRoleLine = (role: LinkRole) => (role === "editor" ? "You can edit this project." : role === "commenter" ? "You can read and comment." : "You can read this project.");
