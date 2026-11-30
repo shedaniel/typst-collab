@@ -21,8 +21,8 @@ let warm: Worker | null = null;
  */
 export function warmCompiler(): void {
   if (warm) return;
-  const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
-  if (conn?.saveData) return;
+  const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+  if (conn?.saveData || conn?.effectiveType === "slow-2g" || conn?.effectiveType === "2g") return; // on demand: the workspace shows the download's progress
   const w = createCompileWorker();
   warm = w;
   w.onmessage = (e: MessageEvent<FromWorker>) => { handleBootMessage(e.data); };

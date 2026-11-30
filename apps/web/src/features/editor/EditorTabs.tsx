@@ -1,3 +1,6 @@
+import { usePhone } from "~/lib/useMedia";
+import { useLongPress } from "~/lib/useLongPress";
+import { FileSearch } from "lucide-react";
 import { useRef, useState } from "react";
 import { X } from "lucide-react";
 import { basename, dirname } from "@typst-collab/shared";
@@ -19,6 +22,10 @@ export function EditorTabs({ mainFile }: { mainFile: string }) {
   const diagnostics = useDiagnostics();
   const [menu, setMenu] = useState<{ x: number; y: number; path: string } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const phone = usePhone();
+  const setQuickOpen = useWorkspace((s) => s.setQuickOpen);
+  const pressPath = useRef("");
+  const press = useLongPress((p) => { if (pressPath.current) setMenu({ x: p.x, y: p.y, path: pressPath.current }); });
   const sev = useMemo(() => {
     const m = new Map<string, "error" | "warning">();
     for (const d of diagnostics) if (d.file && m.get(d.file) !== "error") m.set(d.file, d.severity);
@@ -26,6 +33,7 @@ export function EditorTabs({ mainFile }: { mainFile: string }) {
   }, [diagnostics]);
 
   if (tabs.length === 0) return <div className="tabs tabs--empty" />;
+  const switcher = phone ? <button type="button" className="tabs__switch" aria-label="Switch file" onClick={() => setQuickOpen("files")}><FileSearch size={17} /></button> : null;
   const dupes = new Set(tabs.map(basename).filter((n, i, a) => a.indexOf(n) !== i));
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -36,6 +44,7 @@ export function EditorTabs({ mainFile }: { mainFile: string }) {
 
   return (
     <div className="tabs" role="tablist" aria-label="Open files" ref={listRef} onKeyDown={onKeyDown} onWheel={(e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && listRef.current) listRef.current.scrollLeft += e.deltaY; }}>
+      {switcher}
       {tabs.map((path) => {
         const isActive = path === active;
         const s = sev.get(path);
@@ -52,6 +61,7 @@ export function EditorTabs({ mainFile }: { mainFile: string }) {
             onDragEnd={() => { setDragging(null); setOver(null); }}
             onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); close(path); } }}
             onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, path }); }}
+            {...press} onPointerDown={(e) => { pressPath.current = path; press.onPointerDown(e); }}
             ref={(el) => { if (isActive && el) el.scrollIntoView({ block: "nearest", inline: "nearest" }); }}
           >
             <div

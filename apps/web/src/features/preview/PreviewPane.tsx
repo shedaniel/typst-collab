@@ -96,6 +96,15 @@ export function PreviewPane({ session, projectId }: { session: CollabSession; pr
     let saveTimer = 0;
     const saveSoon = () => { if (saveTimer) return; saveTimer = requestAnimationFrame(() => { saveTimer = 0; if (scroller.current?.isConnected) saveProject(); }); };
     scroller.current!.addEventListener("scroll", saveSoon, { passive: true });
+    // double-tap toggles fit-width and actual size (touch only; a mouse double-click selects text)
+    let lastTap = { t: 0, x: 0, y: 0 };
+    const onTap = (e: PointerEvent) => {
+      if (e.pointerType === "mouse") return;
+      const now = e.timeStamp;
+      if (now - lastTap.t < 320 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30) { lastTap = { t: 0, x: 0, y: 0 }; const z = useUi.getState().zoom; useUi.getState().set("zoom", z === "fit" ? 1 : "fit"); }
+      else lastTap = { t: now, x: e.clientX, y: e.clientY };
+    };
+    scroller.current!.addEventListener("pointerup", onTap);
     eng.onArtifact((data, action) => {
       void pv.update(data, action).then(() => {
         if (!armed && pv.pageCount) {

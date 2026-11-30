@@ -1,3 +1,4 @@
+import { isTouchDevice } from "~/lib/viewport";
 import { AlertCircle, AlertTriangle, WrapText, Keyboard } from "lucide-react";
 import { useEditorStatus } from "~/features/editor/status";
 import { useLsp, type LspStatus } from "~/features/editor/lsp/store";
@@ -52,7 +53,7 @@ export function StatusBar() {
         <WordCounter />
         <AuthorshipToggle />
         <Tip label="Soft wrap" side="top"><button type="button" className={`sb-btn${wrap ? " is-on" : ""}`} aria-pressed={wrap} aria-label="Soft wrap" onClick={() => set("wrap", !wrap)}><WrapText size={13} /></button></Tip>
-        <Tip label="Vim keybindings" side="top"><button type="button" className={`sb-btn${vim ? " is-on" : ""}`} aria-pressed={vim} aria-label="Vim keybindings" onClick={() => set("vim", !vim)}><Keyboard size={13} /><span>Vim</span></button></Tip>
+        {!isTouchDevice() && <Tip label="Vim keybindings" side="top"><button type="button" className={`sb-btn${vim ? " is-on" : ""}`} aria-pressed={vim} aria-label="Vim keybindings" onClick={() => set("vim", !vim)}><Keyboard size={13} /><span>Vim</span></button></Tip>}
       </div>
     </footer>
   );

@@ -1,3 +1,4 @@
+import { useLongPress } from "~/lib/useLongPress";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { ChevronRight, FilePlus2, FolderPlus, Star, Upload } from "lucide-react";
 import { basename, dirname, isTypstPath, type TreeEntry } from "@typst-collab/shared";
@@ -134,6 +135,9 @@ export function FileTree({ projectId, entries, mainFile, collaborators, loading 
     }
   };
 
+  const press = useLongPress((p) => { const n = pressNode.current; if (n) { setFocused(n.path); setMenu({ x: p.x, y: p.y, node: n }); } });
+  const pressNode = useRef<TreeNode | null>(null);
+  const rowPress = (n: TreeNode) => ({ ...press, onPointerDown: (e: React.PointerEvent) => { pressNode.current = n; press.onPointerDown(e); } });
   const menuItems = (node: TreeNode | null): MenuItem[] => {
     if (node && sel.size > 1 && sel.has(node.path)) {
       return [
@@ -244,6 +248,7 @@ export function FileTree({ projectId, entries, mainFile, collaborators, loading 
                 onDoubleClick={() => { if (node.kind !== "dir") open(node.path, { pin: true }); }}
                 onFocus={() => setFocused(node.path)}
                 onContextMenu={(e) => { e.preventDefault(); setFocused(node.path); setMenu({ x: e.clientX, y: e.clientY, node }); }}
+                {...rowPress(node)}
               >
                 <span className={`trow__chev${open_ ? " is-open" : ""}`}>{isDir && <ChevronRight size={13} />}</span>
                 {isDir ? <FolderGlyph open={open_} /> : <FileIcon path={node.path} />}

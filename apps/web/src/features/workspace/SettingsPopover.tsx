@@ -3,6 +3,7 @@ import { Minus, Plus, Settings2 } from "lucide-react";
 import { Popover } from "~/ui/Popover";
 import { Tip } from "~/ui/Tooltip";
 import { useUi } from "~/lib/uiStore";
+import { useWorkspace } from "./store";
 
 function Toggle({ label, hint, checked, onChange }: { label: string; hint?: string; checked: boolean; onChange(v: boolean): void }) {
   return (
@@ -14,15 +15,16 @@ function Toggle({ label, hint, checked, onChange }: { label: string; hint?: stri
 }
 
 /** Editor preferences. Persisted in this browser. */
-export function SettingsPopover() {
+export function SettingsPopover({ hideButton }: { hideButton?: boolean } = {}) {
   const ref = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
+  const open = useWorkspace((s) => s.settingsOpen);
+  const setOpen = (v: boolean | ((o: boolean) => boolean)) => useWorkspace.getState().setSettingsOpen(typeof v === "function" ? v(useWorkspace.getState().settingsOpen) : v);
   const ui = useUi();
   return (
     <>
-      <Tip label="Editor settings">
+      {!hideButton && <Tip label="Editor settings">
         <button ref={ref} type="button" className="icon-btn" aria-label="Editor settings" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)}><Settings2 size={16} /></button>
-      </Tip>
+      </Tip>}
       <Popover open={open} onClose={() => setOpen(false)} anchor={ref} placement="bottom-end" label="Editor settings" className="setpop">
         <div className="setrow">
           <span className="setrow__text"><span className="setrow__label">Font size</span></span>

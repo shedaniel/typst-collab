@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { History, Bot, PanelLeft, Eye, Pencil, Share2, Copy } from "lucide-react";
+import { History, Bot, PanelLeft, Eye, Pencil, Share2, Copy, MoreVertical, Activity, Download, Settings2, SunMoon, UserRound } from "lucide-react";
 import type { ProjectSummary } from "@typst-collab/shared";
 import { getMeta } from "@typst-collab/shared";
 import { LogoMark } from "~/app/Logo";
@@ -18,6 +18,13 @@ import type { CollabSession } from "~/features/collab/session";
 import { useCollaborators } from "~/features/collab/hooks";
 import { PresenceStack } from "~/features/presence/PresenceStack";
 import { useWorkspace } from "./store";
+import { usePhone } from "~/lib/useMedia";
+import { Popover } from "~/ui/Popover";
+import { useUi } from "~/lib/uiStore";
+import { useActivity } from "~/features/activity/store";
+import { ExportDialog } from "~/features/export/ExportDialog";
+import { useExportDialog } from "~/features/export/store";
+import type { Collaborator } from "~/features/collab/hooks";
 import { ConnectionPill } from "./ConnectionPill";
 import { ProjectAdminChip, ReadOnlyChip } from "~/features/auth/WorkspaceAccess";
 import { noteReadOnly, useAccess, useCan } from "~/features/auth/access";
@@ -53,6 +60,8 @@ export function TopBar({ project, session, narrow, pane, onPane, onProjectRename
     finally { setCopying(false); }
   };
   const exportAllowed = useExportAllowed();
+  const phone = usePhone();
+  if (phone) return <PhoneTopBar project={project} session={session} onProjectRenamed={onProjectRenamed} people={people} />;
 
   return (
     <header className="topbar">
@@ -138,5 +147,62 @@ function ProjectName({ session, project, onRenamed }: { session: CollabSession; 
     <Tip label="Rename project">
       <button type="button" className="topbar__name" onClick={() => { if (!useAccess.getState().canManage) { noteReadOnly("rename the project"); return; } cancelled.current = false; setDraft(name); setEditing(true); }}>{name}</button>
     </Tip>
+  );
+}
+
+/** The phone's top bar: the project's name, whether it is saved and in sync, who is here, and one overflow sheet for everything else. */
+function PhoneTopBar({ project, session, onProjectRenamed, people }: { project: ProjectSummary; session: CollabSession; onProjectRenamed(n: string): void; people: Collaborator[] }) {
+  const accounts = useAuth((s) => s.mode === "accounts");
+  const guest = useAuth((s) => s.guest);
+  const { canManage } = useCan();
+  const canClone = useAccess((a) => a.canClone);
+  const exportAllowed = useExportAllowed();
+  const navigate = useNavigate();
+  const { setVersionsOpen, setConnectOpen, setShareOpen, shareOpen, setSettingsOpen } = useWorkspace();
+  const setActivity = useActivity((s) => s.setOpen);
+  const exportOpen = useExportDialog((s) => s.open);
+  const setExportOpen = useExportDialog((s) => s.setOpen);
+  const ui = useUi();
+  const [more, setMore] = useState(false);
+  const ref = useRef<HTMLButtonElement>(null);
+  const nextTheme = { system: "light", light: "dark", dark: "system" } as const;
+  const run = (fn: () => void) => () => { setMore(false); window.setTimeout(fn, 60); };
+  const copy = async () => {
+    try { const p = await authApi.clone(project.id); toast.success(`Copied to your account as “${p.name}”`); navigate(`/p/${p.id}`); }
+    catch (e) { toast.error("Couldn’t copy the project", errorMessage(e)); }
+  };
+  const Row = ({ icon: Icon, label, hint, onClick }: { icon: typeof History; label: string; hint?: string; onClick(): void }) => (
+    <li><button type="button" onClick={onClick}><Icon size={18} aria-hidden="true" /><span>{label}</span>{hint && <small>{hint}</small>}</button></li>
+  );
+  return (
+    <header className="topbar topbar--phone">
+      <div className="topbar__left">
+        {guest ? <span className="topbar__logo" aria-hidden="true"><LogoMark size={24} /></span> : <Link to="/" className="topbar__logo" aria-label="All projects"><LogoMark size={24} /></Link>}
+        <ProjectName session={session} project={project} onRenamed={onProjectRenamed} />
+      </div>
+      <div className="topbar__right">
+        <ReadOnlyChip />
+        <ConnectionPill session={session} />
+        <PresenceStack people={people.slice(0, 3)} />
+        <button ref={ref} type="button" className="icon-btn" aria-label="More" aria-haspopup="dialog" aria-expanded={more} onClick={() => setMore((m) => !m)}><MoreVertical size={19} /></button>
+        <IdentityMenu takenNames={people.filter((p) => !p.isSelf).map((p) => p.user.name)} />
+      </div>
+      <Popover open={more} onClose={() => setMore(false)} anchor={ref} placement="bottom-end" label="Project menu" className="msheet">
+        <ul className="msheet__list">
+          <Row icon={History} label="Versions" onClick={run(() => setVersionsOpen(true))} />
+          <Row icon={Activity} label="Activity" onClick={run(() => setActivity(true))} />
+          {!guest && <Row icon={Bot} label="Connect an AI agent" onClick={run(() => setConnectOpen(true))} />}
+          {accounts && canManage && !guest && <Row icon={Share2} label="Share" onClick={run(() => setShareOpen(true))} />}
+          {accounts && canClone && !canManage && !guest && <Row icon={Copy} label="Copy to my account" onClick={run(() => void copy())} />}
+          {exportAllowed && <Row icon={Download} label="Export" onClick={run(() => setExportOpen(true))} />}
+          <Row icon={Settings2} label="Editor settings" onClick={run(() => setSettingsOpen(true))} />
+          <Row icon={SunMoon} label="Theme" hint={ui.theme} onClick={() => ui.setTheme(nextTheme[ui.theme])} />
+          {!guest && <Row icon={UserRound} label="Account" onClick={run(() => navigate("/account"))} />}
+        </ul>
+      </Popover>
+      <SettingsPopover hideButton />
+      {accounts && canManage && !guest && <ShareDialog open={shareOpen} onClose={() => setShareOpen(false)} projectId={project.id} projectName={project.name} />}
+      {exportAllowed && <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} projectId={project.id} projectName={project.name} />}
+    </header>
   );
 }

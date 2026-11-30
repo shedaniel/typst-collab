@@ -1,4 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { usePhone } from "~/lib/useMedia";
+import { useSheetDrag, useSheetHistory } from "./sheet";
 import { X } from "lucide-react";
 
 interface DialogProps {
@@ -18,6 +20,10 @@ interface DialogProps {
 /** Native <dialog>: focus trap, Escape and inert background come from the platform. */
 export function Dialog({ open, onClose, title, description, width = 480, variant = "modal", children, footer, headerExtra }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  const headRef = useRef<HTMLElement>(null);
+  const phone = usePhone();
+  useSheetHistory(open && phone, onClose);
+  useSheetDrag(ref, headRef, onClose, open && phone, [open]);
 
   useEffect(() => {
     const el = ref.current;
@@ -33,7 +39,7 @@ export function Dialog({ open, onClose, title, description, width = 480, variant
   return (
     <dialog
       ref={ref}
-      className={`dialog dialog--${variant}`}
+      className={`dialog dialog--${variant}${phone ? " is-sheet" : ""}`}
       style={{ ["--dialog-w" as string]: `${width}px` }}
       aria-labelledby="dialog-title"
       aria-describedby={description ? "dialog-desc" : undefined}
@@ -42,7 +48,7 @@ export function Dialog({ open, onClose, title, description, width = 480, variant
     >
       {open && (
         <div className="dialog__panel">
-          <header className="dialog__head">
+          <header className="dialog__head" ref={headRef}>
             <div>
               <h2 id="dialog-title" className="dialog__title">{title}</h2>
               {description && <p id="dialog-desc" className="dialog__desc">{description}</p>}

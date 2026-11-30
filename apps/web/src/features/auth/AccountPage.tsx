@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useStackedTables } from "~/lib/stackTables";
 import { Navigate, useLocation } from "react-router-dom";
 import type { AuthSessionInfo } from "@typst-collab/shared";
 import { toast } from "~/lib/toasts";
@@ -78,6 +79,8 @@ function SessionsCard() {
 }
 
 export function AccountPage() {
+  const mainRef = useRef<HTMLElement>(null);
+  useStackedTables(mainRef);
   const me = useAuth((s) => s.me);
   const usersCanInvite = useAuth((s) => s.config?.usersCanInvite);
   const { hash } = useLocation();
@@ -88,7 +91,7 @@ export function AccountPage() {
   return (
     <div className="acct">
       <AppBar area="account" />
-      <main className="acct__main">
+      <main className="acct__main" ref={mainRef}>
         <div className="acct__col">
           <h1 className="acct__h">Account</h1>
           <section className="acct__card" aria-labelledby="acct-profile">

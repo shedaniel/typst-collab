@@ -387,7 +387,7 @@ export class PageView {
 
   private pixelPerPt(i: number) {
     const s = this.sizes[i]!;
-    const want = this.scale * Math.min(window.devicePixelRatio || 1, 3);
+    const want = this.scale * Math.min(window.devicePixelRatio || 1, matchMedia("(pointer: coarse)").matches ? 2 : 3) /* phones: cap the canvas memory */;
     return Math.min(want, MAX_CANVAS_SIDE / Math.max(s.w, s.h));
   }
 

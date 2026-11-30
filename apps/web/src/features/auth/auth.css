@@ -102,7 +102,7 @@
 /* ---------------------------------------------------------------------------------------------------------------------------------
    Account and admin: a document, in the home page's voice. Serif headings, hairlines, dotted leaders, no boxes around things.
    --------------------------------------------------------------------------------------------------------------------------------- */
-.acct { height: 100%; display: grid; grid-template-rows: auto 1fr; background: var(--paper); overflow: hidden; }
+.acct { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; background: var(--paper); overflow: hidden; }
 .acct__bar { display: flex; align-items: center; gap: 24px; padding: 14px clamp(16px, 5vw, 56px); }
 .acct__bar a { text-decoration: none; }
 .acct__nav { display: flex; gap: 20px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
@@ -195,7 +195,7 @@
 .adm__user small { color: var(--ink-3); font-size: 12px; }
 .adm__num { text-align: right; font-variant-numeric: tabular-nums; }
 .adm__table th.adm__num { text-align: right; }
-@media (max-width: 760px) { .acct__bar { gap: 14px; padding: 10px 16px; } .adm__table th:nth-child(n+4), .adm__table td:nth-child(n+4) { display: none; } }
+@media (max-width: 760px) { .acct__bar { gap: 14px; padding: 10px 16px; } }
 .prj__name { display: block; font-weight: 600; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prj__id { display: block; color: var(--ink-faint); font-family: var(--font-mono); font-size: 11px; }
 .prj__size { display: grid; gap: 4px; min-width: 96px; }

@@ -22,6 +22,7 @@ import { UserSessionsDialog } from "./UserSessionsDialog";
 import { QuotaDialog } from "./QuotaDialog";
 import { UsageMeter } from "./UsageMeter";
 import { SecretLine } from "./TokenParts";
+import { useStackedTables } from "~/lib/stackTables";
 import "./auth.css";
 
 /** A one-time secret. It lives in this component's state only: never a store, a toast, a log or a URL. */
@@ -196,6 +197,8 @@ function UsersPanel() {
 /** `/admin/*`: instance administrators only; everyone else gets the plain 404 (the area is not advertised to them). */
 export function AdminPage() {
   const me = useAuth((s) => s.me);
+  const mainRef = useRef<HTMLElement>(null);
+  useStackedTables(mainRef);
   const { section = "users" } = useParams();
   if (!me) return <Navigate to="/login?next=%2Fadmin%2Fusers" replace />;
   if (!isAdmin()) return <NotFound />;
@@ -205,7 +208,7 @@ export function AdminPage() {
   return (
     <div className="acct">
       <AppBar area="admin" />
-      <main className="acct__main">{section === "invites" ? <InvitesPanel /> : section === "settings" ? <SettingsPanel /> : section === "projects" ? <ProjectsPanel /> : section === "audit" ? <AuditPanel /> : section === "tokens" ? <AdminTokensPanel /> : <UsersPanel />}</main>
+      <main className="acct__main" ref={mainRef}>{section === "invites" ? <InvitesPanel /> : section === "settings" ? <SettingsPanel /> : section === "projects" ? <ProjectsPanel /> : section === "audit" ? <AuditPanel /> : section === "tokens" ? <AdminTokensPanel /> : <UsersPanel />}</main>
     </div>
   );
 }

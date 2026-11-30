@@ -32,12 +32,13 @@ import { BootScreen } from "~/app/BootScreen";
 import { Resizer } from "~/ui/Resizer";
 import { useIdentity } from "~/lib/identity";
 import { useUi } from "~/lib/uiStore";
-import { useMedia } from "~/lib/useMedia";
+import { useMedia, usePhone } from "~/lib/useMedia";
 import { useWorkspace } from "./store";
 import { useWorkspaceShortcuts } from "./shortcuts";
 import { TopBar } from "./TopBar";
 import { Sidebar } from "./Sidebar";
 import { StatusBar } from "./StatusBar";
+import { MobileTabs, useMobileViews } from "./MobileTabs";
 import { ConnectionBanner } from "./ConnectionPill";
 import { RenameDialog } from "./RenameDialog";
 import { QuickFixMenu } from "./QuickFixMenu";
@@ -93,7 +94,11 @@ export function Workspace({ project: initial }: { project: ProjectSummary }) {
 
 function Shell({ project, session, onRenamed }: { project: ProjectSummary; session: CollabSession; onRenamed(n: string): void }) {
   const narrow = useMedia("(max-width: 900px)");
-  const [pane, setPane] = useState<"editor" | "preview">("editor");
+  const phone = usePhone();
+  const mobile = useMobileViews();
+  const [pane, setPaneState] = useState<"editor" | "preview">("editor");
+  const setPane = (p: "editor" | "preview") => { setPaneState(p); if (phone) mobile.go(p); };
+  const paneNow: "editor" | "preview" = phone ? (mobile.view === "preview" ? "preview" : "editor") : pane;
   const [drawer, setDrawer] = useState(false); // narrow screens: the sidebar is a drawer, closed until asked for
   const [panelView, setPanelView] = useState<PanelView>("problems");
   const ui = useUi();
@@ -112,6 +117,7 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
   const lost = useAccess((s) => s.lost);
   const endedGuest = useAuth((s) => s.ended);
   useEffect(() => { if (narrow) setDrawer(false); }, [active, narrow]); // opening a file closes the drawer
+  useEffect(() => { if (phone && active) mobile.go("editor"); }, [active, phone]); // eslint-disable-line react-hooks/exhaustive-deps -- opening a file in the full-screen list returns to the editor
   useEffect(() => startWordCountModel(session), [session]);
   useEffect(() => watchTyping(session.doc), [session]);
   useEffect(() => startSharesModel(session), [session]);
@@ -178,11 +184,11 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
     ui.set("previewShare", Math.max(0.2, Math.min(0.75, share)));
   };
 
-  const showSidebar = narrow ? drawer : ui.sidebarOpen;
+  const showSidebar = phone ? false : narrow ? drawer : ui.sidebarOpen;
   if (lost || endedGuest) return <AccessEnded code={lost ?? 4401} />;
   return (
-    <div className="ws">
-      <TopBar project={project} session={session} narrow={narrow} pane={pane} onPane={setPane} onProjectRenamed={onRenamed} sidebarOpen={showSidebar} onSidebar={() => (narrow ? setDrawer((d) => !d) : ui.set("sidebarOpen", !ui.sidebarOpen))} />
+    <div className={`ws${phone ? " ws--phone" : ""}`}>
+      <TopBar project={project} session={session} narrow={narrow} pane={paneNow} onPane={setPane} onProjectRenamed={onRenamed} sidebarOpen={showSidebar} onSidebar={() => (narrow ? setDrawer((d) => !d) : ui.set("sidebarOpen", !ui.sidebarOpen))} />
       <div className="ws__body">
         {showSidebar && (
           <>
@@ -200,8 +206,9 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
             )}
           </>
         )}
-        <div className="ws__center" ref={centerRef}>
-          {(!narrow || pane === "editor") && (
+        {phone && mobile.view === "files" && <div className="ws__files"><Sidebar project={project} session={session} /></div>}
+        <div className={`ws__center${phone && mobile.view === "files" ? " is-hidden" : ""}`} ref={centerRef}>
+          {(!narrow || paneNow === "editor") && (
             <div className="ws__editor">
               <ConnectionBanner session={session} />
               <DowngradeBanner />
@@ -236,7 +243,7 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
               onNudge={(d) => ui.set("previewShare", Math.max(0.2, Math.min(0.75, ui.previewShare - d / (centerRef.current?.clientWidth ?? 1))))}
             />
           )}
-          {(!narrow || pane === "preview") && (
+          {(!narrow || paneNow === "preview") && (
             <div className="ws__preview" style={narrow ? undefined : { flexBasis: `${ui.previewShare * 100}%` }}>
               <ErrorBoundary scope="The preview">
                 <Suspense fallback={<div className="ws__loading"><span className="spinner" /></div>}>
@@ -247,7 +254,12 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
           )}
         </div>
       </div>
-      <StatusBar />
+      {phone ? (
+        <div className="ws__bottom">
+          {mobile.view === "editor" && <StatusBar />}
+          <MobileTabs view={mobile.view} onView={mobile.go} />
+        </div>
+      ) : <StatusBar />}
       <QuickOpen session={session} projectId={project.id} projectName={project.name} />
       <VersionsDrawer open={versionsOpen} onClose={() => setVersionsOpen(false)} projectId={project.id} session={session} />
       <ConnectDialog open={connectOpen} onClose={() => setConnectOpen(false)} projectId={project.id} projectName={project.name} />

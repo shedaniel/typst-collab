@@ -24,6 +24,7 @@ interface WorkspaceState {
   versionsOpen: boolean;
   connectOpen: boolean;
   shareOpen: boolean;
+  settingsOpen: boolean;
   shortcutsOpen: boolean;
   keybindingsOpen: boolean;
   setKeybindingsOpen(v: boolean): void;
@@ -51,6 +52,7 @@ interface WorkspaceState {
   setVersionsOpen(v: boolean): void;
   setConnectOpen(v: boolean): void;
   setShareOpen(v: boolean): void;
+  setSettingsOpen(v: boolean): void;
 }
 
 const tabsKey = (id: string) => `typst-collab:tabs:${id}`;
@@ -77,7 +79,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     saveTabs(get());
   };
   return {
-    projectId: null, tabs: [], active: null, jump: null, collapsed: new Set(), quickOpen: null, versionsOpen: false, connectOpen: false, shareOpen: false, shortcutsOpen: false, keybindingsOpen: false,
+    projectId: null, tabs: [], active: null, jump: null, collapsed: new Set(), quickOpen: null, versionsOpen: false, connectOpen: false, shareOpen: false, settingsOpen: false, shortcutsOpen: false, keybindingsOpen: false,
     setKeybindingsOpen: (keybindingsOpen) => set({ keybindingsOpen }), recent: [], previewTab: null, following: null,
     enter(projectId) {
       if (get().projectId === projectId) return;
@@ -146,5 +148,6 @@ export const useWorkspace = create<WorkspaceState>((set, get) => {
     setVersionsOpen: (versionsOpen) => set({ versionsOpen }),
     setConnectOpen: (connectOpen) => set({ connectOpen }),
     setShareOpen: (shareOpen) => set({ shareOpen }),
+    setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
   };
 });

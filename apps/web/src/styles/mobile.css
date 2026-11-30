@@ -1,0 +1,213 @@
+/* =====================================================================================================================================
+   Mobile. Phones get one layout (<= 640 px wide, or short and touch-driven: landscape phones), small tablets (<= 900 px) keep the narrow
+   desktop layout with bigger touch targets, and nothing here changes a desktop or a tablet in landscape.
+   Breakpoints: PHONE_QUERY in lib/useMedia.ts is the single source for JS; the same query is repeated below for CSS.
+   ===================================================================================================================================== */
+
+/* --- the page is exactly the visible viewport: dvh, not vh; the keyboard shrinks it on iOS through --vvh ------------------------------ */
+html { height: 100%; }
+body, #root { height: 100dvh; }
+html, body { overscroll-behavior: none; }
+@supports not (height: 100dvh) { body, #root { height: 100%; } }
+@media (pointer: coarse) {
+  html[data-kb="open"] #root { position: fixed; inset: auto 0 auto 0; top: var(--vvt, 0px); height: var(--vvh, 100dvh); }
+  body { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
+  /* iOS zooms into any field under 16 px */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea, .cm-content { font-size: max(16px, 1em); }
+  .input, .home__search input, .qo__field input { font-size: 16px; }
+  /* scrolling the editor or the preview must never pull the page to refresh */
+  .cm-scroller, .pv__scroll, .home, .acct__main, .dialog__body, .popover { overscroll-behavior: contain; }
+  .cm-content { touch-action: manipulation; }
+  /* a finger is not a mouse: small controls keep their look but get a 44 px hit area */
+  .icon-btn, .icon-btn--sm, .sb-btn, .fmt-btn, .tab__close, .pstack__item, .prow__more { position: relative; }
+  .icon-btn::after, .sb-btn::after, .fmt-btn::after, .tab__close::after, .pstack__item::after { content: ""; position: absolute; inset: -8px; }
+  .btn { min-height: 38px; }
+  .btn--sm { min-height: 34px; }
+  .segmented button { min-height: 32px; }
+  .menu__item { min-height: 44px; }
+  /* nothing may depend on hover */
+  .prow__more, .prow__take, .tab__close { opacity: 1; }
+  .prow__take { max-width: 150px; padding: 0 9px; border-width: 1px; }
+}
+@media (prefers-reduced-motion: reduce) { .dialog[open], .popover--sheet, .sheet-scrim { animation: none !important; } }
+
+/* --- bottom sheets ------------------------------------------------------------------------------------------------------------------- */
+.sheet-scrim { display: none; }
+@media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
+  .dialog.is-sheet, .dialog.is-sheet.dialog--drawer { margin: auto 0 0; width: 100%; max-width: 100%; height: fit-content; max-height: min(92dvh, calc(var(--vvh, 100dvh) - 10px)); border-radius: 18px 18px 0 0; border: 0; border-top: 1px solid var(--line); animation: sheet-up 260ms var(--ease); }
+  .dialog.is-sheet[open] { animation: sheet-up 260ms var(--ease); }
+  .dialog.is-sheet .dialog__head { position: relative; padding: 22px 16px 6px 18px; touch-action: none; }
+  .dialog.is-sheet .dialog__head::before { content: ""; position: absolute; top: 8px; left: 50%; width: 38px; height: 4px; margin-left: -19px; border-radius: 2px; background: var(--line); }
+  .dialog.is-sheet .dialog__body { flex: 1 1 auto; padding: 10px 18px 18px; -webkit-overflow-scrolling: touch; }
+  .dialog.is-sheet .dialog__foot { padding: 10px 16px calc(10px + env(safe-area-inset-bottom)); position: sticky; bottom: 0; justify-content: stretch; flex-wrap: wrap; }
+  .dialog.is-sheet .dialog__foot .btn { flex: 1 1 auto; min-height: 44px; justify-content: center; }
+  .dialog.is-sheet:not(:has(.dialog__foot)) .dialog__body { padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
+  .dialog.is-sheet::backdrop { backdrop-filter: none; }
+
+  .sheet-scrim { display: block; position: fixed; inset: 0; z-index: 900; background: var(--scrim); animation: fade-in 180ms var(--ease); }
+  .popover--sheet, .popover.popover--sheet { position: fixed; z-index: 901; left: 0; right: 0; bottom: 0; top: auto; width: 100% !important; min-width: 0; max-width: 100%; max-height: min(82dvh, calc(var(--vvh, 100dvh) - 10px)); border-radius: 18px 18px 0 0; border: 0; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); animation: sheet-up 240ms var(--ease); overflow: auto; visibility: visible; }
+  .popover--menu.popover--sheet { padding: 0 8px env(safe-area-inset-bottom); }
+  .sheet-grab { position: sticky; top: 0; z-index: 1; display: grid; place-items: center; height: 24px; touch-action: none; background: inherit; }
+  .sheet-grab i { width: 38px; height: 4px; border-radius: 2px; background: var(--line); }
+  .popover--sheet .menu__item { min-height: 48px; padding: 0 12px; font-size: 15px; }
+  .popover--sheet .menu__kbd { display: none; }
+  .popover--sheet .identity-pop, .identity-pop.popover--sheet, .setpop.popover--sheet, .wc-pop.popover--sheet { width: 100% !important; max-width: 100%; }
+  .identity-pop.popover--sheet { padding-top: 0; }
+}
+@keyframes sheet-up { from { transform: translateY(24px); opacity: 0; } }
+
+/* a list of actions in a sheet (the project menu, the "More" views) */
+.msheet__list { list-style: none; margin: 0; padding: 0 6px 6px; display: grid; }
+.msheet__list button { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 50px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink); font-size: 15px; text-align: left; }
+.msheet__list button:active { background: var(--surface-2); }
+.msheet__list svg { color: var(--ink-3); flex: none; }
+.msheet__list span { flex: 1; }
+.msheet__list small { color: var(--ink-3); font-size: 13px; text-transform: capitalize; }
+.msheet__list b { font-weight: 600; color: var(--ink-3); font-size: 13px; }
+
+/* --- the workspace on a phone ----------------------------------------------------------------------------------------------------------- */
+@media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
+  .ws.ws--phone { grid-template-rows: calc(var(--bar-h) + env(safe-area-inset-top)) minmax(0, 1fr) auto; }
+  .ws--phone .topbar { padding: env(safe-area-inset-top) calc(8px + env(safe-area-inset-right)) 0 calc(8px + env(safe-area-inset-left)); gap: 6px; }
+  .topbar--phone .topbar__name { max-width: 42vw; font-size: 17px; }
+  .topbar--phone .topbar__right { gap: 2px; }
+  .topbar--phone .conn { padding: 0 6px; }
+  .topbar--phone .pstack { margin-right: 2px; }
+  .ws__files { flex: 1; min-width: 0; min-height: 0; display: flex; background: var(--surface); }
+  .ws__files .sidebar { width: 100%; }
+  .ws__center.is-hidden { display: none; }
+  .ws--phone .ws__editor { min-width: 0; }
+  .ws--phone .ws__preview { min-width: 0; }
+  .ws__bottom { display: flex; flex-direction: column; min-width: 0; background: var(--surface); padding-bottom: env(safe-area-inset-bottom); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); border-top: 1px solid var(--line); }
+  .ws__bottom .statusbar { height: 28px; border-top: 0; border-bottom: 1px solid var(--line-soft); }
+  .mtabs { display: grid; grid-template-columns: repeat(4, 1fr); height: 54px; }
+  .mtab { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; border: 0; background: none; color: var(--ink-3); font-size: 11px; font-weight: 600; }
+  .mtab[aria-selected="true"] { color: var(--accent-strong); }
+  .mtab__dot { position: absolute; top: 9px; left: calc(50% + 9px); width: 7px; height: 7px; border-radius: 50%; background: var(--error); }
+  /* typing: the keyboard is up, so the tab bar steps aside and the toolbar docks right above the keys */
+  html[data-kb="open"] .mtabs { display: none; }
+  html[data-kb="open"] .ws__bottom { padding-bottom: 0; }
+  html[data-kb="open"] .ws.ws--phone { grid-template-rows: calc(var(--bar-h) + env(safe-area-inset-top)) minmax(0, 1fr) auto; }
+  /* the formatting toolbar: one scrolling row at the bottom of the editor, most-used first */
+  .ws--phone .fmtbar { order: 10; height: 46px; padding: 0 6px; overflow-x: auto; overflow-y: hidden; border-bottom: 0; border-top: 1px solid var(--line); gap: 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .ws--phone .fmtbar::-webkit-scrollbar { display: none; }
+  .ws--phone .fmtbar > * { flex: none; }
+  .ws--phone .fmt-btn { width: 40px; height: 38px; }
+  .ws--phone .editor__body { order: 5; }
+  .ws--phone .tabs { height: 40px; }
+  .ws--phone .tab { max-width: 160px; padding-left: 4px; }
+  .ws--phone .breadcrumbs, .ws--phone .crumbs { display: none; }
+  /* the sidebar tab strip scrolls; its panels use the full width */
+  .ws--phone .sidebar__tabs { margin: 8px 10px; }
+  .ws--phone .sidebar__tabs button { min-height: 40px; padding-inline: 10px; }
+  .ws--phone .sidebar__tabs button > span:not([class]) { display: inline; }
+  /* the preview: a full-screen page view */
+  .ws--phone .pv__extra { display: none; }
+  .ws--phone .pv { }
+  /* status bar: what a thumb needs only */
+  .ws--phone .statusbar { padding: 0 6px; gap: 4px; }
+  .ws--phone .statusbar .sb-btn { white-space: nowrap; }
+  .ws--phone .statusbar .sb-btn[aria-label^="Spelling"], .ws--phone .statusbar .sb-btn[aria-label^="Check spelling"], .ws--phone .statusbar .sb-btn[aria-label^="Authors"], .ws--phone .statusbar .sb-lsp, .ws--phone .statusbar .wc-sel, .ws--phone .statusbar .sb-save svg { display: none; }
+  .ws--phone .statusbar .sb-save { padding: 0 4px; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .ws--phone .statusbar .wc-btn span:first-child ~ span { }
+  .ws--phone .statusbar .statusbar__group:last-child { min-width: 0; flex: 1; justify-content: flex-end; }
+  .ws--phone .statusbar .sb-lsp__text, .ws--phone .statusbar .sb-item, .ws--phone .sb-btn[aria-label="Soft wrap"], .ws--phone .sb-btn[aria-label="Vim keybindings"] { display: none; }
+  /* completion and help sized for a small screen */
+  .cm-tooltip-autocomplete > ul { max-height: 38dvh !important; }
+  .cm-tooltip-autocomplete > ul > li { min-height: 40px; padding-block: 8px; }
+  .cm-lsp-documentation, .cm-lsp-completion-documentation, .cm-lsp-signature-tooltip, .cm-lsp-hover-tooltip { max-width: calc(100vw - 24px); font-size: 14px; }
+  .cm-tooltip { max-width: calc(100vw - 16px); }
+  .banner { padding: 8px 12px; flex-wrap: wrap; }
+  .banner__acts { margin-left: 0; }
+}
+
+/* --- command palette: full screen ----------------------------------------------------------------------------------------------- */
+@media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
+  dialog.qo { width: 100%; max-width: 100%; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; padding-top: env(safe-area-inset-top); }
+  dialog.qo[open] { display: flex; flex-direction: column; animation: sheet-up 220ms var(--ease); }
+  .qo__field { height: 56px; }
+  .qo__list { max-height: none; flex: 1; min-height: 0; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+  .qo__item { min-height: 48px; }
+}
+
+/* --- home ------------------------------------------------------------------------------------------------------------------------- */
+@media (max-width: 640px) {
+  .home__bar { padding: calc(10px + env(safe-area-inset-top)) 16px 10px; }
+  .home__main { padding: 12px 16px calc(96px + env(safe-area-inset-bottom)); }
+  .home__title { font-size: 34px; }
+  .home__head { align-items: flex-start; }
+  .home__cta { position: fixed; z-index: 20; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); flex-direction: column-reverse; align-items: flex-end; gap: 10px; }
+  .home__cta .btn:not(.btn--primary) { display: none; }
+  .home__cta .btn--primary { height: 52px; padding: 0 20px; border-radius: 26px; font-size: 15px; box-shadow: var(--shadow-3); }
+  .home__tabs { overflow-x: auto; scrollbar-width: none; margin-inline: -16px; padding-inline: 12px; }
+  .home__tabs button { flex: none; height: 44px; }
+  .home__tools { margin-top: 16px; gap: 8px; }
+  .home__search { max-width: none; flex-basis: 100%; height: 44px; }
+  .home__tools .segmented { flex: 1; }
+  .home__tools .segmented button { flex: 1; min-height: 36px; }
+  .home__owner { flex: 1; height: 40px; max-width: none; font-size: 16px; }
+  .prow { padding: 14px 2px; }
+  .prow__name { font-size: 21px; }
+  .prow__more { min-width: 44px; min-height: 44px; display: grid; place-items: center; margin: -10px -10px -10px 0; }
+  .prow__editor, .prow__files, .prow__leader { display: none; }
+  .prow__main { flex-wrap: wrap; row-gap: 4px; }
+  .prow__chips { overflow: visible; margin-left: 0; flex-basis: 100%; }
+  .home__bulk { position: sticky; top: 56px; z-index: 5; }
+}
+
+/* --- account, admin, sign-in: single column --------------------------------------------------------------------------------------- */
+@media (max-width: 640px) {
+  .acct__bar { padding: calc(10px + env(safe-area-inset-top)) 16px 8px; gap: 14px; flex-wrap: nowrap; }
+  .acct__main { padding: 8px 16px calc(40px + env(safe-area-inset-bottom)); }
+  .acct__h { font-size: 32px; margin-bottom: 8px; }
+  .acct__form { max-width: none; }
+  .dl__row { grid-template-columns: 1fr; padding: 12px 0; }
+  .authx { padding: calc(14px + env(safe-area-inset-top)) 20px calc(20px + env(safe-area-inset-bottom)); }
+  .authx__stage { padding-top: 8vh; justify-items: stretch; }
+  .authx .authx__card, .authx .authx__card--wide { width: 100%; padding: 0; }
+  .authx__submit { height: 48px; font-size: 16px; }
+  /* tables become cards: the first column is the title, the rest are label: value lines */
+  .adm__wrap { overflow: visible; }
+  .adm__table, .adm__table tbody, .adm__table tr, .adm__table td { display: block; width: 100%; }
+  .adm__table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  .adm__table tr { padding: 14px 0; border-bottom: 1px solid var(--line-soft); position: relative; }
+  .adm__table td, .adm__table td:nth-child(n+4) { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 3px 0; border: 0; text-align: right; }
+  .adm__table td[data-label]::before { content: attr(data-label); color: var(--ink-3); font-size: 12.5px; text-align: left; flex: none; }
+  .adm__table td:first-child { display: block; text-align: left; padding-bottom: 6px; }
+  .adm__table td:first-child::before, .adm__table td.is-act::before { display: none; }
+  .adm__table td:empty { display: none; }
+  .adm__table td:last-child { position: absolute; top: 8px; right: 0; width: auto; padding: 0; }
+  .adm__table td[colspan] { display: block; text-align: left; }
+  .adm__table .adm__num { text-align: right; }
+  .adm__tools { gap: 8px; }
+  .adm__tools .adm__search { max-width: none; flex-basis: 100%; }
+  .adm__tools select, .aud__sel { flex: 1; min-width: 0; }
+  .aud__main { flex-wrap: wrap; row-gap: 2px; }
+  .aud__time { width: auto; }
+  .lim__row { grid-template-columns: 1fr; }
+  .tok__row, .sess__row { align-items: flex-start; }
+  .share__row { flex-wrap: wrap; }
+  .share__row .share__select { width: 100%; }
+}
+
+/* --- reduced data: nothing here; see lib/network.ts for the compiler download ----------------------------------------------------- */
+
+/* --- landscape phones: every pixel of height goes to the text ------------------------------------------------------------------------ */
+@media (max-height: 500px) and (pointer: coarse) {
+  :root { --bar-h: 40px; }
+  .ws--phone .mtabs { height: 40px; grid-template-columns: repeat(4, 1fr); }
+  .ws--phone .mtab { flex-direction: row; gap: 8px; font-size: 12px; }
+  .ws--phone .ws__bottom .statusbar { display: none; }
+  .ws--phone .fmtbar { height: 38px; }
+  .ws--phone .fmt-btn { height: 32px; }
+  .ws--phone .tabs { height: 32px; }
+  .ws--phone .topbar__name { font-size: 16px; }
+  .dialog.is-sheet, .popover--sheet { max-height: 94dvh; }
+}
+
+.tabs__switch { position: sticky; left: 0; z-index: 2; flex: none; width: 44px; display: grid; place-items: center; border: 0; border-right: 1px solid var(--line-soft); background: var(--surface); color: var(--ink-2); }
+/* find and replace docks at the bottom of the editor, above the keyboard and the toolbar */
+@media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
+  .ws--phone .cm-editor .cm-panels-top { order: 5; border-bottom: 0; border-top: 1px solid var(--line); }
+  .ws--phone .cm-editor .cm-scroller { order: 2; }
+}

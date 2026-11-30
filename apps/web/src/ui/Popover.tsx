@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { usePhone } from "~/lib/useMedia";
+import { useSheetDrag, useSheetHistory } from "./sheet";
 
 export type Placement = "bottom-start" | "bottom-end" | "bottom" | "right-start" | "top-start";
 
@@ -24,11 +26,17 @@ export function Popover({ open, onClose, anchor, point, placement = "bottom-star
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const returnFocus = useRef<Element | null>(null);
+  const phone = usePhone();
+  const sheet = phone && !className.includes("keep-popover");
+  const grabRef = useRef<HTMLDivElement>(null);
+  useSheetHistory(open && sheet, onClose);
+  useSheetDrag(ref, grabRef, onClose, open && sheet, [open]);
 
   useLayoutEffect(() => {
     if (!open) { setPos(null); return; }
     const el = ref.current;
     if (!el) return;
+    if (sheet) { setPos({ left: 0, top: 0 }); return; } // a bottom sheet is placed by CSS
     const w = el.offsetWidth, h = el.offsetHeight;
     let left: number, top: number;
     if (point) {
@@ -50,7 +58,7 @@ export function Popover({ open, onClose, anchor, point, placement = "bottom-star
     left = Math.max(MARGIN, Math.min(left, innerWidth - w - MARGIN));
     top = Math.max(MARGIN, Math.min(top, innerHeight - h - MARGIN));
     setPos({ left, top });
-  }, [open, anchor, point, placement, children]);
+  }, [open, anchor, point, placement, children, sheet]);
 
   // `onClose` is usually an inline arrow (new every render): read it through a ref so re-renders neither re-attach the
   // listeners nor, above all, run the focus-restoring cleanup while the popover is still open (that yanked focus out
@@ -83,16 +91,28 @@ export function Popover({ open, onClose, anchor, point, placement = "bottom-star
     document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("keydown", onKey, true);
     window.addEventListener("blur", close);
-    window.addEventListener("resize", close);
+    if (!sheet) window.addEventListener("resize", close); // the keyboard resizes the page on phones: a sheet stays
     return () => {
       document.removeEventListener("pointerdown", onDown, true);
       document.removeEventListener("keydown", onKey, true);
       window.removeEventListener("blur", close);
-      window.removeEventListener("resize", close);
+      if (!sheet) window.removeEventListener("resize", close);
     };
-  }, [open, anchor]);
+  }, [open, anchor, sheet]);
 
   if (!open) return null;
+  if (sheet) {
+    return createPortal(
+      <>
+        <div className="sheet-scrim" aria-hidden="true" />
+        <div ref={ref} role={role} aria-label={label} className={`popover popover--sheet ${className}`}>
+          <div ref={grabRef} className="sheet-grab" aria-hidden="true"><i /></div>
+          {children}
+        </div>
+      </>,
+      document.body,
+    );
+  }
   return createPortal(
     <div
       ref={ref}

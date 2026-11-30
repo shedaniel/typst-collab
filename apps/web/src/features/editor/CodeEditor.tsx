@@ -1,3 +1,4 @@
+import { isTouchDevice } from "~/lib/viewport";
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { EditorState, EditorSelection, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -72,7 +73,7 @@ export function CodeEditor({ session, path, ytext, projectId }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const wrap = useUi((s) => s.wrap);
-  const vimOn = useUi((s) => s.vim);
+  const vimOn = useUi((s) => s.vim) && !isTouchDevice(); // Vim keys make no sense on a touch screen
   const fontSize = useUi((s) => s.fontSize);
   const rainbow = useUi((s) => s.rainbow);
   const guides = useUi((s) => s.guides);
@@ -212,7 +213,7 @@ export function CodeEditor({ session, path, ytext, projectId }: Props) {
     if (!jump.silent) { view.focus(); flashRange(view, from, to > from ? to : line.to); }
   }, [jump, path, ytext]);
 
-  return <div ref={host} className="cm-host" style={{ ["--editor-size" as string]: `${fontSize}px` }} />;
+  return <div ref={host} className="cm-host" style={{ ["--editor-size" as string]: `${isTouchDevice() ? Math.max(16, fontSize) : fontSize}px` }} />;
 }
 
 const jumpPending = (path: string) => { const j = useWorkspace.getState().jump; return !!j && j.path === path && j.seq > consumedJump; };

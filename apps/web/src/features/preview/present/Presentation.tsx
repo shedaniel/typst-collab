@@ -117,16 +117,28 @@ export function Presentation({ view, startPage, onClose }: { view: PageView; sta
     if (laser) setDot({ x: e.clientX, y: e.clientY });
   };
 
+  // touch: swipe left / right turns the page; a tap on the left third goes back, anywhere else forward
+  const swipe = useRef<{ x: number; y: number } | null>(null);
+  const swiped = useRef(false);
+  const onPointerDown = (e: React.PointerEvent) => { if (e.pointerType !== "mouse") swipe.current = { x: e.clientX, y: e.clientY }; };
+  const onPointerUp = (e: React.PointerEvent) => {
+    const s = swipe.current; swipe.current = null;
+    if (!s || e.pointerType === "mouse" || (e.target as HTMLElement).closest(".pres__bar")) return;
+    const dx = e.clientX - s.x, dy = e.clientY - s.y;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) { swiped.current = true; go(dx < 0 ? page + 1 : page - 1); }
+  };
   const onClick = (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).closest(".pres__bar")) return;
+    if (swiped.current) { swiped.current = false; return; }
     if (screen !== "page") { setScreen("page"); return; }
-    go(e.shiftKey ? page - 1 : page + 1);
+    const back = e.shiftKey || ((e.nativeEvent as PointerEvent).pointerType === "touch" && e.clientX < window.innerWidth * 0.3);
+    go(back ? page - 1 : page + 1);
   };
 
   return createPortal(
     <div
       ref={root} className={`pres${controls ? "" : " is-idle"}${laser ? " is-laser" : ""}`} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Presentation"
-      onKeyDown={onKeyDown} onPointerMove={onPointerMove} onClick={onClick} onContextMenu={(e) => { e.preventDefault(); go(page - 1); }}
+      onKeyDown={onKeyDown} onPointerMove={onPointerMove} onPointerDown={onPointerDown} onPointerUp={onPointerUp} onClick={onClick} onContextMenu={(e) => { e.preventDefault(); go(page - 1); }}
     >
       <div ref={stage} className="pres__stage" aria-hidden={screen !== "page"} />
       {screen !== "page" && <div className={`pres__blank pres__blank--${screen}`} />}
