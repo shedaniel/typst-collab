@@ -22,6 +22,14 @@ const limit = (name: string, v: string | undefined, d: number, max = 10_000_000)
   return n;
 };
 
+/** Whole number >= 1. */
+const atLeastOne = (name: string, v: string | undefined, d: number) => {
+  if (v === undefined || v === "") return d;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > 100_000) throw new Error(`Invalid ${name}: ${v} (a whole number between 1 and 100000)`);
+  return n;
+};
+
 export const USERNAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,31}$/;
 
 export function loadAuthConfig(env: Record<string, string | undefined>): AuthConfig {
@@ -61,6 +69,12 @@ export function loadAuthConfig(env: Record<string, string | undefined>): AuthCon
       rateLimitApiPerMin: limit("RATE_LIMIT_API_PER_MIN", env.RATE_LIMIT_API_PER_MIN, 600),
       rateLimitHeavyPerMin: limit("RATE_LIMIT_HEAVY_PER_MIN", env.RATE_LIMIT_HEAVY_PER_MIN, 30),
       rateLimitMcpPerMin: limit("RATE_LIMIT_MCP_PER_MIN", env.RATE_LIMIT_MCP_PER_MIN, 300),
+      loginMaxPerUser: atLeastOne("LOGIN_MAX_PER_USER", env.LOGIN_MAX_PER_USER, 10),
+      loginMaxPerIp: atLeastOne("LOGIN_MAX_PER_IP", env.LOGIN_MAX_PER_IP, 60),
+      rateLimitShareResolvePerMin: limit("RATE_LIMIT_SHARE_RESOLVE_PER_MIN", env.RATE_LIMIT_SHARE_RESOLVE_PER_MIN, 30),
+      rateLimitInviteInfoPerMin: limit("RATE_LIMIT_INVITE_INFO_PER_MIN", env.RATE_LIMIT_INVITE_INFO_PER_MIN, 30),
+      rateLimitRegisterPerHour: limit("RATE_LIMIT_REGISTER_PER_HOUR", env.RATE_LIMIT_REGISTER_PER_HOUR, 10),
+      rateLimitLookupPerMin: limit("RATE_LIMIT_LOOKUP_PER_MIN", env.RATE_LIMIT_LOOKUP_PER_MIN, 60),
     },
     hashCost: { memoryCost: 19456, timeCost: 2 },
   };

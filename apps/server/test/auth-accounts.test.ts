@@ -50,7 +50,7 @@ describe("bootstrap", () => {
   });
 
   test("a weak ADMIN_PASSWORD fails startup with a clear message", async () => {
-    await expect(makeAccounts({ env: { ADMIN_PASSWORD: "short" } })).rejects.toThrow(/ADMIN_PASSWORD rejected/);
+    await expect(makeAccounts({ env: { ADMIN_PASSWORD: "short" } })).rejects.toThrow(/Invalid ADMIN_PASSWORD/);
   });
 
   test("ownerless projects (from none mode) are assigned to the admin, on every accounts start", async () => {

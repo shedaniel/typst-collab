@@ -8,6 +8,10 @@ export interface RuntimeConfig {
   compileQueueTimeoutS: number;
   /** `WS_MAX_BUFFERED_MB`: unsent bytes tolerated per websocket/SSE peer before it is closed with 4408 `slow_consumer` (0 = no cap). */
   wsMaxBufferedMb: number;
+  /** `MAX_COMPILE_MEM_MB`: resident memory of one typst child before its process group is killed (0 = unlimited). */
+  maxCompileMemMb: number;
+  /** `MAX_LSP_MEM_MB`: the same for one tinymist child (0 = unlimited). */
+  maxLspMemMb: number;
   /** `MAX_ZIP_MB`: largest ZIP accepted for import (compressed bytes). */
   maxZipMb: number;
 }
@@ -27,6 +31,8 @@ export function loadRuntimeConfig(env: Record<string, string | undefined>): Runt
     compileQueueMax: whole("COMPILE_QUEUE_MAX", env.COMPILE_QUEUE_MAX, 64, 100_000),
     compileQueueTimeoutS: whole("COMPILE_QUEUE_TIMEOUT_S", env.COMPILE_QUEUE_TIMEOUT_S, 45, 3600),
     wsMaxBufferedMb: whole("WS_MAX_BUFFERED_MB", env.WS_MAX_BUFFERED_MB, 8, 1024),
+    maxCompileMemMb: whole("MAX_COMPILE_MEM_MB", env.MAX_COMPILE_MEM_MB, 1024, 1_000_000),
+    maxLspMemMb: whole("MAX_LSP_MEM_MB", env.MAX_LSP_MEM_MB, 1536, 1_000_000),
     maxZipMb,
   };
 }

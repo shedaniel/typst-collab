@@ -95,4 +95,12 @@ export interface LimitsConfig {
   rateLimitHeavyPerMin: number;
   /** `/mcp` requests per minute per API token (or per account when the cookie is used). */
   rateLimitMcpPerMin: number;
+  /** Failed sign-ins per client address + username (then a progressive lock) / per client address, any username. Minimum 1. */
+  loginMaxPerUser: number;
+  loginMaxPerIp: number;
+  /** Per-address limits of the public endpoints (0 = unlimited): share-link resolve + join, invite info, registration, user lookup (per account). */
+  rateLimitShareResolvePerMin: number;
+  rateLimitInviteInfoPerMin: number;
+  rateLimitRegisterPerHour: number;
+  rateLimitLookupPerMin: number;
 }

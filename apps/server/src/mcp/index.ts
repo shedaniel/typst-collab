@@ -5,6 +5,7 @@ import { authOf } from "../auth";
 import { scopedContext } from "../auth/scoped";
 import { accountAgentIdentity } from "../auth/agents";
 import type { AppContext, Mount } from "../context";
+import { RateLimitedError } from "../core/errors";
 import { log } from "../core/log";
 import type { McpDeps } from "./helpers";
 import { createMcpServer } from "./server";
@@ -83,6 +84,12 @@ export const mount: Mount = (app, ctx) => {
     const restricted = principal.kind === "token" && principal.tokenProjectId ? await ctx.store.getProject(principal.tokenProjectId) : null;
     const deps: McpDeps = {
       ctx: accounts ? scopedContext(ctx, auth, principal) : ctx, actor, publicBase: publicBase(ctx, req),
+      heavyHit: accounts ? () => {
+        const max = auth.config.limits.rateLimitHeavyPerMin;
+        if (max <= 0 || !auth.limits.enforced()) return;
+        const r = auth.rates.hit(`heavy:${auth.limits.rateKey(principal)}`, max, 60_000);
+        if (!r.ok) { auth.limits.noteHit("rate_limit_heavy", principal.userId ?? null); throw new RateLimitedError(`Too many heavy requests (compile, export, regex search). Try again in ${r.retryAfterSec} seconds.`, r.retryAfterSec, "rate_limited_heavy"); }
+      } : undefined,
       signExportLink: accounts ? (projectId, purpose, file, params) => {
         const link = auth.exportLinks.sign(projectId, purpose, file, params);
         auth.audit.log({ kind: "export_link", actorUserId: principal.userId, ip: principal.ip, target: projectId, detail: { purpose, expiresAt: link.expiresAt, via: principal.kind, ...(principal.tokenId ? { tokenId: principal.tokenId } : {}) } });

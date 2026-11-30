@@ -20,14 +20,18 @@ Running, securing, backing up, upgrading and troubleshooting a typst-collab inst
 
 | Line (`msg`) | Meaning |
 |---|---|
-| `AUTH_MODE=none: no authentication; anyone who can reach this server can read and edit every project.` | Only in `none` mode |
-| `created the administrator account "admin" with the default password "admin"; it must be changed at first sign-in ...` | First start in `accounts` mode: the instance is in **setup state** until that password is changed |
+| `AUTH_MODE=none: no authentication; anyone who can reach this server can read and edit every project.` (warning, so `LOG_LEVEL=warn` still shows it) | Only in `none` mode |
+| `created the administrator account "admin" with the default password "admin"; it must be changed at first sign-in ...` (warning) | First start in `accounts` mode: the instance is in **setup state** until that password is changed |
 | `created the administrator account "<name>" from ADMIN_USERNAME/ADMIN_PASSWORD` | First start with `ADMIN_PASSWORD` set: no forced change |
 | `assigned N ownerless project(s) to "admin"` | First start in `accounts` mode on data from a pre-auth or `none` install: every existing project now belongs to the first administrator |
-| `typst-collab listening` (`port`, `dataDir`, `s3`, `auth`) | Ready. `auth` shows the mode in effect |
+| `setup pending: the administrator "admin" still has the default password ...` (warning) | Repeated at **every** start while the setup state lasts |
+| `typst-collab listening` (`port`, `dataDir`, `s3`, `authMode`, `trustProxy`, `cookieSecure`, `setupRequired`) | Ready, with the settings that matter for security in one line |
+| `static assets: serving prebuilt brotli (.br) files from the web build` | The image ships `.br` files next to the web build; nothing is compressed at run time |
 | `fonts: font pack loaded` | The font pack was found (`faces` count) |
 
-An invalid configuration value stops the process with `error: Invalid <NAME>: ...` and a stack excerpt before any of the above (and, with `restart: unless-stopped`, Docker keeps retrying: the same error repeats in the log). An `ADMIN_PASSWORD` that is too short or too common stops it with `ADMIN_PASSWORD rejected: ...`. Health: `curl http://HOST:3000/api/health`, and `GET /api/auth/config` shows `mode` and `setupRequired`.
+An invalid configuration value stops the process with **one line on stderr**, `fatal: Invalid <NAME>: ...`, exit code 1 (no stack trace; set `LOG_LEVEL=debug` to see one), before anything is opened; with `restart: unless-stopped` Docker keeps retrying and the same line repeats in the log. An `ADMIN_PASSWORD` that is too short or too common is rejected the same way (`fatal: Invalid ADMIN_PASSWORD: ...`) **before** the S3 bucket is touched, but only while no account exists yet (it is ignored afterwards).
+
+**Admin CLI.** `docker compose exec app typst-collab-admin <command>` (the image's wrapper for `bun /app/apps/server/src/cli/admin.ts`) prints only its result or a one-line error and exits 0 / 1 (2 for a usage error). From a source checkout use `bun run --silent admin <command>` (plain `bun run admin` also prints Bun's `$ bun ...` and `error: script ... exited` lines).
 
 ## Administration
 
@@ -46,10 +50,10 @@ Things that need the CLI or API:
 - **Command-line tool** (works on the same database, also while the server runs). From the compose directory:
 
   ```bash
-  docker compose exec app bun run admin list-users
-  docker compose exec app bun run admin create-user alice                 # prints a one-time temporary password
-  docker compose exec app bun run admin create-user bob --admin --password 'a long passphrase' --name "Bob B."
-  docker compose exec app bun run admin reset-password alice              # prints a one-time temporary password, signs alice out, clears her lockout
+  docker compose exec app typst-collab-admin list-users
+  docker compose exec app typst-collab-admin create-user alice                 # prints a one-time temporary password
+  docker compose exec app typst-collab-admin create-user bob --admin --password 'a long passphrase' --name "Bob B."
+  docker compose exec app typst-collab-admin reset-password alice              # prints a one-time temporary password, signs alice out, clears her lockout
   ```
 
   (The `$ bun run ...` echo lines and, on failure, `error: script "admin" exited with code 1` are Bun's own and harmless.) Coolify: use the service's terminal, same commands.
@@ -125,7 +129,7 @@ How the server decides (verified against a running instance):
 
 | What | How |
 |---|---|
-| A person's password | *Admin > Users > Reset password* or `docker compose exec app bun run admin reset-password <user>` |
+| A person's password | *Admin > Users > Reset password* or `docker compose exec app typst-collab-admin reset-password <user>` |
 | One person's sessions | *Admin > Users > Sessions…* (or the person: *Account > Sessions > Sign out everywhere*) |
 | All sessions (e.g. after a suspected leak) | `docker compose exec app bun -e 'import {Database} from "bun:sqlite"; new Database("/data/typst-collab.db").run("DELETE FROM sessions")'` (everyone, guests included, must sign in again) |
 | An agent token | *Account > Agent tokens > Revoke* (admins: `DELETE /api/admin/tokens/:id`) |
@@ -133,6 +137,10 @@ How the server decides (verified against a running instance):
 | Signed export links (valid 10 minutes) | `docker compose exec app bun -e 'import {Database} from "bun:sqlite"; new Database("/data/typst-collab.db").run("DELETE FROM settings WHERE key = ?", ["export_link_secret"])'` (a new key is generated on next use; every outstanding link stops working) |
 | MinIO / S3 credentials | Change `MINIO_ROOT_USER/PASSWORD` and `S3_*` together; see the first entries of [Troubleshooting](#troubleshooting) about credentials stored in the MinIO volume |
 | The first administrator's default password | Sign in once and choose a new one; `ADMIN_PASSWORD` only matters on the very first start |
+
+### Sign-in locks and shared addresses
+
+Failed sign-ins are counted **per client address + username** (`LOGIN_MAX_PER_USER`, 10) and **per client address** over all usernames (`LOGIN_MAX_PER_IP`, 60); the persisted lock is progressive: 1 minute, then doubled by every further failure after it expires, **capped at 15 minutes** per address + username and 1 hour per address; a successful sign-in clears the counter. Because the counters include the address, a remote attacker cannot lock the real owner out of their own account from another address, and unknown usernames are counted and answered exactly like known ones, so the response never tells whether an account exists. The price is the **shared address**: everybody behind one NAT or proxy (an office, a school, a Tailscale node, or a misconfigured `TRUST_PROXY` that makes every request look like the proxy) shares the 60-failure budget, so one person guessing wrongly can lock the others for up to an hour. For such networks raise `LOGIN_MAX_PER_IP` (and the public endpoints' `RATE_LIMIT_*` variables) and make sure `TRUST_PROXY` is the exact number of proxies in front of the app. The locks are in the database (they survive restarts); `typst-collab-admin reset-password <user>` also clears the user's locks. Details: [Configuration](CONFIGURATION.md#rate-limits).
 
 ## Backup and restore
 
@@ -200,9 +208,9 @@ Citation lookup (`/api/cite/lookup`) needs outbound HTTPS to `api.crossref.org`,
 
 | Symptom | Cause and fix |
 |---|---|
-| **Everything answers `403 setup_required`**; the app shows a "Choose a new password" screen | The instance is still on the default `admin`/`admin` password. Sign in as the administrator and choose a new password. Locked out of that? `docker compose exec app bun run admin reset-password admin` (this also ends the setup state). To avoid it, set `ADMIN_PASSWORD` before the first start |
+| **Everything answers `403 setup_required`**; the app shows a "Choose a new password" screen | The instance is still on the default `admin`/`admin` password. Sign in as the administrator and choose a new password. Locked out of that? `docker compose exec app typst-collab-admin reset-password admin` (this also ends the setup state). To avoid it, set `ADMIN_PASSWORD` before the first start |
 | **Locked out** (`429 too_many_attempts`, "Try again in N seconds") | 10 wrong passwords for one address+username within 15 minutes lock that pair for a minute, doubling with every further failure (max 24 h). Wait, or reset the password with the CLI (it clears the lockout). Behind a proxy with `TRUST_PROXY=0` all users share the proxy's address and lock each other out: set `TRUST_PROXY` |
-| **Lost the admin password / no administrator can sign in** | `docker compose exec app bun run admin reset-password <username>` prints a one-time temporary password (list users with `list-users`) |
+| **Lost the admin password / no administrator can sign in** | `docker compose exec app typst-collab-admin reset-password <username>` prints a one-time temporary password (list users with `list-users`) |
 | **Login seems to work, then you are signed out again** (cookie not set) | The session cookie is `Secure` (`COOKIE_SECURE=true`, or the proxy reports HTTPS) but the browser uses plain `http://`: browsers discard `Secure` cookies over HTTP. Use HTTPS, or `COOKIE_SECURE=false`/`auto` for plain-HTTP access. The reverse also happens: a missing `X-Forwarded-Proto` gives a non-`Secure` cookie over HTTPS: set `PUBLIC_URL` and `COOKIE_SECURE=true` |
 | **`403 bad_origin` ("Cross-origin request refused") on login or edits** behind a proxy | The browser's `Origin` is not the origin the server believes it is. Set `PUBLIC_URL` to the exact URL users type, set `TRUST_PROXY` to the number of proxies (`1`), and make the proxy pass `Host`/`X-Forwarded-Host`. Extra origins: `ALLOWED_ORIGINS`. Websockets fail the same way (HTTP 403 on the upgrade) |
 | **`403 origin_required`** from a script using a session cookie | Requests carrying a cookie need an `Origin` (or `Sec-Fetch-Site`) header. Scripts should use a header `Origin: <your URL>` or, for agents, an MCP token |

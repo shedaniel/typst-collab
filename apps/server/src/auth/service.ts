@@ -6,7 +6,7 @@ import { log } from "../core/log";
 import { AuditLog } from "./audit";
 import { authorize } from "./authorize";
 import { readSessionCookie } from "./cookies";
-import { AttemptLimiter } from "./limiter";
+import { AttemptLimiter, IP_LOCK_CAP_MS, USER_LOCK_CAP_MS } from "./limiter";
 import { checkPassword, Passwords } from "./passwords";
 import { clientIp, cookieSecure } from "./request";
 import { ProjectAccessRepo, type RoleInfo } from "./roles";
@@ -23,8 +23,6 @@ import { ExportLinks } from "./export-links";
 import type { Action, AuthConfig, Decision, Principal, Resource } from "./types";
 import { toAuthUser, UsersRepo, type UserRow } from "./users";
 
-export const LOGIN_MAX_PER_USER_IP = 10;
-export const LOGIN_MAX_PER_IP = 60;
 const MAX_USERNAME = 64;
 const MAX_PASSWORD_INPUT = 1024;
 
@@ -142,15 +140,23 @@ export class AuthService {
       const isDefault = adminPassword === null;
       if (!isDefault) {
         const problem = checkPassword(adminPassword);
-        if (problem) throw new Error(`ADMIN_PASSWORD rejected: ${problem.message}`);
+        if (problem) throw new Error(`Invalid ADMIN_PASSWORD: ${problem.message}`);
       }
       const hash = await this.passwords.hash(adminPassword ?? "admin");
-      const admin = this.users.create({ username: adminUsername, passwordHash: hash, role: "admin", mustChangePassword: isDefault }, this.now());
-      if (isDefault) this.settings.set("setup_pending", admin.id); // setup ends when THIS account's default password is replaced
-      this.audit.log({ kind: "bootstrap_admin", actorUserId: admin.id, target: admin.username, detail: { defaultPassword: isDefault } });
-      log.info(isDefault
-        ? `created the administrator account "${adminUsername}" with the default password "admin"; it must be changed at first sign-in (the instance is locked down until then)`
-        : `created the administrator account "${adminUsername}" from ADMIN_USERNAME/ADMIN_PASSWORD`);
+      // The hash above is awaited, so another bootstrap (a second start-up on the same database, a second call) may have created the account
+      // meanwhile: the check and the creation happen in ONE immediate transaction, so exactly one administrator and one setup state result.
+      let created: UserRow | null = null;
+      this.db.transaction(() => {
+        if (this.users.count() !== 0) return;
+        created = this.users.create({ username: adminUsername, passwordHash: hash, role: "admin", mustChangePassword: isDefault }, this.now());
+        if (isDefault) this.settings.set("setup_pending", created.id); // setup ends when THIS account's default password is replaced
+        this.audit.log({ kind: "bootstrap_admin", actorUserId: created.id, target: created.username, detail: { defaultPassword: isDefault } });
+      }).immediate();
+      if (created) {
+        const admin = created as UserRow;
+        if (isDefault) log.warn(`created the administrator account "${adminUsername}" with the default password "admin"; it must be changed at first sign-in (the instance is locked down until then)`, { user: admin.username });
+        else log.info(`created the administrator account "${adminUsername}" from ADMIN_USERNAME/ADMIN_PASSWORD`);
+      }
     }
     const admin = this.users.firstAdmin();
     if (admin) {
@@ -375,8 +381,8 @@ export class AuthService {
     else ok = await this.passwords.verify(password, user.password_hash);
     if (!ok || !user || user.disabled) {
       this.audit.log({ kind: "login_fail", actorUserId: user?.id ?? null, ip: ctx.ip, target: lname, detail: { reason: !user ? "unknown_user" : user.disabled && ok ? "disabled" : "bad_password" } });
-      const lock = this.limiter.fail(k1, LOGIN_MAX_PER_USER_IP);
-      const lockIp = this.limiter.fail(k2, LOGIN_MAX_PER_IP);
+      const lock = this.limiter.fail(k1, this.config.limits.loginMaxPerUser, USER_LOCK_CAP_MS);
+      const lockIp = this.limiter.fail(k2, this.config.limits.loginMaxPerIp, IP_LOCK_CAP_MS);
       const started = lock ?? lockIp;
       if (started) this.audit.log({ kind: "lockout", ip: ctx.ip, target: lname, detail: { seconds: started } });
       throw new AppError(401, "invalid_credentials", "Invalid username or password.");
@@ -409,7 +415,7 @@ export class AuthService {
     if (!gate.allowed) throw new AppError(429, "too_many_attempts", `Too many failed attempts. Try again in ${formatWait(gate.retryAfterSec)}.`, { retryAfterSec: gate.retryAfterSec });
     if (current.length > MAX_PASSWORD_INPUT || !(await this.passwords.verify(current, user.password_hash))) {
       this.audit.log({ kind: "password_change_fail", actorUserId: user.id, ip: p.ip });
-      const lock = this.limiter.fail(key, LOGIN_MAX_PER_USER_IP);
+      const lock = this.limiter.fail(key, this.config.limits.loginMaxPerUser, USER_LOCK_CAP_MS);
       if (lock) this.audit.log({ kind: "lockout", actorUserId: user.id, ip: p.ip, target: user.username, detail: { seconds: lock, via: "change-password" } });
       throw new AppError(403, "invalid_credentials", "The current password is not correct.");
     }

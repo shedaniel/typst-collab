@@ -66,7 +66,7 @@ created the administrator account "admin" with the default password "admin"; it 
 2. You are taken to **"Choose a new password"** (10+ characters). Until you have done this the instance is in *setup state*: only sign-in, password change and sign-out work, and registration, share links, tokens and every project return `403 setup_required`. This does not stop someone who reaches a fresh instance before you: whoever signs in first with `admin`/`admin` chooses the password and owns the instance. **If the server is reachable beyond your own machine or LAN, set `ADMIN_PASSWORD` before the first start** (below).
 3. Create accounts under **Admin > Users** (or send invites), and start working.
 
-To skip the default password, set the first administrator in `.env` **before the first start**: `ADMIN_USERNAME=alice` and `ADMIN_PASSWORD=<10+ characters>` (no forced change then). These two variables are only read when no user exists yet; changing them later has no effect (use the account page or `docker compose exec app bun run admin reset-password <user>`).
+To skip the default password, set the first administrator in `.env` **before the first start**: `ADMIN_USERNAME=alice` and `ADMIN_PASSWORD=<10+ characters>` (no forced change then). These two variables are only read when no user exists yet; changing them later has no effect (use the account page or `docker compose exec app typst-collab-admin reset-password <user>`).
 
 If the data already contains projects (an upgrade from the pre-accounts version, or a previous `AUTH_MODE=none` run), the first start also assigns **all of them to the administrator** (`assigned N ownerless project(s) to "admin"`). See [Upgrading](#upgrading).
 
@@ -191,9 +191,9 @@ Admins get an **Admin** area: **Users** (create, roles, disable, reset password,
 Command line, on the same database (also while the server runs):
 
 ```bash
-docker compose exec app bun run admin list-users
-docker compose exec app bun run admin create-user alice [--admin] [--password '...'] [--name "Alice"]
-docker compose exec app bun run admin reset-password alice     # prints a one-time temporary password
+docker compose exec app typst-collab-admin list-users
+docker compose exec app typst-collab-admin create-user alice [--admin] [--password '...'] [--name "Alice"]
+docker compose exec app typst-collab-admin reset-password alice     # prints a one-time temporary password
 ```
 
 **Locked out?** There is no e-mail reset by design. `reset-password <admin>` prints a temporary password, signs that user out everywhere, clears their lockout and ends the setup state; the user must choose a new password at the next sign-in. On Coolify run the same commands in the service terminal.
@@ -288,7 +288,7 @@ Needs docker (or `E2E_S3_ENDPOINT`), `typst`/`tinymist` from `.tools` (`scripts/
 
 | Symptom | Fix |
 |---|---|
-| Every call answers `403 setup_required` / "Choose a new password" | The default `admin`/`admin` password is still in place: sign in and change it. Forgot it already? `docker compose exec app bun run admin reset-password admin` |
+| Every call answers `403 setup_required` / "Choose a new password" | The default `admin`/`admin` password is still in place: sign in and change it. Forgot it already? `docker compose exec app typst-collab-admin reset-password admin` |
 | Locked out, `429 too_many_attempts` | Wait for the countdown, or reset the password with the CLI (clears the lockout). Behind a proxy set `TRUST_PROXY` so users are not counted as one address |
 | Login "works" but you are signed out immediately (cookie not set) | `Secure` cookie over plain HTTP (`COOKIE_SECURE=true` with an `http://` URL; browsers drop it). Use HTTPS or `COOKIE_SECURE=auto` |
 | `403 bad_origin` behind a proxy | Set `PUBLIC_URL` to the URL users type and `TRUST_PROXY=1`; make the proxy pass `Host` / `X-Forwarded-Host`; extra origins go in `ALLOWED_ORIGINS` |

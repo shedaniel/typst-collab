@@ -122,7 +122,9 @@ describe("agent sessions", () => {
   test("thinning keeps agent baselines younger than 7 days", () => {
     const repo = store().versions;
     const snap = { files: { "main.typ": "x" }, assets: {}, mainFile: "main.typ" };
-    const now = Date.now();
+    // a fixed clock in the middle of an hour and of a (UTC) day: thinning buckets by hour / day, so "one minute later" and "one hour later" must not
+    // be able to straddle a bucket boundary depending on when the test happens to run
+    const now = Date.UTC(2026, 5, 15, 12, 30, 0);
     const day = 24 * 3_600_000;
     const young = [1, 2, 3].map((d) => repo.insert(id, { kind: "agent", label: "Before A", snapshot: snap }, now - d * day));
     const sameHourAutos = [0, 1].map((m) => repo.insert(id, { kind: "auto", snapshot: snap }, now - 2 * day + m * 60_000));

@@ -124,7 +124,8 @@ COPY --chown=bun:bun packages/shared packages/shared
 COPY --chown=bun:bun apps/server apps/server
 COPY --from=web-build --chown=bun:bun /app/apps/web/dist apps/web/dist
 
-RUN mkdir -p /data && chown bun:bun /data
+RUN mkdir -p /data && chown bun:bun /data \
+ && printf '#!/bin/sh\nexec bun /app/apps/server/src/cli/admin.ts "$@"\n' > /usr/local/bin/typst-collab-admin && chmod 0755 /usr/local/bin/typst-collab-admin
 VOLUME ["/data"]
 USER bun
 EXPOSE 3000

@@ -8,6 +8,7 @@ import { exportCapabilities, pdfArgs } from "./capabilities";
 import { parseDiagnostics } from "./diagnostics";
 import { assembleIndex, buildProbe, PROBE_LABEL, probeLabels, scanSources } from "./locate";
 import { exec } from "./exec";
+import { childEnv } from "./child-env";
 import { Coalescer, Semaphore } from "./sync";
 
 export const COMPILE_TIMEOUT_MS = 30_000;
@@ -90,7 +91,7 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
   const indexCache = new Map<string, { key: string; value: IndexResult }>();
   const packageDir = join(config.packageCacheDir, "typst");
 
-  async function runTypst(lease: WorkspaceLease, main: string, opts: CompileOptions | null, extra: string[], missing: string[], signal?: AbortSignal): Promise<CompileOutput> {
+  async function runTypst(projectId: string, lease: WorkspaceLease, main: string, opts: CompileOptions | null, extra: string[], missing: string[], signal?: AbortSignal): Promise<CompileOutput> {
     const out = await mkdtemp(join(tmpdir(), "typst-collab-"));
     const started = performance.now();
     try {
@@ -109,12 +110,8 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
         cwd: lease.dir,
         timeoutMs: COMPILE_TIMEOUT_MS,
         signal,
-        env: {
-          ...process.env,
-          NO_COLOR: "1",
-          TYPST_PACKAGE_CACHE_PATH: packageDir,
-          TYPST_PACKAGE_PATH: packageDir,
-        },
+        memory: { limitMb: rt.maxCompileMemMb, kind: "compile", projectId },
+        env: childEnv({ NO_COLOR: "1", TYPST_PACKAGE_CACHE_PATH: packageDir, TYPST_PACKAGE_PATH: packageDir }),
       });
       if (signal?.aborted) throw new ClientClosedError(); // every caller left while it ran: the process was killed, nothing to report
 
@@ -122,7 +119,9 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
       const scrub = (d: Diagnostic): Diagnostic => ({ ...d, message: d.message.replaceAll(`${lease.dir}/`, "") });
       const hasError = diagnostics.some((d) => d.severity === "error");
       const failed = run.code !== 0;
-      if (run.timedOut) {
+      if (run.memoryKilled !== undefined) {
+        diagnostics.unshift({ file: null, line: 1, column: 1, severity: "error", message: `Compilation exceeded the memory limit (${rt.maxCompileMemMb} MB) and was stopped. Look for a huge range, array or repeated content, or ask the administrator to raise MAX_COMPILE_MEM_MB.` });
+      } else if (run.timedOut) {
         diagnostics.unshift({ file: null, line: 1, column: 1, severity: "error", message: `Compilation timed out after ${COMPILE_TIMEOUT_MS / 1000}s` });
       } else if (failed && !hasError) {
         diagnostics.unshift({ file: null, line: 1, column: 1, severity: "error", message: run.stderr.trim().slice(0, 2000) || `typst exited with code ${run.code}` });
@@ -162,7 +161,7 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
       try {
         await lease.flush();
         const missing = (await store.missingAssets?.(projectId).catch(() => [])) ?? [];
-        return await limiter.run(() => runTypst(lease, main, opts, extra, missing, signal), signal);
+        return await limiter.run(() => runTypst(projectId, lease, main, opts, extra, missing, signal), signal);
       } finally {
         lease.release();
       }
@@ -197,12 +196,14 @@ export function createCompileService(ctx: Pick<AppContext, "config" | "store">):
             await mkdir(packageDir, { recursive: true });
             const run = await exec(config.typstBin, args, {
               cwd: lease.dir, timeoutMs: COMPILE_TIMEOUT_MS, input: buildProbe(entry, probeLabels(scan)),
-              env: { ...process.env, NO_COLOR: "1", TYPST_PACKAGE_CACHE_PATH: packageDir, TYPST_PACKAGE_PATH: packageDir },
+              memory: { limitMb: rt.maxCompileMemMb, kind: "compile", projectId },
+              env: childEnv({ NO_COLOR: "1", TYPST_PACKAGE_CACHE_PATH: packageDir, TYPST_PACKAGE_PATH: packageDir }),
             });
             const diagnostics = parseDiagnostics(run.stderr).slice(0, MAX_DIAGNOSTICS).map((d) => ({ ...d, message: d.message.replaceAll(`${lease.dir}/`, "") }));
             const durationMs = Math.round(performance.now() - started);
             if (run.code !== 0 || run.timedOut) {
-              if (!diagnostics.some((d) => d.severity === "error")) {
+              if (run.memoryKilled !== undefined) diagnostics.unshift({ file: null, line: 1, column: 1, severity: "error", message: `Compilation exceeded the memory limit (${rt.maxCompileMemMb} MB) and was stopped.` });
+              else if (!diagnostics.some((d) => d.severity === "error")) {
                 diagnostics.unshift({ file: null, line: 1, column: 1, severity: "error", message: run.timedOut ? "Compilation timed out" : run.stderr.trim().slice(0, 2000) || `typst exited with code ${run.code}` });
               }
               return { ok: false as const, result: { ok: false, diagnostics, durationMs } };

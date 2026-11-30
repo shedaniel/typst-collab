@@ -1,6 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { customAlphabet } from "nanoid";
 import * as Y from "yjs";
+import { randomBytes } from "node:crypto";
+import { Settings } from "../auth/settings";
 import {
   DEFAULT_MAIN_FILE, MAX_ASSET_BYTES, MAX_TEXT_BYTES, TEXT_EXTENSIONS, getAssets, getDirs, getFiles, getMainFile, getMeta, getThreads,
   guessMime, isTextPath, isTypstPath, normalizePath, readThread, resolveAnchor,
@@ -29,6 +31,16 @@ import { WorkspaceManager } from "./workspace";
 
 const newProjectId = customAlphabet("abcdefghijklmnopqrstuvwxyz0123456789", 10);
 const AUTO_SNAPSHOT_MS = 5 * 60_000;
+/** Server secret for the workspace directory names (generated once, kept in `settings`; the workspaces themselves are rebuilt at every start). */
+function workspaceSecret(db: Database): Buffer {
+  const settings = new Settings(db);
+  const have = settings.get<string>("workspace_dir_secret");
+  if (typeof have === "string" && have.length >= 40) return Buffer.from(have, "base64");
+  const fresh = randomBytes(32);
+  settings.set("workspace_dir_secret", fresh.toString("base64"));
+  return fresh;
+}
+
 const GC_EVERY_MS = 6 * 3_600_000;
 const GC_MIN_AGE_MS = 3_600_000;
 /** Versions younger than this cannot be deleted; agent-session baselines are protected for a week. */
@@ -110,7 +122,7 @@ export class ProjectStoreImpl implements ProjectStore {
     });
     this.usage = new UsageTracker(o.db, this.docs, this.versions);
     if (!o.trackUsage) this.versions.onChange = undefined; // `none` mode: no accounting
-    this.workspaces = new WorkspaceManager(`${o.config.dataDir}/workspaces`, this.docs, this.blobs, o.workspace);
+    this.workspaces = new WorkspaceManager(`${o.config.dataDir}/workspaces`, this.docs, this.blobs, o.workspace, workspaceSecret(o.db));
     if (o.tickMs !== 0) {
       let ticks = 0;
       this.tick = setInterval(() => {

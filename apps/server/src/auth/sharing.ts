@@ -43,6 +43,7 @@ export function mountSharingRoutes(app: Hono, auth: AuthService, store: ProjectS
   const principalOf = (c: Context): Principal => c.get("principal");
   const baseUrl = (c: Context) => auth.publicUrl ?? requestOrigin(c.req.raw, auth.config.trustProxy);
   const limit = (c: Context, bucket: string, max: number, windowMs: number, key = ip(c) ?? "unknown") => {
+    if (max <= 0) return; // 0 = unlimited (RATE_LIMIT_*)
     const r = auth.rates.hit(`${bucket}:${key}`, max, windowMs);
     if (!r.ok) {
       c.header("retry-after", String(r.retryAfterSec));
@@ -144,7 +145,7 @@ export function mountSharingRoutes(app: Hono, auth: AuthService, store: ProjectS
 
   app.post("/api/shares/resolve", async (c) => {
     accountsOnly();
-    limit(c, "share", 30, 60_000);
+    limit(c, "share", auth.config.limits.rateLimitShareResolvePerMin, 60_000);
     const p = principalOf(c);
     notRestricted(p);
     const { token } = await json(c, z.object({ token: z.string() }));
@@ -160,7 +161,7 @@ export function mountSharingRoutes(app: Hono, auth: AuthService, store: ProjectS
 
   app.post("/api/shares/:token/join", async (c) => {
     accountsOnly();
-    limit(c, "share", 30, 60_000);
+    limit(c, "share", auth.config.limits.rateLimitShareResolvePerMin, 60_000);
     const p = principalOf(c);
     notRestricted(p);
     const body = await json(c, z.object({ displayName: z.string().optional() }));
@@ -207,7 +208,7 @@ export function mountSharingRoutes(app: Hono, auth: AuthService, store: ProjectS
   app.get("/api/users/lookup", (c) => {
     accountsOnly();
     const p = principalOf(c);
-    limit(c, "lookup", 60, 60_000, p.userId ?? "x");
+    limit(c, "lookup", auth.config.limits.rateLimitLookupPerMin, 60_000, p.userId ?? "x");
     const q = (c.req.query("q") ?? "").trim().slice(0, 64);
     if (!q) return c.json([]);
     return c.json(auth.users.search(q, p.userId ?? null, 10).map(toUserRef));
@@ -283,7 +284,7 @@ export function mountSharingRoutes(app: Hono, auth: AuthService, store: ProjectS
 
   app.get("/api/invites/:token", async (c) => {
     accountsOnly();
-    limit(c, "invite-info", 30, 60_000);
+    limit(c, "invite-info", auth.config.limits.rateLimitInviteInfoPerMin, 60_000);
     notRestricted(principalOf(c));
     const inv = auth.invites.byToken(c.req.param("token") ?? "");
     const bad = (reason: "unknown" | "expired" | "used" | "closed" | "unavailable"): InviteLookup => ({ valid: false, reason });
@@ -317,7 +318,7 @@ export function mountSharingRoutes(app: Hono, auth: AuthService, store: ProjectS
 
   app.post("/api/invites/:token/register", async (c) => {
     accountsOnly();
-    limit(c, "register", 10, HOUR);
+    limit(c, "register", auth.config.limits.rateLimitRegisterPerHour, HOUR);
     notRestricted(principalOf(c));
     const b = await json(c, registerBody);
     if (auth.registration() === "closed") throw new AppError(403, "registration_closed", "Registration is closed on this server.");
@@ -351,7 +352,7 @@ export function mountSharingRoutes(app: Hono, auth: AuthService, store: ProjectS
 
   app.post("/api/auth/register", async (c) => {
     accountsOnly();
-    limit(c, "register", 10, HOUR);
+    limit(c, "register", auth.config.limits.rateLimitRegisterPerHour, HOUR);
     notRestricted(principalOf(c));
     const b = await json(c, registerBody);
     if (auth.registration() !== "open") throw new AppError(403, "registration_closed", "Open registration is not enabled on this server.");

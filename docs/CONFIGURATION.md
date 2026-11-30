@@ -40,7 +40,7 @@ Back to the [README](../README.md) · see also [Operations](OPERATIONS.md), [MCP
 |---|---|---|
 | `AUTH_MODE` | `accounts` | `accounts`: sign-in, roles, share links, quotas, MCP tokens. `none`: **no authentication at all**, behaves like the pre-auth version ([details](../README.md#auth_modenone-lan-and-legacy-installs)). Any other value stops the server |
 | `ADMIN_USERNAME` | `admin` | **First start only** (no user exists yet): username of the first administrator. 2-32 characters: letters, digits, `.`, `_`, `-`, starting with a letter or digit |
-| `ADMIN_PASSWORD` | _(empty)_ | **First start only.** Empty = the administrator is `admin`/`admin` and the instance is in *setup state* until the password is changed. If set, the account is created with it and no change is forced. Must satisfy the password policy (10-256 characters, not on the common-password list, not equal to the username), otherwise the server **does not start** (`ADMIN_PASSWORD rejected: ...`). Changing either variable later has no effect |
+| `ADMIN_PASSWORD` | _(empty)_ | **First start only.** Empty = the administrator is `admin`/`admin` and the instance is in *setup state* until the password is changed. If set, the account is created with it and no change is forced. Must satisfy the password policy (10-256 characters, not on the common-password list, not equal to the username), otherwise the server **does not start** (`fatal: Invalid ADMIN_PASSWORD: ...`, checked before the S3 bucket is touched). Changing either variable later has no effect |
 | `REGISTRATION` | `closed` | *runtime.* `closed`: only admins create accounts; `invite`: accounts are created from invite links; `open`: anyone can register at `/register` (and invites work) |
 | `ALLOWED_ORIGINS` | _(empty)_ | Comma-separated browser origins (`https://a.example.com,https://b.example.com`, scheme + host [+ port], no path) that may call the API with credentials and open websockets, **in addition to** the page's own origin and `PUBLIC_URL`. Mutating requests and websocket upgrades from any other `Origin` get `403 bad_origin` |
 | `COOKIE_SECURE` | `auto` | Session cookie flavour. `auto`: `Secure` + `__Host-tc_session` when the request is HTTPS (via `X-Forwarded-Proto` from a trusted proxy, or because `PUBLIC_URL` is an `https://` URL for this host), otherwise plain `tc_session`. `true`: always Secure (login does not work over plain HTTP). `false`: never Secure |
@@ -84,7 +84,18 @@ In-memory, per process, `accounts` mode only. `0` disables a limit. Environment 
 | `RATE_LIMIT_HEAVY_PER_MIN` | `30` | Compile, export, `check` and page-render requests per minute (stricter bucket) |
 | `RATE_LIMIT_MCP_PER_MIN` | `300` | `/mcp` requests per minute per API token |
 
-Fixed (not configurable): sign-in 10 failures per 15 minutes per address+username, then a lockout of 1 minute that doubles with each further failure (max 24 h), plus 60 failures per address; share-link/invite lookups 30 per minute per address; registrations 10 per hour per address; user lookup 60 per minute per user.
+**Public endpoints and sign-in (per client address; `0` disables the three rate limits, never the sign-in lock).** Environment only.
+
+| Variable | Default | Description |
+|---|---|---|
+| `LOGIN_MAX_PER_USER` | `10` | Failed sign-ins per address + username (1-100000) before a progressive lock: 1 minute, doubled by each further failure, **capped at 15 minutes**. A success clears it. Unknown usernames are counted and answered exactly like known ones (no enumeration). The counter is per address, so a remote attacker cannot lock the real owner out from another address |
+| `LOGIN_MAX_PER_IP` | `60` | Failed sign-ins per address over all usernames (1-100000) before the same progressive lock, capped at 1 hour. Everyone behind one NAT shares it: raise it for a large office / school (see [Operations](OPERATIONS.md#sign-in-locks-and-shared-addresses)) |
+| `RATE_LIMIT_SHARE_RESOLVE_PER_MIN` | `30` | Share-link resolve and join requests per minute per address |
+| `RATE_LIMIT_INVITE_INFO_PER_MIN` | `30` | Invite-link lookups per minute per address |
+| `RATE_LIMIT_REGISTER_PER_HOUR` | `10` | Registrations (invite or open registration) per hour per address |
+| `RATE_LIMIT_LOOKUP_PER_MIN` | `60` | User look-ups (the share dialog's name search) per minute per account |
+
+Fixed (not configurable): the password-change attempt lock follows `LOGIN_MAX_PER_USER`; WebSocket handshakes and `/api/health` are not rate limited here (`MAX_WS_PER_IP` caps connections).
 
 ## Resource caps (both auth modes)
 
@@ -96,6 +107,8 @@ These protect the host and apply with `AUTH_MODE=none` too. Environment only.
 | `LSP_MAX_SESSIONS` | `40` | 0-10000 | Language servers (one `tinymist` process each, roughly 65-95 MB) running at once across all users. Over it the websocket closes with `1013` and the editor retries. `0` = unlimited |
 | `COMPILE_QUEUE_MAX` | `64` | 0-100000 | Compiles/exports/renders allowed to **wait** for a free compiler slot; the next gets `503 busy` + `Retry-After`. `0` = unbounded |
 | `COMPILE_QUEUE_TIMEOUT_S` | `45` | 0-3600 | Longest a compile may wait for a slot before `503 busy`. `0` = no timeout |
+| `MAX_COMPILE_MEM_MB` | `1024` | 0-1000000 | Resident memory of one `typst` child; above it the process group is killed (checked every 250 ms) and the compile fails with "Compilation exceeded the memory limit". `0` = unlimited. Counted in the `limit_hits` audit entries as `memory_limit` |
+| `MAX_LSP_MEM_MB` | `1536` | 0-1000000 | The same for one `tinymist` child: the editor's language-server socket closes with `1011` "Language server exceeded the memory limit" (it reconnects). `0` = unlimited |
 | `WS_MAX_BUFFERED_MB` | `8` | 0-1024 | Unsent bytes tolerated per websocket peer (plus its biggest message); a peer that stops reading is closed with `4408 slow_consumer` and reconnects. `0` = no cap |
 
 ## Storage (S3 / MinIO)

@@ -8,7 +8,7 @@
  *                                                                    without --password a temporary one is generated and printed
  *   bun run admin list-users
  *
- *   docker compose exec app bun run admin reset-password admin
+ *   docker compose exec app typst-collab-admin reset-password admin     (the image's wrapper for `bun /app/apps/server/src/cli/admin.ts`)
  *
  * Reads DATA_DIR (and the other AUTH_* variables) from the environment like the server does.
  */
@@ -21,9 +21,9 @@ import { loadConfig } from "../core/config";
 import { AppError } from "../core/errors";
 
 const USAGE = `usage:
-  bun run admin reset-password <username>
-  bun run admin create-user <username> [--admin] [--password <pw>] [--name <display name>]
-  bun run admin list-users`;
+  typst-collab-admin reset-password <username>
+  typst-collab-admin create-user <username> [--admin] [--password <pw>] [--name <display name>]
+  typst-collab-admin list-users`;
 
 function parseCreate(args: string[]) {
   let admin = false, password: string | undefined, name: string | undefined;
@@ -85,4 +85,11 @@ async function main(argv: string[]): Promise<number> {
   }
 }
 
-process.exit(await main(process.argv.slice(2)));
+// Quiet and clean: run directly (`bun src/cli/admin.ts`, or the image's `typst-collab-admin`), failures are one line and an exit code, never a stack.
+try {
+  process.exit(await main(process.argv.slice(2)));
+} catch (e) {
+  console.error(`error: ${e instanceof Error ? e.message : String(e)}`);
+  if (process.env.LOG_LEVEL === "debug" && e instanceof Error && e.stack) console.error(e.stack);
+  process.exit(1);
+}

@@ -16,6 +16,8 @@ import { ipRedaction, redactTokens } from "../auth/redact";
 import { mount as mountCite } from "../cite";
 import { mount as mountCompile } from "../compile";
 import { mount as mountLsp } from "../lsp";
+import { checkPassword } from "../auth/passwords";
+import { onMemoryKill } from "../compile/memwatch";
 import { mount as mountMcp } from "../mcp";
 import { S3BlobStore, type BlobStore } from "./blobstore";
 import { openDb } from "./db";
@@ -60,10 +62,15 @@ async function loadCompileService(ctx: Pick<AppContext, "config" | "store">): Pr
 export async function createApp(opts: CoreOptions) {
   const { config } = opts;
   mkdirSync(config.dataDir, { recursive: true });
-  const blobs = opts.blobs ?? new S3BlobStore(config.s3);
-  await blobs.ready();
   const db = opts.db ?? openDb(`${config.dataDir}/typst-collab.db`);
   const accounts = config.auth.mode === "accounts";
+  // Refuse a rejected ADMIN_PASSWORD now, before anything external is touched (the S3 bucket is created by `blobs.ready()`), not after.
+  if (accounts && config.auth.adminPassword !== null && db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM users").get()!.n === 0) {
+    const problem = checkPassword(config.auth.adminPassword);
+    if (problem) throw new Error(`Invalid ADMIN_PASSWORD: ${problem.message}`);
+  }
+  const blobs = opts.blobs ?? new S3BlobStore(config.s3);
+  await blobs.ready();
   let authRef: AuthService | undefined; // the guard needs the auth service, which needs the store's tables: wired right below
   const store = new ProjectStoreImpl({
     config, db, blobs,
@@ -154,7 +161,9 @@ export async function createApp(opts: CoreOptions) {
     }
   }
 
-  const close = () => { stopUsage(); store.usage.stop(); stopAuthMaintenance(); store.close(); db.close(); };
+  // a child killed for its memory is counted in the aggregated `limit_hits` audit entries (kind `memory_limit`, charged to the project owner)
+  const offMemory = onMemoryKill((e) => auth.limits.noteHit("memory_limit", e.projectId ? auth.access.ownerOf(e.projectId) ?? null : null));
+  const close = () => { offMemory(); stopUsage(); store.usage.stop(); stopAuthMaintenance(); store.close(); db.close(); };
   return { app, ctx, store, db, auth, close };
 }
 

@@ -65,7 +65,8 @@ export function mountSpa(app: Hono, distDir: string, opts: SpaOptions = {}) {
         const info = await stat(path).catch(() => null);
         if (info?.isFile() && info.size > 512 && !sidecars.has(path)) files.push({ path, etag: weakEtag(info.size, info.mtimeMs), size: info.size });
       }
-      await compressor.warm(files, async (p) => new Uint8Array(await Bun.file(p).arrayBuffer()));
+      if (sidecars.size) log.info("static assets: serving prebuilt brotli (.br) files from the web build", { sidecars: sidecars.size, compressedAtRuntime: files.length });
+      if (files.length) await compressor.warm(files, async (p) => new Uint8Array(await Bun.file(p).arrayBuffer()));
     })().catch((e) => log.warn("static precompression aborted", { error: e }));
   }
 

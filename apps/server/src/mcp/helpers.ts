@@ -24,6 +24,8 @@ export interface McpDeps {
    * accounts mode: a signed, expiring download link query for one export (`?exp=..&sig=..`), audited. An API token does not work on the REST API,
    * so without it an agent could only be handed a URL that needs a browser session. Absent in `none` mode (plain links work there).
    */
+  /** accounts mode: count one request against the heavy bucket (`RATE_LIMIT_HEAVY_PER_MIN`); throws a 429 when it is used up. */
+  heavyHit?: () => void;
   signExportLink?: (projectId: string, purpose: "pdf" | "png", file: string, params: URLSearchParams) => { query: string; expiresAt: number };
 }
 

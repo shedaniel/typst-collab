@@ -4,10 +4,13 @@ import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import type { AppConfig, ProjectStore, WorkspaceLease } from "../context";
 import { killTree } from "../compile/exec";
+import { childEnv } from "../compile/child-env";
+import { watchMemory } from "../compile/memwatch";
 import { log } from "../core/log";
 import { FrameDecoder, FrameError, encodeFrame } from "./framing";
 import { tinymistSettings } from "./settings";
 import { CLIENT_ROOT, UriMapper } from "./uris";
+import { messageProblem } from "./confine";
 import { PreviewJumps, type DocPoint } from "./jump";
 
 const MAX_MESSAGE_BYTES = 32 * 1024 * 1024;
@@ -79,6 +82,7 @@ export class LspBridge {
   }
 
   private largestSent = 0;
+  private unwatchMemory: () => void = () => {};
 
   /** The browser went away (or the server is shutting down). */
   close(): void {
@@ -99,7 +103,7 @@ export class LspBridge {
         cwd: real,
         detached: true,
         stdio: ["pipe", "pipe", "pipe"],
-        env: { ...process.env, TYPST_PACKAGE_CACHE_PATH: packageDir, TYPST_PACKAGE_PATH: packageDir, NO_COLOR: "1" },
+        env: childEnv({ TYPST_PACKAGE_CACHE_PATH: packageDir, TYPST_PACKAGE_PATH: packageDir, NO_COLOR: "1" }),
       });
       this.child.once("error", (e) => {
         log.error("lsp: cannot run tinymist", { bin: config.tinymistBin, error: e });
@@ -113,7 +117,11 @@ export class LspBridge {
         this.stderrTail = (this.stderrTail + text).slice(-STDERR_TAIL_BYTES);
       });
       this.child.stdin.on("error", () => undefined); // EPIPE after a crash is reported through `close`
-      this.child.once("close", (code, signal) => this.onExit(code, signal));
+      this.child.once("close", (code, signal) => { this.unwatchMemory(); this.onExit(code, signal); });
+      this.unwatchMemory = watchMemory(this.child.pid, { limitMb: config.runtime.maxLspMemMb, kind: "lsp", projectId: this.projectId, onExceed: (rss) => { // MAX_LSP_MEM_MB: killed by the watchdog
+        log.warn("lsp: tinymist exceeded its memory limit", { project: this.projectId, rssMB: Math.round(rss / 1048576) });
+        this.fail(1011, `Language server exceeded the memory limit (${config.runtime.maxLspMemMb} MB)`);
+      } });
 
       this.unsubscribe = await store.subscribe(this.projectId, (e) => {
         if (e.kind === "tree") void this.repinMain().catch(() => undefined);
@@ -137,7 +145,10 @@ export class LspBridge {
       return this.fail(1007, "Invalid JSON");
     }
     if (typeof msg !== "object" || msg === null) return this.fail(1007, "Invalid JSON-RPC message");
-    if (this.confined && escapesProject(msg)) return this.fail(1008, "File URI outside the project");
+    if (this.confined) {
+      const problem = messageProblem(msg);
+      if (problem) { log.warn("lsp: refused a client message", { project: this.projectId, reason: problem }); return this.fail(1008, "File URI outside the project"); }
+    }
     if (this.confined && msg.method === "workspace/executeCommand") {
       // tinymist commands can export to arbitrary paths / start servers; the editor never sends them (the bridge issues its own)
       if (msg.id != null) this.transport.send(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "executeCommand is not available" } }));
@@ -350,10 +361,7 @@ export class LspBridge {
   }
 }
 
-/** Does the message name (in any `...uri` field) a `file:` URI that is not inside the virtual project root? Document text is never inspected. */
-export function escapesProject(value: unknown, key = ""): boolean {
-  if (typeof value === "string") return /uri$/i.test(key) && /^file:/i.test(value) && !(value === CLIENT_ROOT || value.startsWith(`${CLIENT_ROOT}/`));
-  if (Array.isArray(value)) return value.some((v) => escapesProject(v, key));
-  if (value !== null && typeof value === "object") return Object.entries(value).some(([k, v]) => escapesProject(v, k));
-  return false;
+/** Does the message name a file outside the virtual project root (see `confine.ts`)? Kept for callers that only need the verdict. */
+export function escapesProject(value: unknown): boolean {
+  return messageProblem(value) !== null;
 }

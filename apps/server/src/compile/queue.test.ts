@@ -116,7 +116,7 @@ describe("compile queue (fake typst)", () => {
   const log = join(dir, "log");
   const fake = join(dir, "fake-typst.sh");
   // logs "start <main>", sleeps SLEEP seconds, logs "end <main>", then writes an (empty) output file like typst would
-  writeFileSync(fake, `#!/bin/sh\nfor a; do last=$a; main=$prev; prev=$a; done\necho "start $main" >> "${log}"\nsleep \${FAKE_SLEEP:-1}\necho "end $main" >> "${log}"\n: > "$last"\n`);
+  writeFileSync(fake, `#!/bin/sh\nfor a; do last=$a; main=$prev; prev=$a; done\necho "start $main" >> "${log}"\nsleep \${TYPST_FAKE_SLEEP:-1}\necho "end $main" >> "${log}"\n: > "$last"\n`);
   chmodSync(fake, 0o755);
   writeFileSync(log, "");
   const store = createFakeStore();
@@ -125,13 +125,13 @@ describe("compile queue (fake typst)", () => {
   const starts = () => lines().filter((l) => l.startsWith("start ")).map((l) => l.slice(6));
   const ends = () => lines().filter((l) => l.startsWith("end ")).map((l) => l.slice(4));
   const setup = (runtime: Partial<ReturnType<typeof testConfig>["runtime"]>, sleepS: string) => {
-    process.env.FAKE_SLEEP = sleepS;
+    process.env.TYPST_FAKE_SLEEP = sleepS;
     writeFileSync(log, "");
     const config = { ...testConfig(dir), typstBin: fake };
     config.runtime = { ...config.runtime, ...runtime };
     return { config, compile: createCompileService({ config, store }) };
   };
-  afterAll(() => { delete process.env.FAKE_SLEEP; store.dispose(); rmSync(dir, { recursive: true, force: true }); });
+  afterAll(() => { delete process.env.TYPST_FAKE_SLEEP; store.dispose(); rmSync(dir, { recursive: true, force: true }); });
   const until = async (f: () => boolean, ms = 8000) => { for (const t = Date.now(); !f() && Date.now() - t < ms;) await Bun.sleep(10); expect(f()).toBe(true); };
 
   test("past COMPILE_QUEUE_MAX waiting jobs: 503 busy + Retry-After at once; the queue drains normally", async () => {
