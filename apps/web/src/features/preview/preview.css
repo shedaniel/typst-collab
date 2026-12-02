@@ -32,7 +32,10 @@
 .pv__scroll { flex: 1; min-width: 0; min-height: 0; overflow: auto; touch-action: pan-x pan-y; position: relative; scrollbar-gutter: stable; scroll-behavior: smooth; overscroll-behavior: contain; }
 .pv__scroll.is-stale .pv__pages { opacity: 0.82; filter: saturate(0.8); }
 .pv__pages { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 28px; min-width: min-content; transition: opacity var(--t-med), filter var(--t-med); }
-.pv-page { position: relative; flex: none; background: #fff; box-shadow: var(--page-shadow); border-radius: 1px; }
+.pv-page { position: relative; flex: none; background: #fff; box-shadow: var(--page-shadow); border-radius: 1px; contain: layout style; }
+/* a zoom gesture only moves this container with a transform (see PageView.zoomAt); layout happens once, when the input pauses */
+.pv__pages { transform-origin: 0 0; }
+.pv__pages.is-zooming { will-change: transform; }
 .pv-paint { position: absolute; inset: 0; }
 .pv-canvas { display: block; width: 100%; height: 100%; }
 .pv.is-night .pv-canvas { filter: invert(0.9) hue-rotate(180deg); }
@@ -51,15 +54,20 @@
 .pv__scroll:focus-visible { outline-offset: -2px; }
 
 /* the renderer's text + link layer, over each page canvas */
-.pv-sem { position: absolute; inset: 0; overflow: hidden; line-height: 1; }
+/* The text layer is laid out at 4 px per pt (the renderer's calc(var(--data-text-width) * N) units are pinned to 4px) and scaled to the page by an inline
+   transform, so zooming never restyles its spans. Sizes below are in that 4x space. */
+.pv-sem { position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; line-height: 1; --data-text-width: 4px; --data-text-height: 4px; contain: layout style;
+  /* explicit (not inherited) values: a splitter drag flips `cursor` and `user-select` on <body>, which would otherwise restyle every span here */
+  cursor: auto; user-select: text; -webkit-user-select: text; }
+.pv__scroll.is-measuring .pv-sem { cursor: crosshair; }
 .pv-sem .typst-content-group, .pv-sem .typst-content-text, .pv-sem .typst-content-fallback { position: absolute; display: block; }
 .pv-sem .typst-content-text { color: transparent; white-space: pre; transform-origin: 0 0; cursor: text; }
 .pv-sem .typst-content-text::selection { background: color-mix(in oklch, var(--accent) 30%, transparent); color: transparent; }
 .pv-sem .typst-content-fallback, .pv-sem .typst-content-hint { pointer-events: none; }
 .pv-sem .typst-content-hint { display: none; }
-.pv-sem a.typst-content-link { position: absolute; display: block; cursor: pointer; border-radius: 2px; transition: background var(--t-fast); }
-.pv-sem a.typst-content-link:hover { background: color-mix(in oklch, var(--accent) 16%, transparent); box-shadow: 0 1px 0 var(--accent); }
-.pv-sem a.typst-content-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; background: color-mix(in oklch, var(--accent) 14%, transparent); }
+.pv-sem a.typst-content-link { position: absolute; display: block; cursor: pointer; border-radius: 6px; transition: background var(--t-fast); }
+.pv-sem a.typst-content-link:hover { background: color-mix(in oklch, var(--accent) 16%, transparent); box-shadow: 0 3px 0 var(--accent); }
+.pv-sem a.typst-content-link:focus-visible { outline: 6px solid var(--accent); outline-offset: 3px; background: color-mix(in oklch, var(--accent) 14%, transparent); }
 .pv-sem a.typst-content-link:not([href]) { cursor: default; pointer-events: none; }
 .pv-target { position: absolute; z-index: 3; width: 220px; height: 26px; border-radius: 5px; pointer-events: none; border: 2px solid var(--accent); background: color-mix(in oklch, var(--accent) 16%, transparent); animation: pv-target 1.8s var(--ease) forwards; }
 @keyframes pv-target { 0% { opacity: 0; transform: scale(1.15); } 12% { opacity: 1; transform: scale(1); } 70% { opacity: 1; } 100% { opacity: 0; } }

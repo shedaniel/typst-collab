@@ -9,6 +9,10 @@ const GAP = 12;
 const LABEL = 18;
 /** Wait for edits to settle before re-rasterising thumbnails: they lag the live view a little, by design. */
 const REFRESH_MS = 450;
+/** The current page must stay put this long before the strip follows it. */
+const FOLLOW_MS = 120;
+/** How long a clicked thumbnail's jump may take before the strip follows the page again regardless. */
+const JUMP_MS = 1800;
 
 /**
  * Page thumbnail strip. Virtualised: only items near the viewport exist; each is a small canvas rendered through
@@ -40,12 +44,25 @@ export function Thumbnails({ view, onGo }: { view: PageView; onGo(page: number):
     return () => { ro.disconnect(); el.removeEventListener("scroll", measure); };
   }, []);
 
-  // keep the current page's thumbnail in view
+  // Keep the current page's thumbnail in view, but only when it is out of view, instantly, and once the page has stopped changing.
+  // A jump (thumbnail click, Home/End, a link) scrolls the preview smoothly through every page in between, and following each of
+  // those with its own smooth scroll made the strip fight itself. A click's own target is on screen already: while its jump runs
+  // the strip is left alone.
+  const jump = useRef<{ page: number; until: number } | null>(null);
   useEffect(() => {
-    const el = box.current, i = current - 1;
-    if (!el || layout.tops[i] === undefined) return;
-    const top = layout.tops[i]!, bottom = top + layout.heights[i]!;
-    if (top < el.scrollTop + GAP || bottom > el.scrollTop + el.clientHeight - GAP) el.scrollTo({ top: Math.max(0, top - el.clientHeight / 3), behavior: "smooth" });
+    let t = 0;
+    const follow = () => {
+      const j = jump.current;
+      if (j && performance.now() < j.until && current !== j.page) { t = window.setTimeout(follow, FOLLOW_MS); return; } // still travelling to the clicked page
+      jump.current = null;
+      const el = box.current, i = current - 1;
+      if (!el || layout.tops[i] === undefined) return;
+      const top = layout.tops[i]!, bottom = top + layout.heights[i]!;
+      if (top < el.scrollTop + GAP) el.scrollTo({ top: Math.max(0, top - GAP), behavior: "instant" });
+      else if (bottom > el.scrollTop + el.clientHeight - GAP) el.scrollTo({ top: bottom + GAP - el.clientHeight, behavior: "instant" });
+    };
+    t = window.setTimeout(follow, FOLLOW_MS);
+    return () => window.clearTimeout(t);
   }, [current, layout]);
 
   const items = [];
@@ -53,7 +70,7 @@ export function Thumbnails({ view, onGo }: { view: PageView; onGo(page: number):
     items.push(
       <button
         key={i} type="button" className={`pvt__item${i + 1 === current ? " is-current" : ""}`} style={{ top: layout.tops[i], height: layout.heights[i] }}
-        aria-label={`Page ${i + 1}`} aria-current={i + 1 === current ? "page" : undefined} onClick={() => onGo(i + 1)}
+        aria-label={`Page ${i + 1}`} aria-current={i + 1 === current ? "page" : undefined} onClick={() => { jump.current = { page: i + 1, until: performance.now() + JUMP_MS }; onGo(i + 1); }}
       >
         <ThumbCanvas view={view} page={i + 1} gen={settledGen} size={sizes[i]!} cache={cache.current} />
         <span className="pvt__num tnum">{i + 1}</span>

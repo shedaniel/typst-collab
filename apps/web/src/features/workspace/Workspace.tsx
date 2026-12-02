@@ -111,6 +111,23 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
   const [params, setParams] = useSearchParams();
   const centerRef = useRef<HTMLDivElement>(null);
   const dragStart = useRef({ share: 0.5, width: 1 });
+  const sidebarRef = useRef<HTMLDivElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  // While a splitter is dragged the new size goes straight to the DOM, once per frame. The persisted store (which the whole shell
+  // subscribes to, and which would re-render it and rewrite localStorage on every pointer move) is updated once, on release.
+  const live = useRef({ raf: 0, apply: null as null | (() => void), commit: null as null | (() => void) });
+  const dragTo = (apply: () => void, commit: () => void) => {
+    const l = live.current;
+    l.apply = apply; l.commit = commit;
+    if (!l.raf) l.raf = requestAnimationFrame(() => { l.raf = 0; l.apply?.(); });
+  };
+  const dragEnd = () => {
+    const l = live.current;
+    cancelAnimationFrame(l.raf); l.raf = 0;
+    l.apply?.(); l.commit?.();
+    l.apply = null; l.commit = null;
+  };
   const lspRefs = useLsp((s) => s.references);
 
   usePresenceSync(session);
@@ -182,8 +199,8 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
   useEffect(() => { if (lspRefs) { setPanelView("references"); ui.set("panelOpen", true); } }, [lspRefs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onPreviewResize = (delta: number) => {
-    const share = dragStart.current.share - delta / dragStart.current.width;
-    ui.set("previewShare", Math.max(0.2, Math.min(0.75, share)));
+    const share = Math.max(0.2, Math.min(0.75, dragStart.current.share - delta / dragStart.current.width));
+    dragTo(() => { if (previewRef.current) previewRef.current.style.flexBasis = `${share * 100}%`; }, () => ui.set("previewShare", share));
   };
 
   // a Markdown note on screen: its rendered text takes the preview pane; the Typst preview stays mounted underneath (engine, scroll and zoom intact)
@@ -197,14 +214,15 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
         {showSidebar && (
           <>
             {narrow && <button type="button" className="ws__scrim" aria-label="Close sidebar" onClick={() => setDrawer(false)} />}
-            <div className={`ws__sidebar${narrow ? " is-overlay" : ""}`} style={narrow ? undefined : { ["--sb-w" as string]: `${ui.sidebarWidth}px` }}>
+            <div ref={sidebarRef} className={`ws__sidebar${narrow ? " is-overlay" : ""}`} style={narrow ? undefined : { ["--sb-w" as string]: `${ui.sidebarWidth}px` }}>
               <Sidebar project={project} session={session} />
             </div>
             {!narrow && (
               <Resizer
                 orientation="vertical" label="Resize sidebar" value={ui.sidebarWidth} min={200} max={520}
                 onStart={() => { dragStart.current.width = ui.sidebarWidth; }}
-                onDrag={(d) => ui.set("sidebarWidth", Math.max(200, Math.min(520, dragStart.current.width + d)))}
+                onDrag={(d) => { const w = Math.max(200, Math.min(520, dragStart.current.width + d)); dragTo(() => sidebarRef.current?.style.setProperty("--sb-w", `${w}px`), () => ui.set("sidebarWidth", w)); }}
+                onEnd={dragEnd}
                 onNudge={(d) => ui.set("sidebarWidth", Math.max(200, Math.min(520, ui.sidebarWidth + d)))}
               />
             )}
@@ -231,10 +249,11 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
                   <Resizer
                     orientation="horizontal" label="Resize panel" value={ui.panelHeight} min={90} max={520}
                     onStart={() => { dragStart.current.width = ui.panelHeight; }}
-                    onDrag={(d) => ui.set("panelHeight", Math.max(90, Math.min(520, dragStart.current.width - d)))}
+                    onDrag={(d) => { const h = Math.max(90, Math.min(520, dragStart.current.width - d)); dragTo(() => { if (panelRef.current) panelRef.current.style.height = `${h}px`; }, () => ui.set("panelHeight", h)); }}
+                    onEnd={dragEnd}
                     onNudge={(d) => ui.set("panelHeight", Math.max(90, Math.min(520, ui.panelHeight - d)))}
                   />
-                  <div className="ws__panel" style={{ height: ui.panelHeight }}><ProblemsPanel view={panelView} onView={setPanelView} /></div>
+                  <div ref={panelRef} className="ws__panel" style={{ height: ui.panelHeight }}><ProblemsPanel view={panelView} onView={setPanelView} /></div>
                 </>
               )}
             </div>
@@ -244,11 +263,12 @@ function Shell({ project, session, onRenamed }: { project: ProjectSummary; sessi
               orientation="vertical" label="Resize preview" value={ui.previewShare * 100} min={20} max={75} unit="%"
               onStart={() => { dragStart.current = { share: ui.previewShare, width: centerRef.current?.clientWidth ?? 1 }; }}
               onDrag={onPreviewResize}
+              onEnd={dragEnd}
               onNudge={(d) => ui.set("previewShare", Math.max(0.2, Math.min(0.75, ui.previewShare - d / (centerRef.current?.clientWidth ?? 1))))}
             />
           )}
           {(!narrow || paneNow === "preview") && (
-            <div className="ws__preview" style={narrow ? undefined : { flexBasis: `${ui.previewShare * 100}%` }}>
+            <div ref={previewRef} className="ws__preview" style={narrow ? undefined : { flexBasis: `${ui.previewShare * 100}%` }}>
               <div className={`ws__pvslot${notesPreview ? " is-covered" : ""}`} inert={notesPreview}>
                 <ErrorBoundary scope="The preview">
                   <Suspense fallback={<div className="ws__loading"><span className="spinner" /></div>}>

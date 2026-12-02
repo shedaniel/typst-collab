@@ -39,6 +39,7 @@ export const PRESENT_SHORTCUT = "Shift-Alt-P";
 export function PreviewPane({ session, projectId }: { session: CollabSession; projectId: string }) {
   const scroller = useRef<HTMLDivElement>(null);
   const pagesEl = useRef<HTMLDivElement>(null);
+  const zoomLabel = useRef<HTMLButtonElement>(null);
   const [view, setView] = useState<PageView | null>(null);
   const engine = useRef<PreviewEngine | null>(null);
   const overlays = useRef<PageOverlays | null>(null);
@@ -72,6 +73,8 @@ export function PreviewPane({ session, projectId }: { session: CollabSession; pr
       onBack: (d) => store.set({ backDepth: d }),
       onZoom: (z) => { useUi.getState().set("zoom", Math.round(z * 1000) / 1000); store.set({ zoomPercent: pv.zoomPercent }); },
       onLayout: () => { overlays.current?.render(overlayState()); usePreview.getState().set({ zoomPercent: pv.zoomPercent }); },
+      // the label follows a running gesture straight in the DOM: React and the store only hear about the settled zoom
+      onLiveZoom: (pct) => { if (zoomLabel.current) zoomLabel.current.textContent = `${pct}%`; },
       onRendered: (g) => store.set({ gen: g }),
       onUserScroll: () => sync.current?.previewScrolled(),
     });
@@ -234,7 +237,7 @@ export function PreviewPane({ session, projectId }: { session: CollabSession; pr
           <span className="pv__page tnum" aria-label={`Page ${page} of ${pages}`}>{pages ? `${page} / ${pages}` : "–"}</span>
           <span className="pv__sep" />
           <Tip label="Zoom out" shortcut="-"><button type="button" className="icon-btn icon-btn--sm" aria-label="Zoom out" onClick={() => zoomStep(-1)}><Minus size={15} /></button></Tip>
-          <Tip label={zoom === "fit" ? "Actual size" : "Fit width"} desc="Pinch or Ctrl/Cmd-scroll to zoom at the pointer"><button type="button" className="pv__zoom tnum" onClick={() => setUi("zoom", zoom === "fit" ? 1 : "fit")} aria-label={`Zoom ${zoomPercent}%. Click to ${zoom === "fit" ? "use 100%" : "fit width"}`}>{zoomPercent}%</button></Tip>
+          <Tip label={zoom === "fit" ? "Actual size" : "Fit width"} desc="Pinch or Ctrl/Cmd-scroll to zoom at the pointer"><button ref={zoomLabel} type="button" className="pv__zoom tnum" onClick={() => setUi("zoom", zoom === "fit" ? 1 : "fit")} aria-label={`Zoom ${zoomPercent}%. Click to ${zoom === "fit" ? "use 100%" : "fit width"}`}>{`${zoomPercent}%`}</button></Tip>
           <Tip label="Zoom in" shortcut="+"><button type="button" className="icon-btn icon-btn--sm" aria-label="Zoom in" onClick={() => zoomStep(1)}><Plus size={15} /></button></Tip>
           <Tip label="Fit width" shortcut="0"><button type="button" className={`icon-btn icon-btn--sm${zoom === "fit" ? " is-on" : ""}`} aria-label="Fit width" aria-pressed={zoom === "fit"} onClick={() => setUi("zoom", "fit")}><Maximize2 size={14} /></button></Tip>
           <Tip label="Fit whole page"><button type="button" className={`pv__extra icon-btn icon-btn--sm${zoom === "page" ? " is-on" : ""}`} aria-label="Fit whole page" aria-pressed={zoom === "page"} onClick={() => setUi("zoom", "page")}><Fullscreen size={14} /></button></Tip>

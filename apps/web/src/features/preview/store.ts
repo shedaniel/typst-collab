@@ -23,7 +23,8 @@ interface PreviewState {
 
 export const usePreview = create<PreviewState>((set) => ({
   phase: "booting", hasDocument: false, ok: true, pages: 0, page: 1, ms: null, zoomPercent: 100, message: null, bootReason: null, backDepth: 0, gen: 0,
-  set: (p) => set(p),
+  // a set that changes nothing must not notify: layout commits report the same page count / zoom again and again
+  set: (p) => set((s) => ((Object.keys(p) as (keyof typeof p)[]).every((k) => Object.is(s[k], p[k])) ? s : p)),
 }));
 
 /** The live page view, so export/shortcut code can ask for a PNG without owning the DOM. */
